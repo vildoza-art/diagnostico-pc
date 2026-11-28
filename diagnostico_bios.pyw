@@ -13,6 +13,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.35.0 Modo juego (fila en el panel de la bandeja; también se prende solo al medir un juego y se apaga al terminar):
+         pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la RAM de navegadores y
+         programas de fondo y saca el plan de energía de "ahorro"; al apagarlo (o al cerrar el programa, o al volver a
+         abrirlo si quedó prendido) todo vuelve a como estaba. Opciones avanzadas → Modo juego revisa los ajustes de
+         Windows para juegos (Modo Juego, grabación en segundo plano, optimizaciones en ventana), los corrige y los deshace.
   1.34.0 Panel de la bandeja: tocar "Refrescar PC" hace al instante el refresco rápido (temporales, DNS, RAM, memoria
          en espera y hora) sin abrir ventanas; la flechita de la derecha abre la lista para elegir (Bluetooth, sonido,
          Explorador, red...). Tocar el cuadro "Libre en C:" borra temporales y cachés y muestra el espacio nuevo.
@@ -227,9 +232,9 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.34.0"
+VERSION = "1.35.0"
 ADV_BUTTON = "Opciones avanzadas"
-ADV_SECTIONS = (("vista", "Apariencia"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
+ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
                 ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"))
 EXPERT_SECTION = ("cc", "Curve Optimizer por núcleo (CoreCycler)")
@@ -2360,7 +2365,7 @@ def _http_get(url, timeout=60, attempts=NET_ATTEMPTS, sleep=time.sleep, progress
 # en C:\DiagnosticoPC\versiones para poder volver atrás. Solo mira al abrir el programa o el panel (nada de fondo).
 UPDATE_REPO = "vildoza-art/diagnostico-pc"   # dónde se publican las versiones (vacío = solo desde archivo)
 UPDATE_ASSET = "diagnostico_bios.pyw"
-HERO_SUB = "Un toque: refresco rápido · la flecha: elegir qué"
+HERO_SUB = "Un toque: refresco rápido · flecha: elegir"
 UPDATE_CHECK_EVERY_S = 3 * 3600           # GitHub: como mucho cada 3 horas (al abrir el programa o el panel)
 UPDATE_KEEP = 10
 UPDATE_MARK = 'APP_TITLE = "Diagnóstico de PC y juegos"'
@@ -6352,7 +6357,7 @@ def ram_used_mb():
     return r["used_mb"] if r else None
 
 
-def ram_trim(extra_skip=(), cancel=None):
+def ram_trim(extra_skip=(), cancel=None, only=None):
     """Recorre los procesos y les pide devolver la memoria que no usan. Devuelve {"before", "after", "n", "skipped"}."""
     import ctypes
     from ctypes import wintypes
@@ -6387,7 +6392,8 @@ def ram_trim(extra_skip=(), cancel=None):
             skipped += 1
             continue
         try:
-            if _proc_name(k32, h) in skip_names:
+            nm_ = _proc_name(k32, h)
+            if nm_ in skip_names or (only is not None and nm_ not in only):
                 continue
             if k32.K32EmptyWorkingSet(h):
                 n += 1
@@ -6399,6 +6405,212 @@ def ram_trim(extra_skip=(), cancel=None):
     after = ram_used_mb()
     log_event("INFO", "Liberar RAM: %d programas; %s → %s MB" % (n, int(before or 0), int(after or 0)))
     return {"before": before, "after": after, "n": n, "skipped": skipped}
+
+
+# ---- MODO JUEGO: mientras está prendido pausa lo que suele causar tirones y, al apagarlo, deja todo como estaba.
+# Lo que cambió se guarda en C:\DiagnosticoPC\modo_juego.json, así que si la PC se apaga a mitad, al volver a abrir
+# el programa se deshace solo.
+GM_SERVICES = (("wuauserv", "Windows Update"), ("UsoSvc", "actualizaciones automáticas"),
+               ("DoSvc", "Optimización de distribución"), ("WSearch", "búsqueda de Windows"))
+GM_TRIM_ONLY = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe",
+                "discord.exe", "steamwebhelper.exe", "claude.exe", "spotify.exe", "epicgameslauncher.exe",
+                "epicwebhelper.exe", "eadesktop.exe", "battle.net.exe", "onedrive.exe", "msedgewebview2.exe",
+                "whatsapp.exe", "teams.exe", "ms-teams.exe", "radeonsoftware.exe", "searchhost.exe", "widgets.exe",
+                "phoneexperiencehost.exe", "telegram.exe"}
+POWER_SAVER = "a1841308-3541-4fab-bc81-f71556f20b4a"
+POWER_BALANCED = "381b4222-f694-41f0-9685-ff5bb260df2e"
+
+
+def gm_state_path():
+    return os.path.join(DATA_ROOT, "modo_juego.json") if DATA_ROOT else None
+
+
+def gm_state_load():
+    p = gm_state_path()
+    try:
+        with open(p, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def gm_power_active():
+    try:
+        r = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, text=True, errors="replace",
+                           timeout=15, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+        m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", r.stdout or "", re.I)
+        return m.group(1).lower() if m else None
+    except Exception:
+        return None
+
+
+def gm_power_set(guid):
+    subprocess.run(["powercfg", "/setactive", guid], capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW,
+                   stdin=subprocess.DEVNULL)
+
+
+def game_mode_on(trim=True):
+    """Prende el modo juego. Devuelve el estado guardado: {"services": [...], "power": guid o None, "freed_mb"}."""
+    st = {"on": True, "when": time.time(), "services": [], "power": None, "freed_mb": None}
+    if not IS_WINDOWS:
+        return st
+    if is_admin():
+        names = ",".join("'%s'" % n for n, _l in GM_SERVICES)
+        ok, out = run_ps("$o=@(); foreach($n in @(%s)){ $s=Get-Service $n -ErrorAction SilentlyContinue; "
+                         "if($s -and $s.Status -eq 'Running'){ try { Stop-Service $n -Force -ErrorAction Stop; $o+=$n } "
+                         "catch {} } }; ConvertTo-Json -Compress -InputObject $o" % names, timeout=90)
+        if ok:
+            try:
+                st["services"] = [x for x in as_list(json.loads(out or "[]")) if isinstance(x, str)]
+            except ValueError:
+                pass
+        cur = gm_power_active()
+        if cur == POWER_SAVER:                         # en "ahorro de energía" el procesador no rinde
+            gm_power_set(POWER_BALANCED)
+            st["power"] = cur
+    p = gm_state_path()
+    if p:
+        atomic_write_text(p, json.dumps(st))
+    if trim:
+        try:
+            r = ram_trim(only=GM_TRIM_ONLY)
+            if r.get("before") is not None and r.get("after") is not None:
+                st["freed_mb"] = max(0.0, r["before"] - r["after"])
+        except Exception:
+            log_event("WARN", "Modo juego: no se pudo liberar RAM", sys.exc_info())
+    log_event("INFO", "Modo juego activado", context=json.dumps(st))
+    return st
+
+
+def game_mode_off(st=None):
+    """Apaga el modo juego: vuelve a prender lo que se pausó y el plan de energía que había."""
+    st = st or gm_state_load()
+    if not st:
+        return
+    if IS_WINDOWS:
+        svcs = [n for n in st.get("services") or [] if re.match(r"^[A-Za-z]+$", n)]
+        if svcs:
+            run_ps("foreach($n in @(%s)){ try { Start-Service $n -ErrorAction Stop } catch {} }"
+                   % ",".join("'%s'" % n for n in svcs), timeout=90)
+        if st.get("power") and re.match(r"^[0-9a-f-]{36}$", st["power"]):
+            gm_power_set(st["power"])
+    p = gm_state_path()
+    try:
+        if p and os.path.exists(p):
+            os.remove(p)
+    except OSError:
+        pass
+    log_event("INFO", "Modo juego desactivado (se volvió a como estaba)")
+
+
+# ---- Ajustes de Windows para juegos (se revisan y se corrigen a pedido; cada cambio se puede deshacer)
+GAME_SETTINGS = (
+    ("gamemode", "Modo Juego de Windows", r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1,
+     "Le da prioridad al juego y frena actualizaciones mientras jugás."),
+    ("bgrec", "Grabación en segundo plano apagada", r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
+     "HistoricalCaptureEnabled", 0, "La Xbox Game Bar graba todo el tiempo 'lo que pasó': cuesta rendimiento."),
+    ("winopt", "Optimizaciones para juegos en ventana", r"Software\Microsoft\DirectX\UserGpuPreferences",
+     "DirectXUserGlobalSettings", "SwapEffectUpgradeEnable=1",
+     "Juegos DirectX 10/11 en ventana o 'pantalla completa sin bordes' con menos latencia (Windows 11)."),
+)
+
+
+def _reg_get(path, name):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except OSError:
+        return None
+
+
+def _dx_has(val, item):
+    parts = [p.strip() for p in str(val or "").split(";") if p.strip()]
+    return item in parts
+
+
+def _dx_set(val, item):
+    """Agrega 'Clave=valor' a la cadena de DirectX sin tocar las otras opciones que ya tenga."""
+    key = item.split("=")[0]
+    parts = [p.strip() for p in str(val or "").split(";") if p.strip() and p.split("=")[0].strip() != key]
+    return ";".join(parts + [item]) + ";"
+
+
+def game_settings_check():
+    """[(clave, nombre, bien, descripción)] de los ajustes de Windows para juegos."""
+    out = []
+    if not IS_WINDOWS:
+        return out
+    build = sys.getwindowsversion().build
+    for key, name, path, val, want, desc in GAME_SETTINGS:
+        if key == "winopt" and build < 22000:
+            continue                                         # solo existe en Windows 11
+        cur = _reg_get(path, val)
+        if key == "gamemode":
+            ok = cur is None or cur == 1                       # sin valor = prendido (lo normal)
+        elif key == "bgrec":
+            ok = cur is None or cur == 0
+        else:
+            ok = _dx_has(cur, want)
+        out.append((key, name, ok, desc))
+    return out
+
+
+def game_settings_fix(keys):
+    """Corrige los ajustes pedidos y guarda cómo estaban (game_settings_undo los vuelve atrás)."""
+    import winreg
+    changes = []
+    for key, name, path, val, want, desc in GAME_SETTINGS:
+        if key not in keys:
+            continue
+        before = _reg_get(path, val)
+        new = _dx_set(before, want) if key == "winopt" else want
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, val, 0, winreg.REG_SZ if key == "winopt" else winreg.REG_DWORD, new)
+        changes.append({"key": key, "path": path, "val": val, "before": before})
+    if changes and DATA_ROOT:
+        p = os.path.join(DATA_ROOT, "ajustes_juego_cambios.json")
+        old = []
+        try:
+            with open(p, encoding="utf-8") as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            pass
+        atomic_write_text(p, json.dumps((old if isinstance(old, list) else []) + changes), backup=True)
+        log_event("INFO", "Ajustes de Windows para juegos corregidos: %s" % ", ".join(c["key"] for c in changes))
+    return changes
+
+
+def game_settings_undo():
+    """Deja los ajustes de juegos como estaban antes de corregirlos desde este programa."""
+    import winreg
+    p = os.path.join(DATA_ROOT or "", "ajustes_juego_cambios.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            changes = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    n = 0
+    for c in reversed(changes if isinstance(changes, list) else []):
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, c["path"], 0, winreg.KEY_SET_VALUE) as k:
+                if c.get("before") is None:
+                    try:
+                        winreg.DeleteValue(k, c["val"])
+                    except OSError:
+                        pass
+                else:
+                    winreg.SetValueEx(k, c["val"], 0, winreg.REG_SZ if isinstance(c["before"], str) else winreg.REG_DWORD,
+                                      c["before"])
+            n += 1
+        except OSError:
+            log_event("WARN", "No se pudo deshacer el ajuste %s" % c.get("key"), sys.exc_info())
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+    return n
 
 
 # ---- Refrescar PC: dejar la PC "como recién arrancada" sin reiniciar. No reemplaza un reinicio completo.
@@ -7755,7 +7967,7 @@ HELP_TEXT = (
 SETTINGS_KEYS = {"theme": "Oscuro", "tray": True, "autostart": False, "ask_admin": True, "target": 0, "game": "", "source": "Automática", "expected": "Automático", "days": 7,
                  "ram_min": 30, "ram_pct": 70, "hud": True,
                  "hud_mode": HUD_MODES[0], "hud_corner": HUD_CORNERS[0], "hud_size": "Normal",
-                 "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": ""}
+                 "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True}
 
 
 def settings_path():
@@ -8340,6 +8552,28 @@ def build_ui():
                                "%s (las últimas %d), para poder volver atrás." % (os.path.join(DATA_ROOT or "", "versiones"),
                                                                                   UPDATE_KEEP))
     upd_info.pack(fill="x", pady=(px(8), 0))
+    gm_auto_var = tk.BooleanVar(value=bool(ST.get("gm_auto", True)))
+    gm_fr = ttk.Frame(sections["gm"][0])
+    gm_fr._full = True
+    sections["gm"][1].append(gm_fr)
+    ttk.Checkbutton(gm_fr, text="Prender el modo juego al medir un juego (y apagarlo al terminar)",
+                    variable=gm_auto_var).pack(anchor="w")
+    ttk.Label(gm_fr, text="Ajustes de Windows para juegos:", font=(base_font, 9, "bold")).pack(anchor="w",
+                                                                                              pady=(px(8), px(2)))
+    gm_set_fr = ttk.Frame(gm_fr)
+    gm_set_fr.pack(fill="x")
+    gm_b = ttk.Frame(gm_fr)
+    gm_b.pack(fill="x", pady=(px(6), 0))
+    gm_fix_btn = ttk.Button(gm_b, text="Corregir los que faltan", image=I("bolt", 16, gap=6), compound="left",
+                            command=lambda: gm_settings_fix_ui())
+    gm_fix_btn.pack(side="left", padx=(0, px(8)))
+    ttk.Button(gm_b, text="Deshacer mis cambios", image=I("arrow-back-up", 16, gap=6), compound="left",
+               command=lambda: gm_settings_undo_ui()).pack(side="left")
+    ttk.Label(gm_fr, foreground=note_fg, justify="left", text=(
+        "El modo juego (en el panel de la bandeja) pausa Windows Update, la Optimización de distribución y la búsqueda "
+        "de Windows, libera la RAM de navegadores y programas de fondo, y saca el plan de energía de 'ahorro'. Al "
+        "apagarlo, todo vuelve a como estaba. No sube los FPS: busca menos tirones. Medí una partida con y otra sin "
+        "él para comparar.")).pack(fill="x", pady=(px(8), 0))
     vista_note = ttk.Label(sections["vista"][0], foreground=note_fg,
                            text="El cambio de tema se ve al volver a abrir el programa. Bandeja: al minimizar, la ventana "
                                 "queda como ícono al lado del reloj. Permiso de administrador: hace falta para medir juegos "
@@ -8433,6 +8667,7 @@ def build_ui():
     def open_adv():
         """Abre (o trae al frente) la ventana de opciones, del tamaño justo y dentro de la pantalla."""
         if adv.state() == "withdrawn":
+            gm_settings_refresh()
             sw, sh = adv.winfo_screenwidth(), adv.winfo_screenheight()
             wd = min(px(820), int(sw * 0.92))
             adv_reflow(wd - px(24))
@@ -9099,6 +9334,7 @@ def build_ui():
                 h_.configure(text=HERO_SUB)
         except Exception:
             pass
+        fly_relayout()
 
     def tray_notify(msg, title=APP_TITLE):
         """Aviso de Windows desde el ícono de la bandeja, solo si la ventana principal no está a la vista."""
@@ -9314,6 +9550,7 @@ def build_ui():
         st["tray"] = bool(tray_var.get())
         st["autostart"] = bool(autostart_var.get())
         st["ask_admin"] = bool(ask_admin_var.get())
+        st["gm_auto"] = bool(gm_auto_var.get())
         st["hud_mode"] = hud_var.get()
         st["hud"] = hud_var.get() != HUD_MODES[2]
         st["hud_corner"] = hud_corner_var.get()
@@ -9414,6 +9651,13 @@ def build_ui():
             q.put(("log", "Sugerencia: guardá este programa (%s) dentro de %s para tener todo junto."
                    % (os.path.basename(__file__), DATA_ROOT)))
         task_sources(True, pref)
+        try:
+            left_ = gm_state_load()
+            if left_:                                # quedó prendido (se cortó la luz, se cerró mal): se deshace
+                game_mode_off(left_)
+                q.put(("log", "El modo juego había quedado prendido: se volvió todo a como estaba."))
+        except Exception:
+            log_event("WARN", "No se pudo deshacer un modo juego anterior", sys.exc_info())
         try:
             upd_scan(wait=True)                      # Descargas siempre; GitHub como mucho una vez por día
         except Exception:
@@ -10025,6 +10269,11 @@ def build_ui():
             say("No se pudo reiniciar como administrador (¿cancelaste el aviso de Windows?).")
 
     def close():
+        if GM["on"] or gm_state_load():
+            try:
+                game_mode_off(GM["state"])            # nunca queda nada pausado al cerrar
+            except Exception:
+                log_event("ERROR", "No se pudo apagar el modo juego al cerrar", sys.exc_info())
         if TRAY["icon"] is not None:
             TRAY["icon"].stop()
             TRAY["icon"] = None
@@ -10203,6 +10452,8 @@ def build_ui():
                     fly_ram_done(m[1])
                 elif kind == "fly_disk":
                     fly_disk_done(m[1])
+                elif kind == "gm_done":
+                    gm_done(m[1], m[2])
                 elif kind == "pcm":
                     pcm_done(m[1])
                 elif kind == "tray_ready":
@@ -10281,6 +10532,8 @@ def build_ui():
                     btn_text(btn_game, BTN_GAME_STOP, state="normal")
                     btn_check.configure(state="disabled")
                     btn_ram.configure(state="disabled")
+                    if gm_auto_var.get() and not GM["on"]:
+                        gm_toggle(True, auto=True)
                     prog_show("Midiendo el juego — 00:00", det=False, cancel=cancel_game,
                               detail="Jugá normalmente. Al terminar volvé y presioná 'Terminar y ver resultado'.")
                     S["game_t0"] = time.time()
@@ -10300,6 +10553,8 @@ def build_ui():
                 elif kind == "game_cancelled":
                     hud_close()
                     S["pm"] = None
+                    if GM["on"] and GM["auto"]:
+                        gm_toggle(False)
                     release_sensors()
                     btn_text(btn_game, BTN_GAME, state="normal")
                     btn_check.configure(state="normal")
@@ -10310,6 +10565,8 @@ def build_ui():
                 elif kind == "game_done":
                     hud_close()
                     S["pm"] = None
+                    if GM["on"] and GM["auto"]:
+                        gm_toggle(False)
                     release_sensors()
                     btn_text(btn_game, BTN_GAME, state="normal")
                     btn_check.configure(state="normal")
@@ -10408,7 +10665,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy")
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -10520,7 +10777,7 @@ def build_ui():
         t1 = tk.Label(tx, text="Refrescar PC", bg=bg_, fg=FC["acc_fg"], font=(base_font, 11, "bold"), anchor="w")
         t1.pack(fill="x")
         t2 = tk.Label(tx, text=HERO_SUB, bg=bg_, fg=FC["hero_sub"], font=(base_font, 8), anchor="w", justify="left",
-                      wraplength=px(200))
+                      wraplength=px(225))
         t2.pack(fill="x")
         FLY["hero_sub"] = t2
         tk.Frame(f, bg=FC["hero_sq"], width=1).pack(side="left", fill="y", pady=px(8))
@@ -10815,6 +11072,28 @@ def build_ui():
                      pady=(0 if i < 2 else px(8), 0))
             if i == 0:
                 FLY["game_btn"] = b__
+        # fila del modo juego
+        gf = tk.Frame(body, bg=FC["bg"], padx=px(12))
+        gf.pack(fill="x", pady=(0, px(8)))
+        grow = tk.Frame(gf, bg=FC["surf"], padx=px(10), pady=px(8))
+        grow.pack(fill="x")
+        gic = tk.Label(grow, bg=FC["surf"])
+        gic.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(1), 0))
+        gcol = tk.Frame(grow, bg=FC["surf"])
+        gcol.pack(side="left", fill="x", expand=True)
+        gtop = tk.Frame(gcol, bg=FC["surf"])
+        gtop.pack(fill="x")
+        gti = tk.Label(gtop, text="Modo juego", bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"))
+        gti.pack(side="left")
+        gpill = tk.Label(gtop, text="", font=(base_font, 8, "bold"), padx=px(7), pady=0)
+        gsub = tk.Label(gcol, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
+                        wraplength=W_ - px(80))
+        gsub.pack(fill="x")
+        gparts = [grow, gic, gcol, gtop, gti, gsub]
+        fly_click(gparts + [gpill], lambda: gm_toggle())
+        fly_hover(gparts, FC["surf"], FC["hover"])
+        FLY["gm"] = {"ic": gic, "pill": gpill, "sub": gsub, "title": gti}
+        gm_row_update()
         # fila de la red: ícono, "Red", etiqueta con la calificación, ping a la derecha y el porqué abajo
         nf = tk.Frame(body, bg=FC["bg"], padx=px(12))
         nf.pack(fill="x", pady=(0, px(8)))
@@ -10914,6 +11193,22 @@ def build_ui():
         except Exception:
             pass
 
+    def fly_relayout():
+        """Si un texto del panel cambió de largo, el panel se reacomoda (una vez, cuando Tk termina de dibujar)."""
+        w_ = FLY.get("win")
+        if w_ is None or FLY.get("relayout"):
+            return
+        FLY["relayout"] = True
+
+        def go():
+            FLY["relayout"] = False
+            try:
+                if FLY.get("win") is not None and time.time() - FLY.get("opened_at", 0) > 0.25:
+                    fly_place()
+            except Exception:
+                pass
+        w_.after_idle(go)
+
     def fly_place():
         """Tamaño justo para el contenido, pegado a la barra de tareas (crece hacia arriba si aparece el estado)."""
         w_ = FLY.get("win")
@@ -10973,6 +11268,7 @@ def build_ui():
                 N["sub"].configure(text="Probar la red para jugar online (30 s)", fg=FC["mut"])
         except Exception:
             log_event("WARN", "No se pudo actualizar la fila de la red", sys.exc_info())
+        fly_relayout()
 
     def upd_row_update():
         U_ = FLY.get("upd")
@@ -11384,6 +11680,125 @@ def build_ui():
             pass
         upd_row_update()
     root._upd_install = upd_install              # para las pruebas automáticas
+
+    # ---- modo juego (ver game_mode_on/off)
+    GM = {"on": False, "auto": False, "busy": False, "state": None, "msg": ""}
+
+    def gm_toggle(on=None, auto=False):
+        """Prende o apaga el modo juego en un hilo aparte (parar servicios tarda unos segundos)."""
+        if GM["busy"]:
+            return
+        on = (not GM["on"]) if on is None else on
+        if on == GM["on"]:
+            return
+        GM["busy"] = True
+        GM["auto"] = auto if on else False
+        gm_row_update()
+        measuring = S["pm"] is not None
+
+        def work():
+            try:
+                if on:
+                    st = game_mode_on(trim=not measuring)          # midiendo: no se toca la RAM (el juego ya corre)
+                    q.put(("gm_done", True, st))
+                else:
+                    game_mode_off(GM["state"])
+                    q.put(("gm_done", False, None))
+            except Exception:
+                log_event("ERROR", "Modo juego: falló el cambio", sys.exc_info())
+                q.put(("gm_done", None, None))
+        threading.Thread(target=work, name="modo_juego", daemon=True).start()
+        ensure_poll()
+
+    def gm_done(on, st):
+        GM["busy"] = False
+        if on is None:
+            GM["msg"] = "No se pudo cambiar el modo juego (detalle en error_log.txt)."
+        elif on:
+            GM["on"], GM["state"] = True, st
+            names = [lbl for n, lbl in GM_SERVICES if n in (st or {}).get("services", [])]
+            parts = []
+            if names:
+                parts.append("pausado: " + ", ".join(names))
+            if (st or {}).get("freed_mb"):
+                parts.append("%.1f GB de RAM liberados" % (st["freed_mb"] / 1024))
+            if (st or {}).get("power"):
+                parts.append("energía en 'Equilibrado'")
+            if not is_admin():
+                parts.append("sin permiso de administrador no se pausan servicios")
+            GM["msg"] = ("Modo juego activado" + (": " + "; ".join(parts) if parts else "") + ".")
+            bad = [x for x in game_settings_check() if not x[2]]
+            if bad:
+                GM["msg"] += " Hay %d ajuste(s) de Windows para mejorar en Opciones avanzadas → Modo juego." % len(bad)
+        else:
+            GM["on"], GM["state"], GM["auto"] = False, None, False
+            GM["msg"] = "Modo juego apagado: todo volvió a como estaba."
+        say(GM["msg"])
+        if FLY.get("win") is None:
+            tray_notify(GM["msg"])
+        gm_row_update()
+
+    def gm_row_update():
+        G_ = FLY.get("gm")
+        if not G_:
+            return
+        try:
+            if not G_["sub"].winfo_exists():
+                return
+            if GM["busy"]:
+                G_["ic"].configure(image=I("device-gamepad-2", 18, FC["acc"]))
+                G_["pill"].configure(text="…", bg=PILL["run"][0], fg=PILL["run"][1])
+                G_["pill"].pack(side="left", padx=(px(7), 0), after=G_["title"])
+                G_["sub"].configure(text="Apagando…" if GM["on"] else "Prendiendo…", fg=FC["mut"])
+            elif GM["on"]:
+                G_["ic"].configure(image=I("device-gamepad-2", 18, LVL_COL["ok"]))
+                G_["pill"].configure(text="Activado", bg=PILL["ok"][0], fg=PILL["ok"][1])
+                G_["pill"].pack(side="left", padx=(px(7), 0), after=G_["title"])
+                names = [lbl for n, lbl in GM_SERVICES if n in (GM["state"] or {}).get("services", [])]
+                G_["sub"].configure(text=("Pausado: %s · " % ", ".join(names) if names else "") +
+                                    ("se apaga al terminar la medición" if GM["auto"] else "tocá para apagar"),
+                                    fg=FC["mut"])
+            else:
+                G_["ic"].configure(image=I("device-gamepad-2", 18, FC["mut"]))
+                G_["pill"].pack_forget()
+                G_["sub"].configure(text="Pausa actualizaciones y búsqueda, y libera RAM · tocá para prender",
+                                    fg=FC["mut"])
+        except Exception:
+            log_event("WARN", "No se pudo actualizar la fila del modo juego", sys.exc_info())
+        fly_relayout()
+
+    def gm_settings_refresh():
+        try:
+            for w__ in gm_set_fr.winfo_children():
+                w__.destroy()
+            items = game_settings_check()
+            if not items:
+                ttk.Label(gm_set_fr, text="(Solo en Windows)").pack(anchor="w")
+            for key, name, ok, desc in items:
+                col_ = LVL_COL_MAIN["ok"] if ok else LVL_COL_MAIN["warn"]
+                ttk.Label(gm_set_fr, text="%s — %s" % (name, "bien" if ok else "conviene corregirlo"),
+                          image=I("circle-check" if ok else "alert-triangle", 14, col_, gap=6), compound="left",
+                          foreground=col_).pack(anchor="w")
+                ttk.Label(gm_set_fr, text=desc, foreground=note_fg).pack(anchor="w", padx=(px(20), 0))
+            gm_fix_btn.configure(state="normal" if any(not x[2] for x in items) else "disabled")
+        except Exception:
+            log_event("WARN", "No se pudieron revisar los ajustes de juegos", sys.exc_info())
+
+    def gm_settings_fix_ui():
+        try:
+            ch = game_settings_fix([x[0] for x in game_settings_check() if not x[2]])
+            say("Ajustes de Windows para juegos corregidos (%d). Se aplican al abrir el próximo juego; si alguno trae "
+                "problemas, tocá 'Deshacer mis cambios'." % len(ch))
+        except Exception:
+            log_event("ERROR", "No se pudieron corregir los ajustes de juegos", sys.exc_info())
+            say("No se pudieron corregir los ajustes de juegos (detalle en error_log.txt).")
+        gm_settings_refresh()
+
+    def gm_settings_undo_ui():
+        n_ = game_settings_undo()
+        say("Ajustes de juegos: %s." % ("se deshicieron %d cambio(s)" % n_ if n_ else "no había cambios hechos desde "
+                                        "este programa"))
+        gm_settings_refresh()
 
     def on_unmap(event):
         # minimizar con la bandeja activa: la ventana se oculta y queda solo el ícono al lado del reloj

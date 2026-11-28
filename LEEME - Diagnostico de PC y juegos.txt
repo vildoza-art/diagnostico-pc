@@ -12,7 +12,7 @@ Permiso de administrador: al abrir, el programa pide el permiso de Windows (hace
 varias funciones). Si lo rechazás, sigue sin esos permisos. Se desactiva en Opciones avanzadas → Apariencia.
 
 Bandeja: al minimizar, el programa queda como ícono al lado del reloj. Doble clic (izquierdo o derecho) en el ícono = programa completo. Un clic (izquierdo o derecho) =
-panel rápido: RAM, espacio libre, Refrescar PC, Medir un juego, PC Manager, Chequeo, Último informe, Abrir ventana
+panel rápido: RAM, espacio libre, Refrescar PC, Modo juego, Medir un juego, PC Manager, Chequeo, Último informe, Abrir ventana
 y Salir, con una línea que muestra en vivo lo que se está haciendo. Los botones del panel no abren la ventana
 principal; cuando algo termina con la ventana oculta, avisa con una notificación de Windows. Se cierra con un clic
 afuera, Esc o ✕. El menú clásico de Windows sigue escondido: Shift + clic derecho.
@@ -29,6 +29,13 @@ Refrescar PC (en el panel): deja la PC como recién arrancada sin reiniciar. Ele
 responden (te muestra cuáles), borrar temporales viejos, vaciar la caché de DNS, liberar la memoria en espera,
 reiniciar el sonido de Windows, reiniciar el Bluetooth (para el mando de PS5 que no se reconecta), reiniciar el Explorador (barra de tareas; cierra las carpetas abiertas) y, si lo
 marcás, reiniciar el controlador de video (la pantalla parpadea; no con un juego abierto). No reemplaza un reinicio.
+
+Modo juego (en el panel): pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la
+RAM de navegadores y programas de fondo (Chrome, Brave, Discord, Spotify…) y saca el plan de energía de "ahorro".
+Se prende solo al medir un juego y se apaga al terminar (se puede desactivar en Opciones avanzadas → Modo juego).
+Al apagarlo, al cerrar el programa o al volver a abrirlo si se cortó la luz, todo vuelve a como estaba. No sube los
+FPS: busca menos tirones. En Opciones avanzadas → Modo juego también se revisan y corrigen los ajustes de Windows
+para juegos (Modo Juego, grabación en segundo plano apagada, optimizaciones en ventana), con "Deshacer mis cambios".
 
 Actualizaciones: descargá el archivo nuevo (diagnostico_bios.pyw) y listo: el programa lo encuentra en tu
 carpeta Descargas al abrirse o al abrir el panel, y aparece "Versión nueva X · tocá para instalar". Antes de instalar
