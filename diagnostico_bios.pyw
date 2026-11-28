@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.31.1 Panel de la bandeja: "Medir un juego" ya no cierra el panel; el mismo botón pasa a "Terminar medición"
+         (y "Esperá…" mientras prepara o analiza) y la línea de estado muestra cómo va.
   1.31.0 Buscar actualizaciones desde la versión (arriba a la derecha de la ventana, o abajo en el medio del panel):
          un clic busca ahora, y si hay una nueva dice "Actualizar a vX" y la instala. Busca solo cada 3 horas como
          mucho (antes una vez por día). La sección de versiones pasó al final de Opciones avanzadas.
@@ -216,7 +218,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.31.0"
+VERSION = "1.31.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -10257,11 +10259,11 @@ def build_ui():
             except Exception:
                 pass
 
-    def fly_btn(parent, text, cmd, ico):
+    def fly_btn(parent, text, cmd, ico, keep=False):
         b_ = tk.Label(parent, text=text, bg=FC["surf"], fg=FC["fg"], font=(base_font, 9), anchor="w",
                       padx=px(10), pady=px(7), highlightthickness=1, highlightbackground=FC["line"],
                       image=I(ico, 16, FC["ico"], gap=8), compound="left")
-        fly_click([b_], lambda: fly_do(cmd))
+        fly_click([b_], cmd if keep else (lambda: fly_do(cmd)))
         fly_hover([b_], FC["surf"], FC["hover"])
         return b_
 
@@ -10407,15 +10409,17 @@ def build_ui():
         bx.columnconfigure(0, weight=1, uniform="b")
         bx.columnconfigure(1, weight=1, uniform="b")
         measuring = S["pm"] is not None
-        items = [("Terminar medición" if measuring else "Medir un juego", lambda: btn_game.invoke(),
-                  "player-stop" if measuring else "player-play"),
-                 ("PC Manager", open_pcm, "adjustments"),
-                 ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope"),
-                 ("Último informe", lambda: btn_html.invoke(), "report-analytics")]
-        for i, (t_, c_fn, ic_) in enumerate(items):
-            fly_btn(bx, t_, c_fn, ic_).grid(row=i // 2, column=i % 2, sticky="ew",
-                                            padx=(0 if i % 2 == 0 else px(4), 0 if i % 2 else px(4)),
-                                            pady=(0 if i < 2 else px(8), 0))
+        gt_, gi_, _ge = fly_game_state()
+        items = [(gt_, fly_game_click, gi_, True),
+                 ("PC Manager", open_pcm, "adjustments", False),
+                 ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope", False),
+                 ("Último informe", lambda: btn_html.invoke(), "report-analytics", False)]
+        for i, (t_, c_fn, ic_, keep_) in enumerate(items):
+            b__ = fly_btn(bx, t_, c_fn, ic_, keep=keep_)
+            b__.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0 if i % 2 == 0 else px(4), 0 if i % 2 else px(4)),
+                     pady=(0 if i < 2 else px(8), 0))
+            if i == 0:
+                FLY["game_btn"] = b__
         # fila de la red: ícono, "Red", etiqueta con la calificación, ping a la derecha y el porqué abajo
         nf = tk.Frame(body, bg=FC["bg"], padx=px(12))
         nf.pack(fill="x", pady=(0, px(8)))
@@ -10666,6 +10670,36 @@ def build_ui():
         except Exception:
             FLY["sweep"] = False
 
+    def fly_game_state():
+        """Botón de medir en el panel: (texto, ícono, se puede tocar). El mismo botón empieza y termina."""
+        if S["pm"] is not None:
+            return "Terminar medición", "player-stop", True
+        if S["busy"]:
+            return "Esperá…", "player-pause", False
+        return "Medir un juego", "player-play", True
+
+    def fly_game_click():
+        """Empieza o termina la medición sin cerrar el panel (la línea de estado muestra cómo va)."""
+        if not fly_game_state()[2]:
+            return
+        btn_game.invoke()
+        if FLY.get("win") is not None:
+            FLY["win"].after(150, fly_game_refresh)
+
+    def fly_game_refresh():
+        gb_ = FLY.get("game_btn")
+        if gb_ is None:
+            return
+        try:
+            if not gb_.winfo_exists():
+                return
+            gt_, gi_, ge_ = fly_game_state()
+            if gb_.cget("text") != gt_:
+                gb_.configure(text=gt_, image=I(gi_, 16, FC["ico"] if ge_ else FC["mut"], gap=8),
+                              fg=FC["fg"] if ge_ else FC["mut"], cursor="hand2" if ge_ else "")
+        except Exception:
+            pass
+
     def fly_tick(first=False):
         """Actualiza la línea de estado del panel cada medio segundo, solo mientras el panel está abierto."""
         w_ = FLY.get("win")
@@ -10673,6 +10707,7 @@ def build_ui():
             return
         sf, st_l, st_bar, st_fill = FLY["status"]
         t_, pct = fly_status_text()
+        fly_game_refresh()
         try:
             if t_:
                 st_l.configure(text="●  " + t_)
