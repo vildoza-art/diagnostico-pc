@@ -1,0 +1,83 @@
+# Cada vez que cambia el programa en la rama main: si su VERSION todavía no está publicada, arma el instalador
+# (con Python incluido, para PC que no lo tienen) y publica la versión. Los programas instalados la encuentran solos.
+name: Publicar versión
+
+on:
+  push:
+    branches: [main]
+    paths: ["diagnostico_bios.pyw", "instalador/**", "tools/**", ".github/workflows/publicar.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: "x64"
+
+      - name: Leer la versión del programa
+        id: ver
+        shell: pwsh
+        run: |
+          $m = Select-String -Path diagnostico_bios.pyw -Pattern '^VERSION = "(.+)"$' | Select-Object -First 1
+          if (-not $m) { throw "No encontré VERSION en diagnostico_bios.pyw" }
+          $v = $m.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Versión: $v"
+
+      - name: ¿Ya está publicada?
+        id: existe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v${{ steps.ver.outputs.version }}" *> $null
+          if ($LASTEXITCODE -eq 0) { "si=1" >> $env:GITHUB_OUTPUT; Write-Host "Ya publicada: no se hace nada." }
+          else { "si=0" >> $env:GITHUB_OUTPUT }
+          exit 0
+
+      - name: Revisar el programa
+        if: steps.existe.outputs.si == '0'
+        shell: pwsh
+        run: |
+          python -c "import sys; compile(open('diagnostico_bios.pyw', encoding='utf-8').read(), 'diagnostico_bios.pyw', 'exec'); print('sintaxis ok')"
+          python diagnostico_bios.pyw --selftest > selftest.txt
+          if ($LASTEXITCODE -ne 0) { Get-Content selftest.txt; throw "Falló la prueba del programa" }
+          Get-Content selftest.txt -TotalCount 3
+
+      - name: Armar el Python portátil (con tkinter, pystray y Pillow)
+        if: steps.existe.outputs.si == '0'
+        run: python tools/armar_runtime.py instalador/runtime
+
+      - name: Armar el instalador (Inno Setup)
+        if: steps.existe.outputs.si == '0'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          if (-not (Test-Path $iscc)) { throw "No se pudo instalar Inno Setup" }
+          Copy-Item diagnostico_bios.pyw instalador\
+          if (Test-Path "LEEME - Diagnostico de PC y juegos.txt") { Copy-Item "LEEME - Diagnostico de PC y juegos.txt" instalador\ }
+          & $iscc /Q "/DMyAppVersion=${{ steps.ver.outputs.version }}" instalador\instalador.iss
+          if ($LASTEXITCODE -ne 0) { throw "Falló Inno Setup" }
+
+      - name: Publicar la versión
+        if: steps.existe.outputs.si == '0'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $notas = python tools/notas.py $v
+          gh release create "v$v" diagnostico_bios.pyw "instalador\salida\Instalar_DiagnosticoPC_v$v.exe" `
+            --title "Versión $v" --notes "$notas"

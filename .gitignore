@@ -1,0 +1,5 @@
+instalador/runtime/
+instalador/salida/
+instalador/diagnostico_bios.pyw
+instalador/LEEME - Diagnostico de PC y juegos.txt
+__pycache__/
