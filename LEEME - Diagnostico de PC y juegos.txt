@@ -31,7 +31,9 @@ reiniciar el sonido de Windows, reiniciar el Bluetooth (para el mando de PS5 que
 marcás, reiniciar el controlador de video (la pantalla parpadea; no con un juego abierto). No reemplaza un reinicio.
 
 Ventana principal: arriba, chips con el estado (sensores, administrador, modo juego). Debajo de los botones,
-"Últimas partidas": cada medición con el juego, la fecha, los FPS y cómo anduvo; un clic abre su informe. Si mediste
+"Últimas partidas": una fila por juego (la última partida, cuántas jugaste y el 1 % bajo de la anterior); un clic abre
+su informe. Después de un chequeo o de medir un juego aparece arriba un resumen: el veredicto, los avisos y "Ver
+informe completo". Si mediste
 el mismo juego con y sin modo juego, abajo dice si se notó la diferencia. Lo técnico está en "Detalles técnicos".
 
 Avisos al abrir: si el monitor está en menos Hz de los que soporta (por ejemplo 60 en un monitor de 165), "Pasar a

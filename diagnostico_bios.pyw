@@ -13,6 +13,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.37.0 Resumen del último chequeo o partida en la ventana principal (veredicto, avisos y "Ver informe completo").
+         "Últimas partidas" muestra una fila por juego (cuántas partidas y el 1 % bajo de la anterior). PresentMon mide con
+         un búfer de 8192 eventos (con el de fábrica perdía cuadros si había muchas apps abiertas, y eso podía contarse
+         como traba); si igual pierde alguno, el informe lo avisa.
   1.36.0 Ventana principal renovada: botones como tarjetas (ícono de color, título y descripción adentro), chips de
          estado (sensores, administrador, modo juego) en la cabecera, "Últimas partidas" (juego, cuándo, FPS, cómo anduvo
          y si tenía el modo juego; un clic abre el informe) con la comparación con y sin modo juego, y el registro técnico
@@ -237,7 +241,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.36.0"
+VERSION = "1.37.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2261,6 +2265,7 @@ PM_REPO_API = "https://api.github.com/repos/GameTechDev/PresentMon/releases?per_
 PM_RELEASES_PAGE = "https://github.com/GameTechDev/PresentMon/releases"
 PM_ASSET_RE = re.compile(r"^PresentMon-(\d+(?:\.\d+)*)-x64\.exe$", re.I)
 PM_SESSION = "DiagnosticoBIOS_PM"
+PM_BUFFER = 8192
 PM_EXCLUDE = ("dwm.exe", "explorer.exe", "searchhost.exe", "textinputhost.exe", "applicationframehost.exe",
               "shellexperiencehost.exe", "startmenuexperiencehost.exe", "lockapp.exe", "systemsettings.exe")
 NOT_GAMES = PM_EXCLUDE + ("python.exe", "pythonw.exe", "hwinfo64.exe", "discord.exe", "steamwebhelper.exe", "steam.exe",
@@ -2401,7 +2406,7 @@ def update_check_source(data):
     except SyntaxError as e:
         return None, "el archivo está incompleto o dañado (línea %s)" % e.lineno
     if 'if __name__ == "__main__":' not in txt[-3000:]:      # cortado justo en un fin de línea: compila, pero falta el final
-        return None, "el archivo está incompleto (le falta el final)"
+        return None, "el archivo está incompleto o dañado (le falta el final)"
     return m.group(1), None
 
 
@@ -3238,13 +3243,22 @@ class PresentMonCapture:
                 "--session_name", PM_SESSION, "--stop_existing_session"]
         for x in PM_EXCLUDE:
             args += ["--exclude", x]
+        # búfer más grande: con 2048 (el de fábrica) PresentMon pierde eventos si hay muchos cuadros a la vez
+        # (navegador, Steam y el juego juntos), y un cuadro perdido puede aparecer como una traba que no existió
+        big = args + ["--set_circular_buffer_size", str(PM_BUFFER)]
         self.qpc0_ms = time.perf_counter() * 1000.0
         self.wall0 = time.time()
         self._write_meta()
-        self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")
-        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=self._log, stderr=subprocess.STDOUT,
-                                     cwd=out_dir, creationflags=CREATE_NO_WINDOW)
-        time.sleep(2.0)
+        for try_args in (big, args):
+            self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")
+            self.proc = subprocess.Popen(try_args, stdin=subprocess.DEVNULL, stdout=self._log, stderr=subprocess.STDOUT,
+                                         cwd=out_dir, creationflags=CREATE_NO_WINDOW)
+            time.sleep(2.0)
+            if self.proc.poll() is None or try_args is args:
+                break
+            self._close_log()                          # versión vieja de PresentMon sin esa opción: sin ella
+            log_event("WARN", "PresentMon no aceptó --set_circular_buffer_size; se mide con el búfer de fábrica",
+                      context=self.log_tail())
         if self.proc.poll() is not None:
             self._close_log()
             self.error = "PresentMon se cerró al iniciar: " + self.log_tail()
@@ -3307,6 +3321,15 @@ class PresentMonCapture:
 
     def display_samples(self):
         return list(self.display.items())
+
+    def lost_events(self):
+        """Eventos que PresentMon avisó que perdió (0 si no avisó)."""
+        try:
+            with open(self.log_path, "rb") as f:
+                m_ = re.search(r"(\d+) overflowed present events", decode_console(f.read()))
+            return int(m_.group(1)) if m_ else 0
+        except Exception:
+            return 0
 
     def log_tail(self):
         try:
@@ -5037,7 +5060,7 @@ def fps_recommendations(fp, sysinfo=None):
 
 SUMMARY_KEYS = ("game", "target", "duration", "frames", "avg_fps", "median_fps", "low1_fps", "low01_fps",
                 "below_target_pct", "share", "ft_std", "var_pct", "present_mode", "vsync_pct", "latency_med",
-                "metodo", "play_duration", "out_secs", "spike_rate_after", "display", "sysplay", "netplay", "admin")
+                "metodo", "play_duration", "out_secs", "spike_rate_after", "display", "sysplay", "netplay", "admin", "pm_lost")
 
 
 def session_root():
@@ -7074,6 +7097,45 @@ def recent_sessions(n=6, scan=80):
     return out
 
 
+def report_summary(text):
+    """Del texto del informe: (veredicto, [(gravedad, título, detalle, qué hacer)], cuántos OK). Para la tarjeta de resumen."""
+    verdict, items, n_ok, in_f = "", [], 0, False
+    last = None
+    for ln in (text or "").splitlines():
+        if ln.startswith("VEREDICTO:"):
+            verdict = ln[len("VEREDICTO:"):].strip()
+        elif ln.strip() == "HALLAZGOS":
+            in_f = True
+        elif in_f and not ln.strip():
+            break
+        elif in_f:
+            m_ = re.match(r"^\[(OK|INFO|AVISO|CRÍTICO)\] (.+?) — (.*)$", ln)
+            if m_:
+                if m_.group(1) == "OK":
+                    n_ok += 1
+                last = [m_.group(1), m_.group(2), m_.group(3), ""]
+                items.append(last)
+            elif last is not None and ln.strip().startswith("→"):
+                last[3] = ln.strip()[1:].strip()
+    return verdict, [tuple(x) for x in items], n_ok
+
+
+def sessions_by_game(sessions):
+    """Agrupa las partidas por juego: [(carpeta, resumen, cantidad, resumen_anterior)], el juego jugado último primero."""
+    out, idx = [], {}
+    for d, sm in sessions:
+        g = sm.get("game")
+        if g in idx:
+            e_ = out[idx[g]]
+            e_[2] += 1
+            if e_[3] is None:
+                e_[3] = sm
+        else:
+            idx[g] = len(out)
+            out.append([d, sm, 1, None])
+    return [tuple(x) for x in out]
+
+
 def gm_compare(game, sessions=None):
     """Compara las partidas de un juego con y sin modo juego (hasta 5 de cada una). None si falta alguna de las dos."""
     ss = recent_sessions(40) if sessions is None else sessions
@@ -7538,6 +7600,11 @@ def fps_findings(fp):
                       fp.get("spike_rate_after", 0), w["worst"], _hms(w["worst_t"])),
                   "Si coinciden con cargas del mapa o momentos puntuales suele ser el juego; si son frecuentes y parejos, "
                   "revisá controladores y programas de fondo."))
+    if fp.get("pm_lost"):
+        F.append((INFO, "Cuadros sin registrar",
+                  "PresentMon perdió %d eventos (pasa con muchas apps dibujando a la vez: navegador, Steam, Discord). "
+                  "Alguna traba corta puede ser un cuadro que no se anotó y no una traba real." % fp["pm_lost"],
+                  "Para la medición más limpia, cerrá el navegador y Discord mientras medís."))
     F.extend(sysplay_findings(fp))
     F.extend(net_findings(fp))
     if fp.get("admin") is False:
@@ -8720,10 +8787,11 @@ def build_ui():
     # se arma al abrir y al terminar cada medición (lee los resumen.json, que son chicos)
     last_fr = ttk.Frame(root, padding=(px(12), px(6), px(12), px(2)))
     last_fr.columnconfigure(0, weight=1)
-    ttk.Label(last_fr, text="Últimas partidas", font=(base_font, 11, "bold")).grid(row=0, column=0, sticky="w",
+    res_fr = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)   # último informe
+    ttk.Label(last_fr, text="Últimas partidas", font=(base_font, 11, "bold")).grid(row=1, column=0, sticky="w",
                                                                                     padx=px(2), pady=(0, px(4)))
     last_list = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)
-    last_list.grid(row=1, column=0, sticky="ew")
+    last_list.grid(row=2, column=0, sticky="ew")
     last_list.columnconfigure(0, weight=1)
     last_desc = ttk.Label(last_fr, style="Desc.TLabel", justify="left", compound="left", wraplength=px(600))
     LAST = {"imgs": [], "dir": None}
@@ -8771,10 +8839,12 @@ def build_ui():
 
     def refresh_last():
         try:
-            ss = recent_sessions(5)
+            all_ = recent_sessions(40, scan=150)
+            ss = [(d, sm) for d, sm, n, prev in sessions_by_game(all_)[:5]]
+            info = {d: (n, prev) for d, sm, n, prev in sessions_by_game(all_)}
         except Exception:
             log_event("WARN", "No se pudieron leer las últimas partidas", sys.exc_info())
-            ss = []
+            ss, info, all_ = [], {}, []
         for w__ in last_list.winfo_children():
             w__.destroy()
         LAST["dir"] = ss[0][0] if ss else None
@@ -8808,8 +8878,10 @@ def build_ui():
                 when = datetime.datetime.strptime(os.path.basename(d)[:15], "%Y%m%d_%H%M%S").strftime("%d/%m %H:%M")
             except Exception:
                 pass
-            wh_ = tk.Label(r_, text=("   %s" % when.split(" ")[0]) if compact else
-                           "   %s · %s jugado" % (when, fmt_dur(sm.get("play_duration") or 0)), bg=CARD_BG,
+            n_, prev_ = info.get(d, (1, None))
+            cnt_ = (" · %d partidas" % n_) if n_ > 1 else ""
+            wh_ = tk.Label(r_, text=("   %s%s" % (when.split(" ")[0], cnt_)) if compact else
+                           "   %s · %s jugado%s" % (when, fmt_dur(sm.get("play_duration") or 0), cnt_), bg=CARD_BG,
                            fg=CARD_MUT, font=(base_font, 9))
             wh_.grid(row=0, column=2, sticky="w")
             parts += [ic_, nm_, wh_]
@@ -8818,8 +8890,9 @@ def build_ui():
                                image=I("device-gamepad-2", 12, PILL_GM[1]) if compact else "", font=(base_font, 8, "bold"),
                                padx=px(6))
                 gm_.grid(row=0, column=3, padx=(px(6), px(6)))
+            before_ = (" (antes %.0f)" % prev_["low1_fps"]) if prev_ and prev_.get("low1_fps") and not compact else ""
             fps_ = tk.Label(r_, text=("%.0f FPS" % sm["avg_fps"]) if compact else
-                            "%.0f FPS · 1 %% bajo %.0f" % (sm["avg_fps"], sm.get("low1_fps") or 0),
+                            "%.0f FPS · 1 %% bajo %.0f%s" % (sm["avg_fps"], sm.get("low1_fps") or 0, before_),
                             bg=CARD_BG, fg=CARD_FG, font=(base_font, 9))
             fps_.grid(row=0, column=4, sticky="e", padx=(px(6), px(12)))
             color, word = session_grade(sm)
@@ -8839,12 +8912,12 @@ def build_ui():
                 fly_hover_main(parts, CARD_BG, CARD_HOVER)
         cmp_ = ""
         try:
-            cmp_ = gm_compare_text(gm_compare(ss[0][1]["game"]))
+            cmp_ = gm_compare_text(gm_compare(ss[0][1]["game"], all_))
         except Exception:
             log_event("WARN", "No se pudo comparar con y sin modo juego", sys.exc_info())
         if cmp_:
             last_desc.configure(text=cmp_, image=I("device-gamepad-2", 14, ICO_MUT, gap=6))
-            last_desc.grid(row=2, column=0, sticky="w", padx=px(2), pady=(px(5), 0))
+            last_desc.grid(row=3, column=0, sticky="w", padx=px(2), pady=(px(5), 0))
         else:
             last_desc.grid_remove()
         last_fr.grid(row=5, column=0, sticky="new")
@@ -8869,6 +8942,73 @@ def build_ui():
     def open_last():
         open_report(LAST["dir"])
     root.after(300, refresh_last)
+
+    REP = {"path": None, "html": None}
+    SEV_UI = {"CRÍTICO": ("bad", "alert-triangle"), "AVISO": ("warn", "alert-triangle"), "OK": ("ok", "circle-check"),
+              "INFO": ("mut", "circle-minus")}
+
+    def show_result(text, path):
+        """Tarjeta chica con el resultado del último informe (chequeo o partida): el veredicto y los avisos."""
+        for w__ in res_fr.winfo_children():
+            w__.destroy()
+        verdict, items, n_ok = report_summary(text)
+        if not verdict:
+            res_fr.grid_remove()
+            return
+        REP["path"], REP["html"] = path, S.get("last_html")
+        bad = [x for x in items if x[0] in ("CRÍTICO", "AVISO")]
+        res_fr.columnconfigure(1, weight=1)
+        kind = "bad" if any(x[0] == "CRÍTICO" for x in bad) else ("warn" if bad else "ok")
+        col_ = LVL_COL_MAIN[kind]
+        tk.Label(res_fr, image=I("stethoscope" if not (S.get("fps") or {}).get("per_sec") else "player-play", 20, col_),
+                 bg=CARD_BG).grid(row=0, column=0, rowspan=2, sticky="nw", padx=(px(12), px(10)), pady=(px(10), 0))
+        when = datetime.datetime.now().strftime("%H:%M")
+        title = "Resultado del chequeo · %s" % when
+        fp_ = S.get("fps") or {}
+        if fp_.get("per_sec") and fp_.get("game"):
+            title = "Resultado de la partida (%s) · %s" % (game_label(fp_["game"]), when)
+        top = tk.Frame(res_fr, bg=CARD_BG)
+        top.grid(row=0, column=1, sticky="ew", pady=(px(9), 0))
+        tk.Label(top, text=title, bg=CARD_BG, fg=CARD_FG, font=(base_font, 10, "bold")).pack(side="left")
+        x_ = tk.Label(top, image=I("x", 14, CARD_MUT), bg=CARD_BG, cursor="hand2")
+        x_.pack(side="right", padx=(0, px(10)))
+        x_.bind("<Button-1>", lambda e: res_fr.grid_remove())
+        wl = max(px(300), (root.winfo_width() or px(1000)) - px(110))
+        tk.Label(res_fr, text=verdict, bg=CARD_BG, fg=col_, font=(base_font, 9, "bold"), justify="left", anchor="w",
+                 wraplength=wl).grid(row=1, column=1, sticky="w")
+        body = tk.Frame(res_fr, bg=CARD_BG)
+        body.grid(row=2, column=1, sticky="ew", pady=(px(4), 0))
+        for sev, t_, d_, a_ in bad[:4]:
+            k_, ic_ = SEV_UI.get(sev, ("mut", "circle-minus"))
+            c2 = LVL_COL_MAIN.get(k_, CARD_MUT)
+            tk.Label(body, text="%s: %s" % (t_, d_ or a_), image=I(ic_, 13, c2, gap=6), compound="left", bg=CARD_BG,
+                     fg=CARD_FG, font=(base_font, 9), justify="left", anchor="w", wraplength=wl).pack(anchor="w", pady=1)
+        extra = []
+        if len(bad) > 4:
+            extra.append("%d aviso(s) más" % (len(bad) - 4))
+        if n_ok:
+            extra.append("%d cosa(s) revisadas sin problemas" % n_ok)
+        foot = tk.Frame(res_fr, bg=CARD_BG)
+        foot.grid(row=3, column=1, sticky="ew", pady=(px(6), px(10)))
+        if extra:
+            tk.Label(foot, text=" · ".join(extra), bg=CARD_BG, fg=CARD_MUT, font=(base_font, 9)).pack(side="left")
+        lk = tk.Label(foot, text="Ver informe completo", bg=CARD_BG, fg=ICO, font=(base_font, 9, "bold"),
+                      cursor="hand2", image=I("chevron-right", 12, ICO, gap=2), compound="right")
+        lk.pack(side="right", padx=(0, px(10)))
+        lk.bind("<Button-1>", lambda e: open_full_report())
+        res_fr.grid(row=0, column=0, sticky="ew", pady=(0, px(10)))
+        last_fr.grid(row=5, column=0, sticky="new")
+        root.after(1500, lambda: prog_fr.grid_remove() if not PG["running"] else None)   # el resumen ya lo dice
+
+    def open_full_report():
+        h_ = REP.get("html")
+        if h_ and os.path.isfile(h_):
+            S["last_html"] = h_
+            on_open_html()
+        elif REP.get("path") and os.path.isfile(REP["path"]):
+            open_target(REP["path"])
+        else:
+            details_show(True)
 
     txt_frame = ttk.Frame(root)
     txt_frame.grid(row=6, column=0, sticky="nsew", padx=px(12), pady=px(4))
@@ -10653,6 +10793,7 @@ def build_ui():
                     S["fps"] = analyze_fps(frames, series, tgt, game, per_app, note, display=disp,
                                            overlay=[list(x) for x in getattr(pm, "hud_vis", [])])
                     S["fps"]["admin"] = bool(is_admin())
+                    S["fps"]["pm_lost"] = pm.lost_events()
                     try:
                         pm.disk_temp_end = disk_temps()
                         pm._write_meta()
@@ -11162,6 +11303,10 @@ def build_ui():
                 elif kind == "report":
                     txt.delete("1.0", "end")
                     say(m[1])
+                    try:
+                        show_result(m[1], m[2])
+                    except Exception:
+                        log_event("WARN", "No se pudo armar el resumen del informe", sys.exc_info())
                     root.clipboard_clear()
                     root.clipboard_append(m[1])
                     say("")
