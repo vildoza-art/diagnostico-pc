@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.34.0 Panel de la bandeja: tocar "Refrescar PC" hace al instante el refresco rápido (temporales, DNS, RAM, memoria
+         en espera y hora) sin abrir ventanas; la flechita de la derecha abre la lista para elegir (Bluetooth, sonido,
+         Explorador, red...). Tocar el cuadro "Libre en C:" borra temporales y cachés y muestra el espacio nuevo.
   1.33.0 Refrescar PC suma: liberar la RAM de los programas en segundo plano y sincronizar la hora (marcados), y
          reiniciar la conexión de red y la búsqueda de Windows (desmarcados). En el panel de la bandeja, tocar el
          cuadro "RAM en uso" libera RAM ahí mismo.
@@ -224,7 +227,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.33.0"
+VERSION = "1.34.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2357,6 +2360,7 @@ def _http_get(url, timeout=60, attempts=NET_ATTEMPTS, sleep=time.sleep, progress
 # en C:\DiagnosticoPC\versiones para poder volver atrás. Solo mira al abrir el programa o el panel (nada de fondo).
 UPDATE_REPO = "vildoza-art/diagnostico-pc"   # dónde se publican las versiones (vacío = solo desde archivo)
 UPDATE_ASSET = "diagnostico_bios.pyw"
+HERO_SUB = "Un toque: refresco rápido · la flecha: elegir qué"
 UPDATE_CHECK_EVERY_S = 3 * 3600           # GitHub: como mucho cada 3 horas (al abrir el programa o el panel)
 UPDATE_KEEP = 10
 UPDATE_MARK = 'APP_TITLE = "Diagnóstico de PC y juegos"'
@@ -6414,10 +6418,10 @@ REFRESH_STEPS = (
     ("time", "Sincronizar la hora de Windows",
      "Si el reloj se desfasó, algunos juegos online, Steam y páginas seguras dan error de conexión.", True, True),
     ("audio", "Reiniciar el sonido de Windows", "Arregla sonido trabado o sin audio. El sonido se corta 1-2 segundos.",
-     True, True),
+     False, True),
     ("bt", "Reiniciar el Bluetooth",
      "Destraba mandos (como el de PS5) que no se reconectan. Los aparatos Bluetooth se desconectan unos segundos y "
-     "vuelven solos.", True, True),
+     "vuelven solos.", False, True),
     ("net", "Reiniciar la conexión de red",
      "Para cuando internet anda raro o no carga. Corta la conexión 5-10 segundos: no lo uses en medio de una partida.",
      False, True),
@@ -6426,8 +6430,9 @@ REFRESH_STEPS = (
     ("gpu", "Reiniciar el controlador de video",
      "Como Win+Ctrl+Shift+B: la pantalla parpadea 1-2 segundos. No lo uses con un juego abierto.", False, False),
     ("explorer", "Reiniciar el Explorador de Windows",
-     "Arregla la barra de tareas o el menú Inicio trabados. Se cierran las carpetas que tengas abiertas.", True, False),
+     "Arregla la barra de tareas o el menú Inicio trabados. Se cierran las carpetas que tengas abiertas.", False, False),
 )
+REFRESH_QUICK = ("temp", "dns", "ram", "standby", "time")     # el botón Refrescar PC del panel, de un toque
 REFRESH_NOTE = ("Hace lo que suele arreglar una PC \"cansada\" sin reiniciar. No reemplaza un reinicio completo: no "
                 "recarga Windows ni los controladores desde cero.")
 REFRESH_BT_PS = (
@@ -9007,13 +9012,40 @@ def build_ui():
         threading.Thread(target=work, name="refrescar", daemon=True).start()
         ensure_poll()
 
+    def rf_quick():
+        """Toque en 'Refrescar PC' del panel: el combo que no molesta (temporales, DNS, RAM, memoria en espera y hora),
+        sin abrir ninguna ventana. Lo demás (Bluetooth, sonido, Explorador...) se elige con la flechita."""
+        if RF["busy"]:
+            return
+        adm_ = is_admin()
+        need = {s_[0] for s_ in REFRESH_STEPS if s_[4]}
+        keys = [k for k in REFRESH_QUICK if adm_ or k not in need]
+        RF["busy"] = True
+        RF["quick"] = True
+        RF["step"] = "Refrescando la PC…"
+        ev = threading.Event()
+        RF["cancel"] = ev
+        game_ = S["pm"] is not None
+
+        def work():
+            try:
+                r = refresh_run(keys, [], adm_, game_, ev, lambda i, n, k, st, det: q.put(("rf_step", i, n, k, st, det)))
+                q.put(("rf_done", r))
+            except Exception:
+                log_event("ERROR", "Refrescar PC (rápido) falló", sys.exc_info())
+                q.put(("rf_done", None))
+        threading.Thread(target=work, name="refrescar", daemon=True).start()
+        ensure_poll()
+        hero_sub_update()
+
     RF_MARK = {"ok": ("listo", "ok"), "skip": ("omitido", "na"), "error": ("falló", "bad")}
     RF_ICO = {"ok": "circle-check", "skip": "circle-minus", "error": "circle-x"}
 
     def rf_step(i, n, k, st, det):
         name = next((s[1] for s in REFRESH_STEPS if s[0] == k), k)
         RF["step"] = "Refrescando la PC: %s (%d de %d)" % (name, min(i + 1, n), n) if st == "run" else RF["step"]
-        if RF["win"] is None:
+        hero_sub_update()
+        if RF["win"] is None or k not in RF["rows"]:
             return
         anim_pbar(RF["w"]["pb"], int(1000 * i / max(n, 1)))
         stl = RF["rows"][k][1]
@@ -9038,13 +9070,35 @@ def build_ui():
             if (r.get("bt") or ("",))[0] == "ok":
                 msg += " " + REFRESH_BT_HINT
         say(msg)
-        tray_notify(msg)
+        quick_ = RF.pop("quick", False)
+        RF["last_msg"] = msg
+        hero_sub_update(done=True)
+        if not (quick_ and FLY.get("win") is not None):
+            tray_notify(msg)
         if RF["win"] is not None:
             anim_pbar(RF["w"]["pb"], 1000)
             RF["w"]["st"].configure(text=msg + " Si algo sigue fallando, ahí sí conviene reiniciar.",
                                     fg=LVL_COL["ok"] if r else LVL_COL["bad"])
             RF["w"]["go"].configure(state="normal")
             RF["w"]["close"].configure(text="Listo")
+
+    def hero_sub_update(done=False):
+        """Subtítulo del botón Refrescar PC del panel: qué hace, cómo va o cómo terminó."""
+        h_ = FLY.get("hero_sub")
+        if h_ is None:
+            return
+        try:
+            if not h_.winfo_exists():
+                return
+            if RF["busy"]:
+                h_.configure(text=(RF.get("step") or "Refrescando la PC…").replace("Refrescando la PC: ", ""))
+            elif done and RF.get("last_msg"):
+                h_.configure(text=RF["last_msg"].split(" Tocá")[0])
+                h_.after(6000, lambda: (not RF["busy"]) and h_.winfo_exists() and h_.configure(text=HERO_SUB))
+            else:
+                h_.configure(text=HERO_SUB)
+        except Exception:
+            pass
 
     def tray_notify(msg, title=APP_TITLE):
         """Aviso de Windows desde el ícono de la bandeja, solo si la ventana principal no está a la vista."""
@@ -10147,6 +10201,8 @@ def build_ui():
                     pcm_ram_done(m[1])
                 elif kind == "fly_ram":
                     fly_ram_done(m[1])
+                elif kind == "fly_disk":
+                    fly_disk_done(m[1])
                 elif kind == "pcm":
                     pcm_done(m[1])
                 elif kind == "tray_ready":
@@ -10352,7 +10408,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy")
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy")
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -10450,24 +10506,34 @@ def build_ui():
         fly_hover([b_], FC["surf"], FC["hover"])
         return b_
 
-    def fly_hero(parent, cmd):
-        """Botón grande de Refrescar PC: ícono en un recuadro, título, una línea que explica y una flechita."""
+    def fly_hero(parent, quick, more):
+        """Botón grande de Refrescar PC: un toque hace el combo rápido ahí mismo; la flechita de la derecha abre la
+        lista para elegir pasos (Bluetooth, sonido, Explorador...)."""
         bg_ = FC["acc"]
-        f = tk.Frame(parent, bg=bg_, padx=px(12), pady=px(9))
-        sq = tk.Label(f, bg=FC["hero_sq"], image=I("refresh", 19, FC["hero_ic"]), width=px(32), height=px(32))
+        f = tk.Frame(parent, bg=bg_)
+        main = tk.Frame(f, bg=bg_, padx=px(12), pady=px(9))
+        main.pack(side="left", fill="both", expand=True)
+        sq = tk.Label(main, bg=FC["hero_sq"], image=I("refresh", 19, FC["hero_ic"]), width=px(32), height=px(32))
         sq.pack(side="left")
-        tx = tk.Frame(f, bg=bg_)
-        tx.pack(side="left", padx=(px(11), 0))
+        tx = tk.Frame(main, bg=bg_)
+        tx.pack(side="left", padx=(px(11), 0), fill="x", expand=True)
         t1 = tk.Label(tx, text="Refrescar PC", bg=bg_, fg=FC["acc_fg"], font=(base_font, 11, "bold"), anchor="w")
         t1.pack(fill="x")
-        t2 = tk.Label(tx, text="Como recién arrancada, sin reiniciar", bg=bg_, fg=FC["hero_sub"],
-                      font=(base_font, 8), anchor="w")
+        t2 = tk.Label(tx, text=HERO_SUB, bg=bg_, fg=FC["hero_sub"], font=(base_font, 8), anchor="w", justify="left",
+                      wraplength=px(200))
         t2.pack(fill="x")
-        ch = tk.Label(f, bg=bg_, image=I("chevron-right", 17, FC["acc_fg"]))
-        ch.pack(side="right")
-        parts = [f, tx, t1, t2, ch]
-        fly_click(parts + [sq], lambda: fly_do(cmd))
-        fly_hover(parts, bg_, FC["acc_hover"])
+        FLY["hero_sub"] = t2
+        tk.Frame(f, bg=FC["hero_sq"], width=1).pack(side="left", fill="y", pady=px(8))
+        more_f = tk.Frame(f, bg=bg_, padx=px(10))
+        more_f.pack(side="right", fill="y")
+        ch = tk.Label(more_f, bg=bg_, image=I("chevron-right", 17, FC["acc_fg"]))
+        ch.pack(expand=True)
+        mparts = [main, sq, tx, t1, t2]
+        fly_click(mparts, quick)
+        fly_hover([main, tx, t1, t2], bg_, FC["acc_hover"])
+        fly_click([more_f, ch], lambda: fly_do(more))
+        fly_hover([more_f, ch], bg_, FC["acc_hover"])
+        hero_sub_update()
         return f
 
     def fly_tile(parent, label, value, sub, frac, lvl, ico):
@@ -10555,6 +10621,79 @@ def build_ui():
             tray_notify(msg)
         say("Panel: " + msg)
 
+    def fly_disk_tile(tile):
+        """El cuadro 'Libre en C:' se puede tocar: borra temporales y cachés que Windows regenera (lo mismo que la
+        Limpieza del PC Manager, sin la papelera) y muestra cuánto espacio quedó."""
+        P_ = tile._parts
+        parts = [tile, P_["label"], P_["value"], P_["sub"]]
+        FLY["disk_tile"] = tile
+        lab0 = P_["label"].cget("text")
+
+        def enter(_e=None):
+            if not FLY.get("disk_busy"):
+                P_["label"].configure(text="Tocá para liberar", fg=FC["acc"], image=I("brush", 13, FC["acc"], gap=5))
+
+        def leave(_e=None):
+            if not FLY.get("disk_busy"):
+                P_["label"].configure(text=lab0, fg=FC["mut"], image=I("database", 13, FC["mut"], gap=5))
+        for w__ in parts:
+            w__.bind("<Enter>", enter, add="+")
+            w__.bind("<Leave>", leave, add="+")
+        fly_hover(parts, FC["surf"], FC["hover"])
+        fly_click(parts, fly_disk_free)
+
+    def fly_disk_free():
+        if FLY.get("disk_busy") or CL["busy"]:
+            return
+        t_ = FLY.get("disk_tile")
+        FLY["disk_busy"] = True
+        if t_ is not None:
+            t_._parts["label"].configure(text="Liberando espacio…", fg=FC["acc"], image=I("brush", 13, FC["acc"], gap=5))
+        adm_ = is_admin()
+
+        def work():
+            try:
+                tg = [x for x in clean_targets() if x["kind"] != "recycle"]
+                sc = clean_scan(tg, adm_)
+                r = clean_run(tg, [x["key"] for x in tg], sc)
+                q.put(("fly_disk", r))
+            except Exception as e:
+                log_event("ERROR", "Liberar espacio (panel) falló", sys.exc_info())
+                q.put(("fly_disk", {"error": str(e)[:120]}))
+        threading.Thread(target=work, name="liberar_disco", daemon=True).start()
+        ensure_poll()
+
+    def fly_disk_done(r):
+        FLY["disk_busy"] = False
+        if r.get("error"):
+            msg = "No se pudo liberar espacio"
+        else:
+            msg = ("Liberados %s" % fmt_bytes(r["freed"])) if r.get("freed", 0) >= 50 * 2 ** 20 else (
+                "No había mucho para borrar")
+        t_ = FLY.get("disk_tile")
+        try:
+            if t_ is not None and t_.winfo_exists():
+                P_ = t_._parts
+                old_ = P_.get("free_gb") or 0
+                try:
+                    new_ = shutil.disk_usage(P_["letter"] + "\\").free / 2 ** 30
+                except Exception:
+                    new_ = old_ + (r.get("freed", 0) / 2 ** 30)
+                P_["free_gb"] = new_
+                tween(P_["value"], "num", 450, lambda e: P_["value"].configure(text="%.0f GB" % (old_ + (new_ - old_) * e)))
+                if P_.get("total_gb"):
+                    anim_fill(P_["fill"], 1 - new_ / P_["total_gb"], 500)
+                okc = LVL_COL["ok"] if not r.get("error") else LVL_COL["bad"]
+                P_["sub"].configure(text=msg, fg=okc, image=I("circle-check" if not r.get("error") else "circle-x", 12,
+                                                              okc, gap=4))
+                P_["label"].configure(text="Libre en %s" % P_["letter"], fg=FC["mut"], image=I("database", 13, FC["mut"],
+                                                                                              gap=5))
+            else:
+                tray_notify(msg)
+        except Exception:
+            tray_notify(msg)
+        say("Panel: " + msg + ".")
+
     def fly_data():
         d_ = {"ram": None, "c": None, "up": None}
         try:
@@ -10632,14 +10771,17 @@ def build_ui():
         if c_ and c_.get("total_gb"):
             fp = 100.0 * c_["free_gb"] / c_["total_gb"]
             lvl = "bad" if fp < 10 else ("warn" if fp < 15 else "ok")
-            fly_tile(g, "Libre en %s" % c_["letter"], "%.0f GB" % c_["free_gb"], "%.0f %% libre" % fp, 1 - fp / 100,
-                     lvl, "database").grid(row=0, column=1, sticky="nsew", padx=(px(4), 0))
+            dt_ = fly_tile(g, "Libre en %s" % c_["letter"], "%.0f GB" % c_["free_gb"], "%.0f %% libre" % fp,
+                           1 - fp / 100, lvl, "database")
+            dt_.grid(row=0, column=1, sticky="nsew", padx=(px(4), 0))
+            dt_._parts.update(total_gb=c_["total_gb"], free_gb=c_["free_gb"], letter=c_["letter"])
+            fly_disk_tile(dt_)
         else:
             fly_tile(g, "Libre en C:", "—", "no se pudo leer", 0, "na", "database").grid(
                 row=0, column=1, sticky="nsew", padx=(px(4), 0))
         o = tk.Frame(body, bg=FC["bg"], padx=px(12))
         o.pack(fill="x")
-        fly_hero(o, rf_open).pack(fill="x")
+        fly_hero(o, rf_quick, rf_open).pack(fill="x")
         up = d_.get("up")
         if up is not None:
             warn_ = up >= PCM_UPTIME_WARN_D * 86400
