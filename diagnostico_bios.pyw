@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.30.1 Opciones avanzadas: si la ventana queda más chica que el contenido aparece una barra de desplazamiento y se
+         puede bajar con la rueda del mouse.
   1.30.0 Actualizaciones por internet: busca versiones nuevas en github.com/vildoza-art/diagnostico-pc (una vez por
          día, al abrir el programa; sin internet no pasa nada). El instalador para otras PC trae Python incluido.
   1.29.0 Actualizaciones: el programa encuentra solo la versión nueva (en GitHub una vez por día, si está configurado,
@@ -211,7 +213,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.30.0"
+VERSION = "1.30.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("upd", "Actualizaciones y versiones"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -8053,8 +8055,41 @@ def build_ui():
     if DK:
         adv.configure(bg=DARK["bg"])
     adv.transient(root)
-    adv_body = ttk.Frame(adv, padding=px(12))
-    adv_body.pack(fill="both", expand=True)
+    # contenido con barra de desplazamiento: si la ventana queda chica, se baja con la rueda del mouse
+    adv_canvas = tk.Canvas(adv, highlightthickness=0, bd=0,
+                           bg=DARK["bg"] if DK else (style.lookup("TFrame", "background") or root.cget("bg")))
+    adv_vsb = ttk.Scrollbar(adv, orient="vertical", command=adv_canvas.yview)
+    adv_canvas.configure(yscrollcommand=adv_vsb.set)
+    adv_canvas.pack(side="left", fill="both", expand=True)
+    adv_body = ttk.Frame(adv_canvas, padding=px(12))
+    adv_win_id = adv_canvas.create_window(0, 0, window=adv_body, anchor="nw")
+
+    def adv_scroll_update(_e=None):
+        adv_canvas.configure(scrollregion=(0, 0, adv_body.winfo_reqwidth(), adv_body.winfo_reqheight()))
+        need = adv_body.winfo_reqheight() > adv_canvas.winfo_height() + 2
+        if need and not adv_vsb.winfo_ismapped():
+            adv_vsb.pack(side="right", fill="y", before=adv_canvas)
+        elif not need and adv_vsb.winfo_ismapped():
+            adv_vsb.pack_forget()
+            adv_canvas.yview_moveto(0)
+    adv_body.bind("<Configure>", adv_scroll_update)
+    adv_canvas.bind("<Configure>", lambda e: (adv_canvas.itemconfigure(adv_win_id, width=e.width), adv_scroll_update()))
+
+    def adv_wheel(e):
+        """Rueda del mouse en cualquier parte de la ventana de opciones (menos en listas y casillas numéricas)."""
+        try:
+            w_ = e.widget
+            if w_.winfo_toplevel() is not adv or not adv_vsb.winfo_ismapped():
+                return None
+            if w_.winfo_class() in ("TCombobox", "TSpinbox", "Listbox", "Text"):
+                return None
+        except Exception:
+            return None
+        adv_canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
+        return "break"
+    root.bind_all("<MouseWheel>", adv_wheel, add="+")
+    root.bind_all("<Button-4>", lambda e: (setattr(e, "delta", 120), adv_wheel(e))[1], add="+")
+    root.bind_all("<Button-5>", lambda e: (setattr(e, "delta", -120), adv_wheel(e))[1], add="+")
     sections = {}
     for key_, title_ in ADV_SECTIONS:
         lf = ttk.LabelFrame(adv_body, text=title_, padding=(px(10), px(6)))
