@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.31.0 Buscar actualizaciones desde la versión (arriba a la derecha de la ventana, o abajo en el medio del panel):
+         un clic busca ahora, y si hay una nueva dice "Actualizar a vX" y la instala. Busca solo cada 3 horas como
+         mucho (antes una vez por día). La sección de versiones pasó al final de Opciones avanzadas.
   1.30.1 Opciones avanzadas: si la ventana queda más chica que el contenido aparece una barra de desplazamiento y se
          puede bajar con la rueda del mouse.
   1.30.0 Actualizaciones por internet: busca versiones nuevas en github.com/vildoza-art/diagnostico-pc (una vez por
@@ -213,11 +216,11 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.30.1"
+VERSION = "1.31.0"
 ADV_BUTTON = "Opciones avanzadas"
-ADV_SECTIONS = (("vista", "Apariencia"), ("upd", "Actualizaciones y versiones"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
+ADV_SECTIONS = (("vista", "Apariencia"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
-                ("hist", "Informes e historial"))
+                ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"))
 EXPERT_SECTION = ("cc", "Curve Optimizer por núcleo (CoreCycler)")
 EXPERT_SHOW, EXPERT_HIDE = "▸ Mostrar opciones de experto (overclock)", "▾ Ocultar opciones de experto"
 WINDOW_TITLE = "%s  v%s" % (APP_TITLE, VERSION)
@@ -2346,7 +2349,7 @@ def _http_get(url, timeout=60, attempts=NET_ATTEMPTS, sleep=time.sleep, progress
 # en C:\DiagnosticoPC\versiones para poder volver atrás. Solo mira al abrir el programa o el panel (nada de fondo).
 UPDATE_REPO = "vildoza-art/diagnostico-pc"   # dónde se publican las versiones (vacío = solo desde archivo)
 UPDATE_ASSET = "diagnostico_bios.pyw"
-UPDATE_CHECK_EVERY_S = 24 * 3600
+UPDATE_CHECK_EVERY_S = 3 * 3600           # GitHub: como mucho cada 3 horas (al abrir el programa o el panel)
 UPDATE_KEEP = 10
 UPDATE_MARK = 'APP_TITLE = "Diagnóstico de PC y juegos"'
 _UPD_NAME_RX = re.compile(r"^diagnostico_bios.*\.pyw$", re.I)
@@ -7826,9 +7829,15 @@ def build_ui():
              font=(base_font, 17, "bold"), bd=0).pack(side="left")
     tk.Label(head, text="RENDIMIENTO  ·  ESTABILIDAD  ·  SENSORES", bg=hb_, fg="#5fb8c8" if DK else UI_ACCENT_SUB,
              font=(base_font, 8, "bold"), bd=0).grid(row=1, column=1, sticky="w")
-    tk.Label(head, text="v" + VERSION, bg=hb_, fg=DARK["muted"] if DK else UI_ACCENT_SUB, font=(base_font, 9),
-             padx=px(8), pady=px(1), highlightthickness=1,
-             highlightbackground=DARK["border"] if DK else "#5a7fb3").grid(row=0, column=2, sticky="ne")
+    ver_lbl = tk.Label(head, text="v" + VERSION, bg=hb_, fg=DARK["muted"] if DK else UI_ACCENT_SUB, font=(base_font, 9),
+                       padx=px(8), pady=px(1), highlightthickness=1, cursor="hand2",
+                       highlightbackground=DARK["border"] if DK else "#5a7fb3")
+    ver_lbl.grid(row=0, column=2, sticky="ne")
+    VER_FG = DARK["muted"] if DK else UI_ACCENT_SUB
+    # la versión, arriba a la derecha, es también el botón (discreto) de buscar actualizaciones
+    ver_lbl.bind("<Button-1>", lambda e: upd_corner_click())
+    ver_lbl.bind("<Enter>", lambda e: ver_lbl.configure(fg="#ffffff") if not upd_available() else None)
+    ver_lbl.bind("<Leave>", lambda e: upd_refresh_ui())
     badges = hw_badges()
     if badges:
         bfr = ttk.Frame(head, style="Head.TFrame")
@@ -10462,6 +10471,11 @@ def build_ui():
                      fg=FC["mut"], font=(base_font, 8), anchor="w").pack(fill="x")
         ft = tk.Frame(body, bg=FC["bg"], padx=px(12), pady=px(10))
         ft.pack(fill="x")
+        fv = tk.Label(ft, text="v" + VERSION, bg=FC["bg"], fg=FC["mut"], cursor="hand2", font=(base_font, 8))
+        fv.place(relx=0.5, rely=0.5, anchor="center")
+        fv.bind("<Button-1>", lambda e: upd_corner_click())
+        FLY["ver"] = fv
+        fv.after(10, upd_refresh_ui)
         for t_, fn_, side_, ic_ in (("Abrir ventana", restore_window, "left", "app-window"),
                                     ("Salir", lambda: q.put(("tray", "quit")) or ensure_poll(), "right", "power")):
             l_ = tk.Label(ft, text=t_, bg=FC["bg"], fg=FC["mut"], cursor="hand2", font=(base_font, 9),
@@ -10792,6 +10806,9 @@ def build_ui():
         if err:
             msg = (msg + " " if msg else "") + err
         UPD["note"] = msg
+        if UPD.pop("user_check", False):          # buscó a pedido: decir el resultado un momento
+            UPD["corner"] = "Sin conexión" if err else ("Al día ✓" if not av else "")
+            root.after(4000, lambda: (UPD.update(corner=""), upd_refresh_ui()))
         upd_refresh_ui()
         if av and ST.get("upd_seen") != av[2]:
             ST["upd_seen"] = av[2]
@@ -10891,7 +10908,36 @@ def build_ui():
             return
         upd_install(p_, allow_older=True)
 
+    def upd_corner_click():
+        """Clic en la versión (ventana o panel): si hay una nueva, la instala; si no, busca ahora."""
+        if upd_available():
+            upd_install()
+            return
+        UPD["user_check"] = True
+        UPD["corner"] = "Buscando…"
+        upd_refresh_ui()
+        upd_scan(force_online=True)
+
     def upd_refresh_ui():
+        av_ = upd_available()
+        try:
+            if UPD["busy"]:
+                ver_lbl.configure(text="Instalando…", fg=DARK["neon"] if DK else "#ffffff")
+            elif av_:
+                ver_lbl.configure(text="Actualizar a v%s" % av_[2], fg=DARK["neon"] if DK else "#ffffff")
+            elif UPD.get("corner"):
+                ver_lbl.configure(text=UPD["corner"], fg=VER_FG)
+            else:
+                ver_lbl.configure(text="v" + VERSION, fg=VER_FG)
+        except Exception:
+            pass
+        try:
+            F_ = FLY.get("ver")
+            if F_ is not None:
+                F_.configure(text=("Actualizar a v%s" % av_[2]) if av_ else (UPD.get("corner") or "v" + VERSION),
+                             fg=FC["acc"] if av_ else FC["mut"])
+        except Exception:
+            pass
         try:
             upd_note.configure(text=UPD["note"] or ("Tenés la versión %s." % VERSION))
             av = upd_available()
