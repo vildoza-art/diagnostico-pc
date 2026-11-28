@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.37.1 Arreglos: un clic en el ícono de la bandeja a veces abría también el programa completo (se tomaba como doble
+         clic); el ícono de la barra de tareas salía en blanco en la versión instalada; la rueda del mouse ya no cambia
+         listas ni números en Opciones avanzadas al bajar por la ventana (así se podía cambiar un ajuste sin querer).
   1.37.0 Resumen del último chequeo o partida en la ventana principal (veredicto, avisos y "Ver informe completo").
          "Últimas partidas" muestra una fila por juego (cuántas partidas y el 1 % bajo de la anterior). PresentMon mide con
          un búfer de 8192 eventos (con el de fábrica perdía cuadros si había muchas apps abiertas, y eso podía contarse
@@ -241,7 +244,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.37.0"
+VERSION = "1.37.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1138,6 +1141,7 @@ def tray_icon_class(base, on_event):
         (el tiempo de doble clic, como mucho 0,25 s) por si llega el segundo clic. Los tiempos salen de la hora real
         del clic que da Windows (GetMessageTime), no de cuándo se atiende, para no fallar si la PC está ocupada."""
         _last_up = None
+        _last_up_real = 0.0
         _skip_up = False
         _timer = None
 
@@ -1195,14 +1199,18 @@ def tray_icon_class(base, on_event):
                 if self._skip_up:                                  # el "soltar" del doble clic ya atendido
                     self._skip_up = False
                     return None
-                t_ms = self._msg_ms()
+                t_ms = self._msg_ms()                      # hora del clic según Windows (vale aunque la PC esté ocupada)
+                now = time.monotonic()
                 self._front()
-                if self._last_up is not None and ((t_ms - self._last_up) & 0xFFFFFFFF) <= self._dbl_ms():
+                # además, con el reloj propio: si GetMessageTime quedó viejo, dos clics separados por segundos
+                # parecían un doble clic y se abría el programa completo
+                if self._last_up is not None and ((t_ms - self._last_up) & 0xFFFFFFFF) <= self._dbl_ms() \
+                        and now - self._last_up_real <= self._dbl_ms() / 1000.0 + 0.6:
                     self._cancel()                                 # segundo clic a tiempo: programa completo
                     self._last_up = None
                     on_event("open")
                 else:
-                    self._last_up = t_ms
+                    self._last_up, self._last_up_real = t_ms, now
                     self._cancel()
                     self._panel_later()                            # un clic: el panel, si no llega otro
                 return None
@@ -8387,11 +8395,8 @@ def build_ui():
         root.iconphoto(True, LOGO["i96"], LOGO["i48"], LOGO["i32"])     # True: también las demás ventanas
     except Exception:
         log_event("WARN", "No se pudo cargar el logo del programa", sys.exc_info())
-    if IS_WINDOWS and os.path.isfile(ICON_PATH):
-        try:
-            root.iconbitmap(default=ICON_PATH)      # también lo heredan las demás ventanas
-        except Exception:
-            log_event("WARN", "No se pudo poner el ícono de la ventana", sys.exc_info())
+    # sin iconbitmap(icono.ico): el .ico del instalador trae las imágenes en PNG, Tk no las lee y pisaba el logo
+    # con un ícono en blanco en la barra de tareas. iconphoto (arriba) ya lo pone en todas las ventanas.
     try:
         UI_SCALE = float(root.tk.call("tk", "scaling")) / (96.0 / 72.0)     # 1.0 = 100 %, 1.5 = 150 %...
     except Exception:
@@ -9204,12 +9209,22 @@ def build_ui():
             w_ = e.widget
             if w_.winfo_toplevel() is not adv or not adv_vsb.winfo_ismapped():
                 return None
-            if w_.winfo_class() in ("TCombobox", "TSpinbox", "Listbox", "Text"):
+            if w_.winfo_class() in ("Listbox", "Text"):
                 return None
         except Exception:
             return None
         adv_canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
         return "break"
+
+    def wheel_keep_value(e):
+        """La rueda del mouse NO cambia listas desplegables ni casillas numéricas (así no se cambia un ajuste sin
+        querer al bajar por la ventana de opciones): mueve la página."""
+        adv_wheel(e)
+        return "break"
+    for cls_ in ("TCombobox", "TSpinbox"):
+        root.bind_class(cls_, "<MouseWheel>", wheel_keep_value)
+        root.bind_class(cls_, "<Button-4>", lambda e: (setattr(e, "delta", 120), wheel_keep_value(e))[1])
+        root.bind_class(cls_, "<Button-5>", lambda e: (setattr(e, "delta", -120), wheel_keep_value(e))[1])
     root.bind_all("<MouseWheel>", adv_wheel, add="+")
     root.bind_all("<Button-4>", lambda e: (setattr(e, "delta", 120), adv_wheel(e))[1], add="+")
     root.bind_all("<Button-5>", lambda e: (setattr(e, "delta", -120), adv_wheel(e))[1], add="+")
