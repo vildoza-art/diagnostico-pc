@@ -30,6 +30,15 @@ responden (te muestra cuáles), borrar temporales viejos, vaciar la caché de DN
 reiniciar el sonido de Windows, reiniciar el Bluetooth (para el mando de PS5 que no se reconecta), reiniciar el Explorador (barra de tareas; cierra las carpetas abiertas) y, si lo
 marcás, reiniciar el controlador de video (la pantalla parpadea; no con un juego abierto). No reemplaza un reinicio.
 
+Ventana principal: arriba, chips con el estado (sensores, administrador, modo juego). Debajo de los botones,
+"Últimas partidas": cada medición con el juego, la fecha, los FPS y cómo anduvo; un clic abre su informe. Si mediste
+el mismo juego con y sin modo juego, abajo dice si se notó la diferencia. Lo técnico está en "Detalles técnicos".
+
+Avisos al abrir: si el monitor está en menos Hz de los que soporta (por ejemplo 60 en un monitor de 165), "Pasar a
+165 Hz" lo cambia y pregunta si se ve bien; si no tocás nada en 15 s, vuelve solo a como estaba. Si el driver de la
+placa de video tiene más de unos 5 meses, avisa y abre la página oficial (AMD, NVIDIA o Intel); no descarga nada.
+"No avisar más" lo apaga.
+
 Modo juego (en el panel): pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la
 RAM de navegadores y programas de fondo (Chrome, Brave, Discord, Spotify…) y saca el plan de energía de "ahorro".
 Se prende solo al medir un juego y se apaga al terminar (se puede desactivar en Opciones avanzadas → Modo juego).

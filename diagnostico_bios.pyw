@@ -13,6 +13,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.36.0 Ventana principal renovada: botones como tarjetas (ícono de color, título y descripción adentro), chips de
+         estado (sensores, administrador, modo juego) en la cabecera, "Últimas partidas" (juego, cuándo, FPS, cómo anduvo
+         y si tenía el modo juego; un clic abre el informe) con la comparación con y sin modo juego, y el registro técnico
+         plegado en "Detalles técnicos". Nuevos avisos: monitor por debajo de su frecuencia (lo pasa a la máxima y, si no
+         tocás "Se ve bien" en 15 s, vuelve solo) y driver de video viejo o ausente (abre la página oficial; no descarga nada).
   1.35.0 Modo juego (fila en el panel de la bandeja; también se prende solo al medir un juego y se apaga al terminar):
          pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la RAM de navegadores y
          programas de fondo y saca el plan de energía de "ahorro"; al apagarlo (o al cerrar el programa, o al volver a
@@ -232,7 +237,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.35.0"
+VERSION = "1.36.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2395,6 +2400,8 @@ def update_check_source(data):
         compile(txt, "diagnostico_bios.pyw", "exec")
     except SyntaxError as e:
         return None, "el archivo está incompleto o dañado (línea %s)" % e.lineno
+    if 'if __name__ == "__main__":' not in txt[-3000:]:      # cortado justo en un fin de línea: compila, pero falta el final
+        return None, "el archivo está incompleto (le falta el final)"
     return m.group(1), None
 
 
@@ -5103,6 +5110,7 @@ def ensure_game_icon(game, exe, sdir):
 
 def game_label(game):
     g = re.sub(r"\.exe$", "", game or "juego", flags=re.I)
+    g = re.sub(r"[-_](Win64|Win32|WinGDK|WinGRTS)?[-_]?Shipping$|[-_](Win64|x64|DX11|DX12|D3D12)$", "", g, flags=re.I)
     return g.upper() if len(g) <= 4 else g
 
 
@@ -6854,6 +6862,248 @@ def refresh_run(keys, hung_pids, admin, game_running=False, cancel=None, on_step
     return res
 
 
+# ---- Monitor: Windows a veces deja el monitor en 60 Hz aunque soporte 144/165 (cable nuevo, driver reinstalado...).
+DISPLAY_CHANGES_FILE = "pantalla_cambios.json"
+
+
+def _norm_hz(hz):
+    hz = int(hz or 0)
+    if not 24 <= hz <= 1000:
+        return None
+    return hz + 1 if hz + 1 in (24, 30, 60, 75, 120, 144, 165, 240, 360) else hz
+
+
+def display_devices():
+    """Monitores conectados al escritorio: [(nombre_de_Windows, nombre_del_monitor)]. Vacío fuera de Windows."""
+    if not IS_WINDOWS:
+        return []
+    out = []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DISPLAY_DEVICEW(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("DeviceName", wintypes.WCHAR * 32),
+                        ("DeviceString", wintypes.WCHAR * 128), ("StateFlags", wintypes.DWORD),
+                        ("DeviceID", wintypes.WCHAR * 128), ("DeviceKey", wintypes.WCHAR * 128)]
+        u32 = ctypes.windll.user32
+        for i in range(16):
+            dd = DISPLAY_DEVICEW()
+            dd.cb = ctypes.sizeof(dd)
+            if not u32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+                break
+            if dd.StateFlags & 1:                         # DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                mon = DISPLAY_DEVICEW()
+                mon.cb = ctypes.sizeof(mon)
+                name = ""
+                if u32.EnumDisplayDevicesW(dd.DeviceName, 0, ctypes.byref(mon), 0):
+                    name = mon.DeviceString
+                out.append((dd.DeviceName, name or dd.DeviceString))
+    except Exception:
+        log_event("WARN", "No se pudo listar los monitores", sys.exc_info())
+    return out
+
+
+def display_max_hz(device):
+    """Mayor frecuencia que el monitor ofrece en la resolución actual (sin modos entrelazados)."""
+    import ctypes
+    cur = display_mode(device)
+    if not cur:
+        return None
+    best = 0
+    dm = _devmode_cls()()
+    dm.dmSize = ctypes.sizeof(dm)
+    for i in range(4000):
+        if not ctypes.windll.user32.EnumDisplaySettingsW(device, i, ctypes.byref(dm)):
+            break
+        if (int(dm.dmPelsWidth), int(dm.dmPelsHeight)) == cur[:2] and not dm.dmDisplayFlags & 2 \
+                and dm.dmBitsPerPel >= 24:
+            best = max(best, _norm_hz(dm.dmDisplayFrequency) or 0)
+    return best or None
+
+
+def monitor_hz_check():
+    """[{dev, name, w, h, cur, max}] de los monitores que están por debajo de lo que soportan (10 Hz o más)."""
+    out = []
+    for dev, name in display_devices():
+        try:
+            cur = display_mode(dev)
+            mx = display_max_hz(dev)
+            if cur and cur[2] and mx and mx >= cur[2] + 10:
+                out.append({"dev": dev, "name": name, "w": cur[0], "h": cur[1], "cur": cur[2], "max": mx})
+        except Exception:
+            log_event("WARN", "No se pudo revisar la frecuencia de un monitor", sys.exc_info(), context=dev)
+    return out
+
+
+def monitor_set_hz(dev, hz):
+    """Pone el monitor en hz (misma resolución). Primero le pregunta a Windows si se puede; guarda el cambio."""
+    import ctypes
+    cur = display_mode(dev)
+    dm = _devmode_cls()()
+    dm.dmSize = ctypes.sizeof(dm)
+    found = False
+    for i in range(4000):                          # el modo exacto que ofrece el monitor (59,94 → 59, 143,9 → 143...)
+        if not ctypes.windll.user32.EnumDisplaySettingsW(dev, i, ctypes.byref(dm)):
+            break
+        if cur and (int(dm.dmPelsWidth), int(dm.dmPelsHeight)) == cur[:2] and not dm.dmDisplayFlags & 2 \
+                and dm.dmBitsPerPel >= 24 and _norm_hz(dm.dmDisplayFrequency) == hz:
+            found = True
+            break
+    if not found:
+        raise OSError("el monitor no ofrece %d Hz en esta resolución" % hz)
+    dm.dmFields = 0x40000 | 0x80000 | 0x100000 | 0x400000      # BITSPERPEL | PELSWIDTH | PELSHEIGHT | DISPLAYFREQUENCY
+    f = ctypes.windll.user32.ChangeDisplaySettingsExW
+    if f(dev, ctypes.byref(dm), None, 2, None) != 0:            # CDS_TEST
+        raise OSError("Windows no aceptó %d Hz" % hz)
+    r = f(dev, ctypes.byref(dm), None, 1, None)                 # CDS_UPDATEREGISTRY: queda guardado
+    if r not in (0, 1):                                        # 1 = hace falta reiniciar
+        raise OSError("Windows no pudo cambiar a %d Hz (código %d)" % (hz, r))
+    _HZ_CACHE.clear()
+    try:
+        if not DATA_ROOT:
+            return r == 1
+        p = os.path.join(DATA_ROOT, DISPLAY_CHANGES_FILE)
+        hist = []
+        try:
+            with open(p, encoding="utf-8") as fh:
+                hist = json.load(fh)
+        except Exception:
+            pass
+        hist = (hist if isinstance(hist, list) else [])[-19:] + [
+            {"when": datetime.datetime.now().isoformat(timespec="seconds"), "dev": dev,
+             "before": cur[2] if cur else None, "after": hz}]
+        atomic_write_text(p, json.dumps(hist, ensure_ascii=False, indent=1))
+    except Exception:
+        log_event("WARN", "No se pudo guardar el cambio de frecuencia", sys.exc_info())
+    return r == 1
+
+
+# ---- Driver de video: lo lee del registro (instantáneo). No descarga nada: avisa y abre la página oficial.
+GPU_DRIVER_OLD_DAYS = 150
+GPU_DRIVER_PAGES = (("nvidia", "https://www.nvidia.com/en-us/geforce/drivers/"),
+                    ("geforce", "https://www.nvidia.com/en-us/geforce/drivers/"),
+                    ("amd", "https://www.amd.com/en/support/download/drivers.html"),
+                    ("radeon", "https://www.amd.com/en/support/download/drivers.html"),
+                    ("intel", "https://www.intel.com/content/www/us/en/support/detect.html"),
+                    ("arc", "https://www.intel.com/content/www/us/en/support/detect.html"))
+_GPU_NOT_DEDICATED = r"Microsoft|Basic|Remote|Virtual|Parsec|Meta|Radeon(\(TM\))? Graphics$|UHD|Iris|HD Graphics|\d{3}M\b"
+
+
+def gpu_drivers():
+    """[{name, date, version}] de las placas de video instaladas (date: datetime.date o None)."""
+    out = []
+    if not IS_WINDOWS:
+        return out
+    try:
+        import winreg
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+            for i in range(32):
+                try:
+                    sub = winreg.EnumKey(k, i)
+                except OSError:
+                    break
+                if not sub.isdigit():
+                    continue
+                try:
+                    with winreg.OpenKey(k, sub) as k2:
+                        g = {"name": str(winreg.QueryValueEx(k2, "DriverDesc")[0]), "date": None, "version": ""}
+                        for nm_ in ("DriverDate", "DriverVersion"):
+                            try:
+                                v_ = str(winreg.QueryValueEx(k2, nm_)[0])
+                            except OSError:
+                                continue
+                            if nm_ == "DriverVersion":
+                                g["version"] = v_
+                            else:
+                                try:
+                                    m_, d_, y_ = (int(x) for x in v_.split("-"))
+                                    g["date"] = datetime.date(y_, m_, d_)
+                                except Exception:
+                                    pass
+                        out.append(g)
+                except OSError:
+                    continue
+    except Exception:
+        log_event("WARN", "No se pudo leer el driver de video", sys.exc_info())
+    return out
+
+
+def gpu_driver_check(drivers=None, today=None):
+    """None si está todo bien; si no {"kind": "basic"|"old", "name", "date", "version", "days", "url"}."""
+    ds = gpu_drivers() if drivers is None else drivers
+    if not ds:
+        return None
+    real = [g for g in ds if not re.search(_GPU_NOT_DEDICATED, g["name"], re.I)]
+    if not real:
+        if any(re.search(r"Basic Display|Básico", g["name"], re.I) for g in ds):
+            return {"kind": "basic", "name": ds[0]["name"], "date": None, "version": "", "days": None, "url": None}
+        return None                                # solo la integrada: Windows Update la mantiene
+    g = real[0]
+    if not g["date"]:
+        return None
+    days = ((today or datetime.date.today()) - g["date"]).days
+    if days < GPU_DRIVER_OLD_DAYS:
+        return None
+    url = next((u for k, u in GPU_DRIVER_PAGES if k in g["name"].lower()), None)
+    return dict(g, kind="old", days=days, url=url)
+
+
+def recent_sessions(n=6, scan=80):
+    """[(carpeta, resumen)] de las últimas partidas medidas (al menos 1 minuto jugado), la más nueva primero."""
+    root = session_root()
+    out = []
+    if not root:
+        return out
+    try:
+        names = sorted(os.listdir(root), reverse=True)
+    except Exception:
+        return out
+    for nm_ in names[:scan]:
+        d = os.path.join(root, nm_)
+        try:
+            with open(os.path.join(d, "resumen.json"), encoding="utf-8") as f:
+                sm = json.load(f)
+        except Exception:
+            continue
+        if sm.get("game") and (sm.get("play_duration") or 0) >= 60 and sm.get("avg_fps"):
+            out.append((d, sm))
+            if len(out) >= n:
+                break
+    return out
+
+
+def gm_compare(game, sessions=None):
+    """Compara las partidas de un juego con y sin modo juego (hasta 5 de cada una). None si falta alguna de las dos."""
+    ss = recent_sessions(40) if sessions is None else sessions
+    w_, wo = [], []
+    for _d, sm in ss:
+        if sm.get("game") == game:
+            (w_ if sm.get("game_mode") else wo).append(sm)
+
+    def agg(lst):
+        lst = lst[:5]
+        play = sum(s.get("play_duration") or 0 for s in lst)
+        return {"n": len(lst), "low1": sum(s.get("low1_fps") or 0 for s in lst) / len(lst),
+                "trabas10": 600.0 * sum(s.get("notable_episodes") or 0 for s in lst) / play if play else 0.0}
+    if not w_ or not wo:
+        return None
+    return {"with": agg(w_), "without": agg(wo)}
+
+
+def gm_compare_text(c):
+    if not c:
+        return ""
+    a, b = c["with"], c["without"]
+    better = (a["trabas10"] < b["trabas10"] - 0.3) or (a["low1"] > b["low1"] * 1.05)
+    worse = (a["trabas10"] > b["trabas10"] + 0.3) or (a["low1"] < b["low1"] * 0.95)
+    verdict = ("te ayuda" if better and not worse else "no se nota diferencia" if not better and not worse
+               else "no ayudó (puede ser casualidad: medí alguna partida más)")
+    return ("Modo juego %s: trabas que se notan %.1f vs %.1f cada 10 min, 1 %% bajo %.0f vs %.0f FPS "
+            "(%d con / %d sin)." % (verdict, a["trabas10"], b["trabas10"], a["low1"], b["low1"], a["n"], b["n"]))
+
+
 def save_session(sdir, fp, extra_files=()):
     """Guarda el resumen de la sesión y mueve a la carpeta los archivos de la captura."""
     summ = {k: fp.get(k) for k in SUMMARY_KEYS}
@@ -6862,6 +7112,10 @@ def save_session(sdir, fp, extra_files=()):
     summ["n_episodes"] = len(fp.get("spike_episodes") or [])
     summ["notable_episodes"] = fp.get("notable_episodes")
     summ["when"] = datetime.datetime.now().isoformat(timespec="seconds")
+    try:
+        summ["game_mode"] = gm_state_load() is not None        # para comparar partidas con y sin modo juego
+    except Exception:
+        summ["game_mode"] = False
     atomic_write_text(os.path.join(sdir, "resumen.json"), json.dumps(summ, ensure_ascii=False, indent=1))
     for src in extra_files:
         try:
@@ -7967,7 +8221,8 @@ HELP_TEXT = (
 SETTINGS_KEYS = {"theme": "Oscuro", "tray": True, "autostart": False, "ask_admin": True, "target": 0, "game": "", "source": "Automática", "expected": "Automático", "days": 7,
                  "ram_min": 30, "ram_pct": 70, "hud": True,
                  "hud_mode": HUD_MODES[0], "hud_corner": HUD_CORNERS[0], "hud_size": "Normal",
-                 "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True}
+                 "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True,
+                 "details": False, "drv_skip": "", "hz_skip": []}
 
 
 def settings_path():
@@ -8147,6 +8402,8 @@ def build_ui():
         style.configure("Title.TLabel", font=(base_font, 15, "bold"))
         style.configure("Desc.TLabel", foreground=DARK["muted"] if DK else "#52514e")
         style.configure("Warn.TFrame", background=DARK["warn_bg"] if DK else "#fff4d6")
+        style.configure("Okb.TFrame", background="#0f2e1c" if DK else "#e3f4ea")
+        style.configure("Okb.TLabel", background="#0f2e1c" if DK else "#e3f4ea", foreground="#c9f7da" if DK else "#123d24")
         style.configure("Warn.TLabel", background=DARK["warn_bg"] if DK else "#fff4d6",
                         foreground=DARK["warn_fg"] if DK else "#000000")
         style.configure("Horizontal.TProgressbar", thickness=px(14))
@@ -8186,25 +8443,62 @@ def build_ui():
     ver_lbl.bind("<Button-1>", lambda e: upd_corner_click())
     ver_lbl.bind("<Enter>", lambda e: ver_lbl.configure(fg="#ffffff") if not upd_available() else None)
     ver_lbl.bind("<Leave>", lambda e: upd_refresh_ui())
-    badges = hw_badges()
-    if badges:
-        bfr = ttk.Frame(head, style="Head.TFrame")
-        bfr.grid(row=2, column=1, columnspan=2, sticky="w", pady=(px(6), px(0)))
-        for t_, c_ in badges:
-            bg_, fg_ = BADGE_DARK.get(c_, ("#1c2130", "#aab3c8")) if DK else (c_, "#ffffff")
-            tk.Label(bfr, text=t_, bg=bg_, fg=fg_, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
-                     highlightthickness=1 if DK else 0, highlightbackground=fg_).pack(side="left", padx=(px(0), px(6)))
+    bfr_all = tk.Frame(head, bg=hb_)
+    bfr_all.grid(row=2, column=1, columnspan=2, sticky="w", pady=(px(6), px(0)))
+    bfr = tk.Frame(bfr_all, bg=hb_)
+    bfr.grid(row=0, column=0, sticky="w")
+    for t_, c_ in hw_badges():
+        bg_, fg_ = BADGE_DARK.get(c_, ("#1c2130", "#aab3c8")) if DK else (c_, "#ffffff")
+        tk.Label(bfr, text=t_, bg=bg_, fg=fg_, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
+                 highlightthickness=1 if DK else 0, highlightbackground=fg_).pack(side="left", padx=(px(0), px(6)))
+    # chips de estado (sensores, administrador, modo juego): reemplazan la línea de texto de antes
+    chips_fr = tk.Frame(bfr_all, bg=hb_)
+    chips_fr.grid(row=0, column=1, sticky="w", padx=(px(6), px(0)))
+
+    def chips_reflow(width):
+        """Los chips van al lado de los de hardware si entran; si no, en una segunda línea."""
+        need = bfr.winfo_reqwidth() + chips_fr.winfo_reqwidth() + px(110)
+        if width >= need:
+            chips_fr.grid_configure(row=0, column=1, padx=(px(6), px(0)), pady=0)
+        else:
+            chips_fr.grid_configure(row=1, column=0, padx=0, pady=(px(5), 0))
+    CHIP = ({"ok": ("#0f2e1c", "#39ff88"), "warn": ("#33270a", "#ffb000"), "info": ("#2a1846", "#c79bff")} if DK else
+            {"ok": ("#e3f4ea", "#1f7a45"), "warn": ("#fdf1d8", "#8a5300"), "info": ("#ece6fe", "#5b3fd0")})
+    CHIPS = {"key": None}
+
+    def set_chips(items):
+        """items: [(texto, 'ok'|'warn'|'info', ícono, acción o None)]. Solo se rehacen si cambiaron."""
+        key = tuple(x[:3] for x in items)
+        if CHIPS["key"] == key:
+            return
+        CHIPS["key"] = key
+        for w__ in chips_fr.winfo_children():
+            w__.destroy()
+        for t_, k_, ic_, cmd_ in items:
+            bg_, fg_ = CHIP[k_]
+            l_ = tk.Label(chips_fr, text=t_, bg=bg_, fg=fg_, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
+                          image=I(ic_, 12, fg_, gap=4), compound="left",
+                          highlightthickness=1 if DK else 0, highlightbackground=fg_)
+            l_.pack(side="left", padx=(px(0), px(6)))
+            if cmd_:
+                l_.configure(cursor="hand2")
+                l_.bind("<Button-1>", lambda e, c=cmd_: c())
+        if root.winfo_width() > 1:
+            root.after_idle(lambda: chips_reflow(root.winfo_width()))
     if DK:      # línea neón debajo de la cabecera
         tk.Frame(root, height=max(2, px(2)), bg=DARK["neon"]).grid(row=0, column=0, sticky="sew")
     status_var = tk.StringVar(value="Iniciando...")
     live_var = tk.StringVar(value="")
-    lbl_status = ttk.Label(root, textvariable=status_var, anchor="w", justify="left", style="Desc.TLabel")
-    lbl_status.grid(row=1, column=0, sticky="ew", padx=px(12), pady=(px(0), px(4)))
+    msg_var = tk.StringVar(value="Iniciando...")      # último mensaje (lo técnico queda en 'Detalles técnicos')
+    lbl_status = ttk.Label(root, textvariable=msg_var, anchor="w", justify="left", style="Desc.TLabel")
+    lbl_status.grid(row=1, column=0, sticky="ew", padx=px(14), pady=(px(0), px(4)))
 
-    # aviso de administrador (solo si hace falta)
-    adm = ttk.Frame(root, style="Warn.TFrame", padding=(px(10), px(6)))
+    # avisos (administrador, monitor, driver de video): uno debajo del otro, solo si hacen falta
+    alerts_fr = ttk.Frame(root)
+    alerts_fr.grid(row=2, column=0, sticky="ew", padx=px(12))
+    adm = ttk.Frame(alerts_fr, style="Warn.TFrame", padding=(px(10), px(6)))
     if IS_WINDOWS and not is_admin():
-        adm.grid(row=2, column=0, sticky="ew", padx=px(12), pady=(px(0), px(6)))
+        adm.pack(fill="x", pady=(px(0), px(6)))
     adm.columnconfigure(0, weight=1)
     adm_lbl = ttk.Label(adm, text="Para medir juegos hace falta abrir el programa como administrador.", style="Warn.TLabel", justify="left")
     adm_lbl.grid(row=0, column=0, sticky="w")
@@ -8227,16 +8521,113 @@ def build_ui():
         """Cambia el texto de un botón principal junto con su ícono."""
         bt.configure(text=text, image=I(BTN_ICON[text], 20, gap=8) if text in BTN_ICON else "", **kw)
 
+    CARD_BG = DARK["surf"] if DK else "#ffffff"
+    CARD_HOVER = DARK["surf2"] if DK else "#eef3fb"
+    CARD_LINE = DARK["border"] if DK else "#cfcdc6"
+    CARD_FG = DARK["fg"] if DK else "#1d1d1b"
+    CARD_MUT = DARK["muted"] if DK else "#5f5e5a"
+
+    class ActionCard(tk.Frame):
+        """Tarjeta de acción (ícono de color, título y descripción adentro). Se usa como un botón:
+        configure(text=..., state=...), cget('text'), invoke()."""
+
+        def __init__(s, parent, text, desc, cmd, color):
+            tk.Frame.__init__(s, parent, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE,
+                              highlightcolor=color, takefocus=1, cursor="hand2")
+            s._text, s._cmd, s._color, s._state, s._over = text, cmd, color, "normal", False
+            s._ic = tk.Label(s, bg=CARD_BG, bd=0)
+            s._ic.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(px(12), px(10)), pady=(px(11), px(10)))
+            s._t = tk.Label(s, text=text, bg=CARD_BG, fg=CARD_FG, font=(base_font, 11, "bold"), anchor="w",
+                            justify="left")
+            s._t.grid(row=0, column=1, sticky="ew", padx=(0, px(10)), pady=(px(9), 0))
+            s._d = tk.Label(s, text=desc, bg=CARD_BG, fg=CARD_MUT, font=(base_font, 9), anchor="nw", justify="left",
+                            wraplength=px(200))
+            s._d.grid(row=1, column=1, sticky="new", padx=(0, px(10)), pady=(px(1), px(10)))
+            s.columnconfigure(1, weight=1)
+            s.rowconfigure(1, weight=1)
+            s._parts = (s, s._ic, s._t, s._d)
+            for w__ in s._parts:
+                w__.bind("<Enter>", s._enter, add="+")
+                w__.bind("<Leave>", s._leave, add="+")
+                w__.bind("<ButtonRelease-1>", s._click, add="+")
+            s.bind("<Return>", lambda e: s.invoke())
+            s.bind("<space>", lambda e: s.invoke())
+            s._paint()
+
+        def _inside(s):
+            try:
+                w__ = s.winfo_containing(*s.winfo_pointerxy())
+            except Exception:
+                return False
+            return w__ in s._parts
+
+        def _enter(s, _e=None):
+            if s._state != "normal" or s._over:
+                return
+            s._over = True
+            s.tk.call(s._w, "configure", "-highlightbackground", s._color)
+            for w__ in s._parts:
+                anim_bg(w__, CARD_HOVER)
+
+        def _leave(s, _e=None):
+            if not s._over or s._inside():
+                return
+            s._over = False
+            s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
+            for w__ in s._parts:
+                anim_bg(w__, CARD_BG, 200)
+
+        def _click(s, _e=None):
+            if s._inside():
+                s.invoke()
+
+        def _paint(s):
+            on = s._state == "normal"
+            ic_ = BTN_ICON.get(s._text)
+            s._ic.configure(image=I(ic_, 22, s._color if on else CARD_MUT) if ic_ else "")
+            s._t.configure(text=s._text, fg=CARD_FG if on else CARD_MUT)
+            tk.Frame.configure(s, cursor="hand2" if on else "arrow")
+            if not on and s._over:
+                s._over = False
+                s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
+                for w__ in s._parts:
+                    w__.configure(bg=CARD_BG)
+
+        def invoke(s):
+            if s._state == "normal" and s._cmd:
+                return s._cmd()
+
+        def configure(s, cnf=None, **kw):
+            kw = dict(cnf or {}, **kw)
+            changed = False
+            for k_ in ("text", "state", "command", "image", "style", "compound"):
+                if k_ in kw:
+                    v_ = kw.pop(k_)
+                    if k_ == "text":
+                        s._text = str(v_)
+                    elif k_ == "state":
+                        s._state = "disabled" if str(v_) == "disabled" else "normal"
+                    elif k_ == "command":
+                        s._cmd = v_
+                    changed = True
+            if kw:
+                tk.Frame.configure(s, **kw)
+            if changed:
+                s._paint()
+        config = configure
+
+        def cget(s, key):
+            if key == "text":
+                return s._text
+            if key == "state":
+                return s._state
+            return tk.Frame.cget(s, key)
+        __getitem__ = cget
+
     def card(text, desc, cmd):
-        fr = ttk.Frame(main, padding=(px(4), px(4)))
-        tk.Frame(fr, height=max(2, px(3)), bg=card_colors[len(cards) % len(card_colors)]).pack(fill="x")
-        bt = ttk.Button(fr, text=text, style="Big.TButton", command=cmd,
-                        image=I(BTN_ICON[text], 20, gap=8) if text in BTN_ICON else "", compound="left")
-        bt.pack(fill="x")
-        lb = ttk.Label(fr, text=desc, style="Desc.TLabel", justify="left", wraplength=px(200))
-        lb.pack(fill="x", pady=(px(4), px(0)))
-        cards.append((fr, lb))
-        return bt
+        c_ = ActionCard(main, text, desc, cmd, card_colors[len(cards) % len(card_colors)])
+        cards.append((c_, c_._d))
+        return c_
 
     prog_fr = ttk.Frame(root, padding=(px(12), px(4), px(12), px(4)))
     prog_fr.columnconfigure(0, weight=1)
@@ -8325,69 +8716,158 @@ def build_ui():
         """Desde un hilo: pedir un cambio en el panel de progreso (lo aplica el hilo de la interfaz)."""
         q.put(("prog", kw))
 
-    # tarjeta "Última partida": se arma al abrir y al terminar cada medición (lee un resumen.json chico)
-    last_fr = ttk.Frame(root, padding=(px(12), px(4), px(12), px(2)))
-    last_fr.columnconfigure(2, weight=1)
-    last_bar = tk.Frame(last_fr, width=max(3, px(5)), bg="#999999")
-    last_bar.grid(row=0, column=0, rowspan=2, sticky="ns", padx=(px(0), px(8)))
-    last_icon = ttk.Label(last_fr)
-    last_icon.grid(row=0, column=1, rowspan=2, sticky="w", padx=(px(0), px(10)))
-    last_title = ttk.Label(last_fr, font=(base_font, 11, "bold"))
-    last_title.grid(row=0, column=2, sticky="w")
-    last_desc = ttk.Label(last_fr, style="Desc.TLabel", justify="left", wraplength=px(600))
-    last_desc.grid(row=1, column=2, sticky="w")
-    last_btn = ttk.Button(last_fr, text="Ver informe")
-    last_btn.grid(row=0, column=3, rowspan=2, sticky="e", padx=(px(8), px(0)))
-    LAST = {"img": None, "dir": None}
+    # "Últimas partidas": una fila por medición (juego, cuándo, FPS, cómo anduvo, si tenía el modo juego);
+    # se arma al abrir y al terminar cada medición (lee los resumen.json, que son chicos)
+    last_fr = ttk.Frame(root, padding=(px(12), px(6), px(12), px(2)))
+    last_fr.columnconfigure(0, weight=1)
+    ttk.Label(last_fr, text="Últimas partidas", font=(base_font, 11, "bold")).grid(row=0, column=0, sticky="w",
+                                                                                    padx=px(2), pady=(0, px(4)))
+    last_list = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)
+    last_list.grid(row=1, column=0, sticky="ew")
+    last_list.columnconfigure(0, weight=1)
+    last_desc = ttk.Label(last_fr, style="Desc.TLabel", justify="left", compound="left", wraplength=px(600))
+    LAST = {"imgs": [], "dir": None}
+    GRADE_KIND = {"#1f9d55": "ok", "#d03b3b": "bad"}
+    PILL_GM = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
 
-    def refresh_last():
-        try:
-            d, sm = latest_session()
-        except Exception:
-            log_event("WARN", "No se pudo leer la última partida", sys.exc_info())
-            d, sm = None, None
-        if not sm:
-            last_fr.grid_remove()
-            return
-        LAST["dir"] = d
-        color, word = session_grade(sm)
-        last_bar.configure(bg=color)
-        img = None
-        ic = os.path.join(d, "icono.png")
-        if not os.path.isfile(ic):
-            ic = next((os.path.join(session_root(), n, "icono.png") for n in sorted(os.listdir(session_root()), reverse=True)
-                       if n.lower().endswith("_" + _safe(sm["game"]).lower())
-                       and os.path.isfile(os.path.join(session_root(), n, "icono.png"))), None)
-        if ic:
-            try:
-                img = tk.PhotoImage(file=ic)
-                z = max(1, int(round(UI_SCALE)))
-                if z > 1:
-                    img = img.zoom(z)
-            except Exception:
-                log_event("WARN", "No se pudo mostrar el ícono del juego", sys.exc_info(), context=ic)
-                img = None
-        LAST["img"] = img
-        last_icon.configure(image=img or "")
-        when = ""
-        try:
-            when = datetime.datetime.strptime(os.path.basename(d)[:15], "%Y%m%d_%H%M%S").strftime("%d/%m %H:%M")
-        except Exception:
-            pass
-        last_title.configure(text="Última partida: %s%s" % (game_label(sm["game"]), ("  ·  " + when) if when else ""))
-        last_desc.configure(text=("%s  ·  %.0f\u00a0FPS\u00a0promedio  ·  1\u00a0%%\u00a0bajo\u00a0%.0f  ·  jugado\u00a0%s  ·  "
-                                    "objetivo\u00a0%d\u00a0FPS") % (
-            word, sm["avg_fps"], sm.get("low1_fps") or 0, fmt_dur(sm.get("play_duration") or 0), sm.get("target") or 0))
-        has_html = os.path.isfile(os.path.join(d, "informe.html"))
-        last_btn.configure(state="normal" if has_html else "disabled")
-        last_fr.grid(row=5, column=0, sticky="ew")
-
-    def open_last():
-        p_ = os.path.join(LAST["dir"] or "", "informe.html")
+    def open_report(d):
+        p_ = os.path.join(d or "", "informe.html")
         if os.path.isfile(p_):
             S["last_html"] = p_
             on_open_html()
-    last_btn.configure(command=open_last)
+
+    def game_icon(sessions):
+        """{juego: PhotoImage} con el ícono de cada juego (sacado del .exe la primera vez que se midió)."""
+        out, found = {}, {}
+        for d, sm in sessions:
+            g = sm["game"]
+            if g not in found and os.path.isfile(os.path.join(d, "icono.png")):
+                found[g] = os.path.join(d, "icono.png")
+        missing = {sm["game"] for d, sm in sessions} - set(found)
+        if missing and session_root():
+            try:
+                for n in sorted(os.listdir(session_root()), reverse=True)[:200]:
+                    for g in list(missing):
+                        if n.lower().endswith("_" + _safe(g).lower()):
+                            c_ = os.path.join(session_root(), n, "icono.png")
+                            if os.path.isfile(c_):
+                                found[g] = c_
+                                missing.discard(g)
+                    if not missing:
+                        break
+            except Exception:
+                pass
+        for g, pth in found.items():
+            try:
+                img = tk.PhotoImage(file=pth)
+                if img.width() >= 32 and UI_SCALE < 1.5:
+                    img = img.subsample(max(1, img.width() // 24))
+                elif UI_SCALE >= 1.5 and img.width() <= 32:
+                    img = img.zoom(max(1, int(round(UI_SCALE * 0.75))))
+                out[g] = img
+            except Exception:
+                log_event("WARN", "No se pudo mostrar el ícono del juego", sys.exc_info(), context=pth)
+        return out
+
+    def refresh_last():
+        try:
+            ss = recent_sessions(5)
+        except Exception:
+            log_event("WARN", "No se pudieron leer las últimas partidas", sys.exc_info())
+            ss = []
+        for w__ in last_list.winfo_children():
+            w__.destroy()
+        LAST["dir"] = ss[0][0] if ss else None
+        if ss:
+            S["last_html"] = S.get("last_html") or os.path.join(ss[0][0], "informe.html")
+        if not ss:
+            tk.Label(last_list, text="Todavía no mediste ningún juego. Tocá 'Medir un juego', jugá unos 10 minutos y "
+                                     "volvé a tocarlo: acá vas a ver cada partida.", bg=CARD_BG, fg=CARD_MUT,
+                     font=(base_font, 9), justify="left", anchor="w", wraplength=px(600)).grid(
+                row=0, column=0, sticky="w", padx=px(12), pady=px(12))
+            last_desc.grid_remove()
+            last_fr.grid(row=5, column=0, sticky="new")
+            return
+        icons = game_icon(ss)
+        LAST["imgs"] = list(icons.values())
+        compact = LAST["compact"] = (root.winfo_width() if root.winfo_width() > 1 else px(1100)) < px(820)
+        for i, (d, sm) in enumerate(ss):
+            if i:
+                tk.Frame(last_list, height=1, bg=CARD_LINE).grid(row=2 * i - 1, column=0, sticky="ew", padx=px(10))
+            r_ = tk.Frame(last_list, bg=CARD_BG, padx=px(10), pady=px(6))
+            r_.grid(row=2 * i, column=0, sticky="ew")
+            r_.columnconfigure(2, weight=1)
+            parts = [r_]
+            ic_ = tk.Label(r_, image=icons.get(sm["game"]) or I("device-gamepad-2", 20, CARD_MUT), bg=CARD_BG,
+                           width=px(32))
+            ic_.grid(row=0, column=0, padx=(0, px(10)))
+            nm_ = tk.Label(r_, text=game_label(sm["game"]), bg=CARD_BG, fg=CARD_FG, font=(base_font, 10, "bold"))
+            nm_.grid(row=0, column=1, sticky="w")
+            when = ""
+            try:
+                when = datetime.datetime.strptime(os.path.basename(d)[:15], "%Y%m%d_%H%M%S").strftime("%d/%m %H:%M")
+            except Exception:
+                pass
+            wh_ = tk.Label(r_, text=("   %s" % when.split(" ")[0]) if compact else
+                           "   %s · %s jugado" % (when, fmt_dur(sm.get("play_duration") or 0)), bg=CARD_BG,
+                           fg=CARD_MUT, font=(base_font, 9))
+            wh_.grid(row=0, column=2, sticky="w")
+            parts += [ic_, nm_, wh_]
+            if sm.get("game_mode"):
+                gm_ = tk.Label(r_, text="" if compact else "modo juego", bg=PILL_GM[0], fg=PILL_GM[1],
+                               image=I("device-gamepad-2", 12, PILL_GM[1]) if compact else "", font=(base_font, 8, "bold"),
+                               padx=px(6))
+                gm_.grid(row=0, column=3, padx=(px(6), px(6)))
+            fps_ = tk.Label(r_, text=("%.0f FPS" % sm["avg_fps"]) if compact else
+                            "%.0f FPS · 1 %% bajo %.0f" % (sm["avg_fps"], sm.get("low1_fps") or 0),
+                            bg=CARD_BG, fg=CARD_FG, font=(base_font, 9))
+            fps_.grid(row=0, column=4, sticky="e", padx=(px(6), px(12)))
+            color, word = session_grade(sm)
+            gcol = LVL_COL_MAIN[GRADE_KIND.get(color, "warn")]
+            gr_ = tk.Label(r_, text=word, bg=CARD_BG, fg=gcol, font=(base_font, 9, "bold"), width=10 if compact else 14,
+                           anchor="e")
+            gr_.grid(row=0, column=5, sticky="e")
+            parts += [fps_, gr_]
+            has_rep = os.path.isfile(os.path.join(d, "informe.html"))
+            ch_ = tk.Label(r_, image=I("chevron-right", 14, CARD_MUT if has_rep else CARD_BG), bg=CARD_BG)
+            ch_.grid(row=0, column=6, padx=(px(6), 0))
+            if has_rep:
+                parts.append(ch_)
+                for w__ in parts:
+                    w__.configure(cursor="hand2")
+                    w__.bind("<Button-1>", lambda e, d_=d: open_report(d_))
+                fly_hover_main(parts, CARD_BG, CARD_HOVER)
+        cmp_ = ""
+        try:
+            cmp_ = gm_compare_text(gm_compare(ss[0][1]["game"]))
+        except Exception:
+            log_event("WARN", "No se pudo comparar con y sin modo juego", sys.exc_info())
+        if cmp_:
+            last_desc.configure(text=cmp_, image=I("device-gamepad-2", 14, ICO_MUT, gap=6))
+            last_desc.grid(row=2, column=0, sticky="w", padx=px(2), pady=(px(5), 0))
+        else:
+            last_desc.grid_remove()
+        last_fr.grid(row=5, column=0, sticky="new")
+
+    def fly_hover_main(widgets, normal, over):
+        def enter(_e):
+            for x in widgets:
+                anim_bg(x, over)
+
+        def leave(_e):
+            try:
+                if root.winfo_containing(*root.winfo_pointerxy()) in widgets:
+                    return
+            except Exception:
+                pass
+            for x in widgets:
+                anim_bg(x, normal, 200)
+        for w__ in widgets:
+            w__.bind("<Enter>", enter, add="+")
+            w__.bind("<Leave>", leave, add="+")
+
+    def open_last():
+        open_report(LAST["dir"])
     root.after(300, refresh_last)
 
     txt_frame = ttk.Frame(root)
@@ -8402,6 +8882,152 @@ def build_ui():
     txt.configure(yscrollcommand=sb.set)
     txt.grid(row=0, column=0, sticky="nsew")
     sb.grid(row=0, column=1, sticky="ns")
+    det_btn = ttk.Button(root, text="Detalles técnicos", image=I("file-text", 16, ICO_MUT, gap=6), compound="left")
+    det_btn.grid(row=7, column=0, sticky="e", padx=px(12), pady=(px(2), px(8)))
+
+    def details_show(on=None):
+        """El registro de texto (lo técnico) se muestra solo si se pide; abajo a la derecha."""
+        on = (not ST.get("details")) if on is None else bool(on)
+        ST["details"] = on
+        if on:
+            txt_frame.grid()
+            txt.see("end")
+        else:
+            txt_frame.grid_remove()
+        root.rowconfigure(6, weight=1 if on else 0)
+        root.rowconfigure(5, weight=0 if on else 1)
+        det_btn.configure(text="Ocultar detalles" if on else "Detalles técnicos")
+    det_btn.configure(command=lambda: details_show())
+    details_show(ST.get("details", False))
+
+    # ---- avisos de arriba (monitor por debajo de su frecuencia, driver de video viejo o ausente)
+    ALERTS = {}
+
+    def alert_row(key, text, buttons=(), kind="warn"):
+        """Muestra (o reemplaza) un aviso. buttons: [(texto, acción)]."""
+        old = ALERTS.pop(key, None)
+        if old is not None:
+            old.destroy()
+        sty = "Okb" if kind == "ok" else "Warn"
+        fr_ = ttk.Frame(alerts_fr, style=sty + ".TFrame", padding=(px(10), px(6)))
+        fr_.columnconfigure(1, weight=1)
+        col_ = LVL_COL_MAIN["ok"] if kind == "ok" else LVL_COL_MAIN["warn"]
+        ttk.Label(fr_, image=I("circle-check" if kind == "ok" else "alert-triangle", 16, col_), style=sty + ".TLabel").grid(
+            row=0, column=0, sticky="nw", padx=(0, px(8)), pady=(px(1), 0))
+        lb_ = ttk.Label(fr_, text=text, style=sty + ".TLabel", justify="left",
+                        wraplength=max(px(200), root.winfo_width() - px(60 + 140 * len(buttons))))
+        lb_.grid(row=0, column=1, sticky="w")
+        fr_._lbl, fr_._nb = lb_, len(buttons)
+        for j_, (bt_, cmd_) in enumerate(buttons):
+            ttk.Button(fr_, text=bt_, command=cmd_).grid(row=0, column=2 + j_, sticky="e", padx=(px(8), 0))
+        fr_.pack(fill="x", pady=(0, px(6)))
+        ALERTS[key] = fr_
+        return fr_
+
+    def alert_close(key):
+        w__ = ALERTS.pop(key, None)
+        if w__ is not None:
+            w__.destroy()
+
+    def alerts_wrap(width):
+        for fr_ in ALERTS.values():
+            try:
+                fr_._lbl.configure(wraplength=max(px(200), width - px(60 + 140 * fr_._nb)))
+            except Exception:
+                pass
+
+    def show_alerts(hz_list, drv):
+        for m_ in hz_list or []:
+            tag = "%s:%s" % (m_["name"], m_["max"])
+            if tag in (ST.get("hz_skip") or []):
+                continue
+            alert_row("hz" + m_["dev"], "El monitor %s está en %d Hz pero soporta %d Hz: los juegos se ven menos fluidos "
+                      "de lo que podrían." % (m_["name"] or "", m_["cur"], m_["max"]),
+                      [("Pasar a %d Hz" % m_["max"], lambda m_=m_: hz_fix(m_)),
+                       ("No avisar más", lambda m_=m_, t_=tag: (ST.__setitem__("hz_skip", (ST.get("hz_skip") or []) + [t_]),
+                                                               save_settings(current_settings()),
+                                                               alert_close("hz" + m_["dev"])))])
+        if drv and drv["kind"] == "basic":
+            alert_row("drv", "Windows está usando el 'Adaptador de pantalla básico': falta el driver de la placa de video "
+                      "y los juegos van a andar muy mal. Instalalo desde Windows Update o la página de la marca.",
+                      [("Abrir Windows Update", lambda: open_target("ms-settings:windowsupdate"))])
+        elif drv and drv["kind"] == "old" and ST.get("drv_skip") != drv["version"]:
+            months = max(1, int(round(drv["days"] / 30.4)))
+            btns = []
+            if drv.get("url"):
+                btns.append(("Abrir página oficial", lambda: open_target(drv["url"])))
+            btns.append(("No avisar más", lambda: (ST.__setitem__("drv_skip", drv["version"]),
+                                                   save_settings(current_settings()), alert_close("drv"))))
+            alert_row("drv", "El driver de video (%s) es de %s, hace %d meses. Uno nuevo suele corregir tirones y "
+                      "cuelgues en juegos recientes (en notebooks, mejor el de la página de la marca de la notebook)."
+                      % (_short_gpu(drv["name"]), drv["date"].strftime("%m/%Y"), months), btns)
+
+    def open_target(t_):
+        try:
+            if IS_WINDOWS:
+                os.startfile(t_)
+            else:
+                say("Abrir: %s" % t_)
+        except Exception:
+            log_event("ERROR", "No se pudo abrir", sys.exc_info(), context=t_)
+            say("No se pudo abrir automáticamente: %s" % t_)
+
+    HZ = {"job": None, "busy": False}
+
+    def hz_fix(m_, target=None, back=False):
+        target = target or m_["max"]
+        alert_row("hz" + m_["dev"], "Cambiando a %d Hz… (la pantalla puede quedar negra un segundo)" % target)
+        HZ["busy"] = True
+
+        def work():
+            try:
+                q.put(("hz_done", m_, target, back, monitor_set_hz(m_["dev"], target), None))
+            except Exception as e:
+                log_event("ERROR", "No se pudo cambiar la frecuencia del monitor", sys.exc_info())
+                q.put(("hz_done", m_, target, back, False, str(e)[:120]))
+        threading.Thread(target=work, name="monitor_hz", daemon=True).start()
+        ensure_poll()
+
+    def hz_done(m_, target, back, restart, err):
+        HZ["busy"] = False
+        key = "hz" + m_["dev"]
+        if HZ["job"]:
+            root.after_cancel(HZ["job"])
+            HZ["job"] = None
+        if err:
+            alert_row(key, "No se pudo pasar a %d Hz (%s). Probá desde Configuración → Pantalla → Pantalla avanzada."
+                      % (target, err), [("Cerrar", lambda: alert_close(key))])
+            return
+        if back:
+            alert_close(key)
+            say("El monitor volvió a %d Hz." % target)
+            return
+        left = [15]
+
+        def keep():
+            if HZ["job"]:
+                root.after_cancel(HZ["job"])
+                HZ["job"] = None
+            alert_row(key, "Listo: el monitor quedó en %d Hz%s." % (
+                target, " (se termina de aplicar al reiniciar)" if restart else ""), [("Cerrar", lambda: alert_close(key))],
+                kind="ok")
+            root.after(10000, lambda: alert_close(key) if key in ALERTS and ALERTS[key]._nb == 1 else None)
+            say("Monitor en %d Hz (antes %d Hz). Se puede volver desde Configuración → Pantalla." % (target, m_["cur"]))
+
+        def tick():
+            left[0] -= 1
+            if left[0] <= 0:                     # nadie tocó nada: quizás la pantalla quedó negra → vuelve sola
+                HZ["job"] = None
+                hz_fix(m_, m_["cur"], back=True)
+                return
+            ask.configure(text="¿Se ve bien la pantalla a %d Hz? Si no tocás nada, vuelve sola a %d Hz en %d s."
+                          % (target, m_["cur"], left[0]))
+            HZ["job"] = root.after(1000, tick)
+        fr_ = alert_row(key, "", [("Se ve bien", keep), ("Volver a %d Hz" % m_["cur"],
+                                                         lambda: hz_fix(m_, m_["cur"], back=True))])
+        ask = fr_._lbl
+        left[0] += 1
+        tick()
 
     # opciones avanzadas: ventana aparte, creada una vez y oculta hasta que se pide
     adv_toggle = ttk.Button(root, text=ADV_BUTTON, image=I("settings", 16, ICO_MUT, gap=6), compound="left")
@@ -9570,6 +10196,9 @@ def build_ui():
         return st
 
     def say(msg):
+        m_ = (msg or "").strip()
+        if m_ and not m_.startswith(("»", "•", "Python ", "Registro de errores:")):
+            msg_var.set(m_.split("\n")[0])
         txt.insert("end", msg + "\n")
         if int(txt.index("end-1c").split(".")[0]) > 3000:     # tope: no crece sin límite
             txt.delete("1.0", "1001.0")
@@ -9589,6 +10218,20 @@ def build_ui():
             parts.append(_where_log())
         parts.append("Carpeta: %s" % (DATA_ROOT or "no disponible"))
         status_var.set(" | ".join(parts))
+        items = []
+        if S["sensors_ok"] and S["reader"]:
+            items.append(("Sensores: %s" % S["reader"].name, "ok", "circle-check", None))
+        elif S.get("lhm_pending"):
+            items.append(("Sensores al medir", "info", "clock", None))
+        else:
+            items.append(("Sin temperatura del CPU", "warn", "alert-triangle", lambda: details_show(True)))
+        items.append(("Administrador", "ok", "circle-check", None) if is_admin() else
+                     ("Sin administrador", "warn", "alert-triangle", None))
+        if GM["on"]:
+            items.append(("Modo juego", "info", "device-gamepad-2", None))
+        if LOG_IS_ALTERNATE or LOG_PATH is None:
+            items.append(("Registro de errores en otra carpeta", "warn", "file-text", lambda: details_show(True)))
+        set_chips(items)
 
     # ---- tareas en segundo plano
     def bg(fn, label, done_msg=None):
@@ -9658,6 +10301,10 @@ def build_ui():
                 q.put(("log", "El modo juego había quedado prendido: se volvió todo a como estaba."))
         except Exception:
             log_event("WARN", "No se pudo deshacer un modo juego anterior", sys.exc_info())
+        try:                                         # monitor y driver de video: lecturas instantáneas, una vez al abrir
+            q.put(("alerts", monitor_hz_check(), gpu_driver_check()))
+        except Exception:
+            log_event("WARN", "No se pudieron revisar el monitor y el driver de video", sys.exc_info())
         try:
             upd_scan(wait=True)                      # Descargas siempre; GitHub como mucho una vez por día
         except Exception:
@@ -10377,8 +11024,8 @@ def build_ui():
             main.columnconfigure(i, weight=0, uniform="")
         for i, (fr, lb) in enumerate(cards):
             fr.grid_forget()
-            fr.grid(row=i // cols, column=i % cols, sticky="new")
-            lb.configure(wraplength=max(px(140), width // cols - px(24)))
+            fr.grid(row=i // cols, column=i % cols, sticky="nsew", padx=px(4), pady=px(4))
+            lb.configure(wraplength=max(px(120), width // cols - px(70)))
         for c in range(cols):
             main.columnconfigure(c, weight=1, uniform="cards")
         # aviso de administrador: botón al costado o debajo según el ancho
@@ -10402,7 +11049,11 @@ def build_ui():
         def run_(w_=event.width):
             MAIN_RF["job"] = None
             lbl_status.configure(wraplength=max(px(200), w_ - px(30)))
-            last_desc.configure(wraplength=max(px(200), w_ - px(260)))
+            last_desc.configure(wraplength=max(px(200), w_ - px(40)))
+            alerts_wrap(w_)
+            chips_reflow(w_)
+            if (w_ < px(820)) != LAST.get("compact"):
+                refresh_last()
             reflow(w_ - px(24))
         MAIN_RF["job"] = root.after(60, run_)
     root.bind("<Configure>", on_resize)
@@ -10454,6 +11105,10 @@ def build_ui():
                     fly_disk_done(m[1])
                 elif kind == "gm_done":
                     gm_done(m[1], m[2])
+                elif kind == "alerts":
+                    show_alerts(m[1], m[2])
+                elif kind == "hz_done":
+                    hz_done(m[1], m[2], m[3], m[4], m[5])
                 elif kind == "pcm":
                     pcm_done(m[1])
                 elif kind == "tray_ready":
@@ -10636,7 +11291,11 @@ def build_ui():
                     S["busy"] = False
                     status, label, done_msg = (m[1], m[2], m[3]) if len(m) > 3 else ("ok", "", None)
                     if not S.pop("handoff", False):
-                        if status == "ok":
+                        if status == "ok" and label == "Preparando":
+                            prog_done("ok", done_msg)                   # al abrir: no queda la barra llena a la vista
+                            prog_fr.grid_remove()
+                            msg_var.set("Listo para usar.")
+                        elif status == "ok":
                             prog_done("ok", done_msg or (label + ": listo"))
                         elif status == "cancel":
                             prog_done("cancel", label + ": cancelado")
@@ -10665,7 +11324,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"]
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -11737,6 +12396,7 @@ def build_ui():
         if FLY.get("win") is None:
             tray_notify(GM["msg"])
         gm_row_update()
+        set_status()
 
     def gm_row_update():
         G_ = FLY.get("gm")
