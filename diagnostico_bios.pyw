@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.32.0 PC Manager → Estado: el botón "Optimizar todo" (que solo llevaba a Limpieza) pasa a ser "Liberar RAM": les
+         pide a los programas en segundo plano que devuelvan la memoria que no usan, sin cerrar nada ni tocar el programa
+         que está adelante; muestra cuánto se liberó y vuelve a leer el estado.
   1.31.1 Panel de la bandeja: "Medir un juego" ya no cierra el panel; el mismo botón pasa a "Terminar medición"
          (y "Esperá…" mientras prepara o analiza) y la línea de estado muestra cómo va.
   1.31.0 Buscar actualizaciones desde la versión (arriba a la derecha de la ventana, o abajo en el medio del panel):
@@ -218,7 +221,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.31.1"
+VERSION = "1.32.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -5664,6 +5667,13 @@ ICON_MASKS = {   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscar
         "9l0WJsK2C2pAF0H90YsPQksraOiBARfUBZsI6a9F5N81jChl2yfM6hGL/lcI7VxobZaJX3/NYoXn+zpGhH7GOng5ANP/vZoRI1yY"
         "WZHz/UxGmH7GmYhyAOL+T3NlCZeTMxkh+iHa/y+Ehd/kGk92/MVcPcSNMyH6Idr/1xPffBO4DtFyF078/39dgIT2n/gV9LbbTSmS"
         "mp+S11G1X5cksf2K6gISbUd3Acm2o7qADNuRXUCW7WAXgMuVN1IM5AJ1YC3zTZ2CDgxHYSHH4O5iAQCwsVO8"),
+    "bolt": ("eNrtl09LAkEYh2dBJQpDWIsuYZCE0KFDh46iBy+Jl2wJ9BNkp+wuSAT5CbKT+gmCiPoAnbxIYBASXoSiQ0YbRIW7k727q6TzR2fw"
+        "5nvZmf3NsyzLs+/OIjStiVaqkvNJ4McY45pLGI8ZXR5HRPHF5z8ca4K4co2l+CyW4je/pfi5ByzFl7EUr2EpfvVdindXgbwV5QsA"
+        "vq0I8pa3eA+J8QtPwBWRGK9cAnY/K8gfAfW1gcR429sMEuNtb68UQd7ytqWiHv+vzDq7naRhVSeMKDzGup+BB3VYk7enBukCcTru"
+        "sb11WmadgJshnrftgDOP6sN8iettsn9GTew6pTUhbHjp/dby9oycZiD82RrFW0Ktf0KaHcnb4Zq5g/RG4Xm7T06LEL4sUXFvA1Y0"
+        "td4DS6j9NAmhEaPffYlgWtQJA204UaDjIZOgSt0OXVYjrHrofJxkqmGHeet2ggzx/TrpAlYW7sAkzXzxInWTwqstGJcFvj8wvIDh"
+        "47wgf8Dzls3zvWXyfG/Z/DnPWza/Y7WcbcHv//IrHE5F9w+2t26p/cfHmtz+JS23/ykhKX5Mbwf5cb0d5A+RFH+tSPHje9trJ7x+"
+        "yylXrcufSPz6+HKV1PT/ccL1C3xOyIc="),
 }
 
 
@@ -6309,6 +6319,79 @@ def startup_changes_save(lst):
     p = startup_changes_path()
     if p:
         atomic_write_text(p, json.dumps(lst, ensure_ascii=False, indent=1), backup=True)
+
+
+# ---- Liberar RAM (pestaña Estado del PC Manager): les pide a los programas en segundo plano que devuelvan la memoria
+# que no están usando (EmptyWorkingSet, lo mismo que hace Windows cuando le falta RAM). No cierra nada: si un programa
+# la vuelve a necesitar, la recupera. No toca Windows ni el programa que tenés en primer plano (por ejemplo, el juego).
+TRIM_SKIP = {"system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+             "lsass.exe", "lsaiso.exe", "dwm.exe", "audiodg.exe", "memory compression", "msmpeng.exe", "fontdrvhost.exe",
+             "secure system", "vmmem", "vmmemwsl", "presentmon.exe"}
+
+
+def _proc_name(k32, h):
+    import ctypes
+    buf = ctypes.create_unicode_buffer(1024)
+    size = ctypes.c_ulong(1024)
+    if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+        return os.path.basename(buf.value).lower()
+    return ""
+
+
+def ram_used_mb():
+    if not IS_WINDOWS:
+        return None
+    r = (pcm_collect_quick() or {}).get("ram")
+    return r["used_mb"] if r else None
+
+
+def ram_trim(extra_skip=(), cancel=None):
+    """Recorre los procesos y les pide devolver la memoria que no usan. Devuelve {"before", "after", "n", "skipped"}."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    u32 = ctypes.windll.user32
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.K32EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                               ctypes.POINTER(ctypes.c_ulong)]
+    fg = wintypes.DWORD(0)
+    try:
+        u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(fg))
+    except Exception:
+        pass
+    skip_names = TRIM_SKIP | {n.lower() for n in extra_skip if n}
+    arr = (wintypes.DWORD * 4096)()
+    got = wintypes.DWORD(0)
+    if not k32.K32EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(got)):
+        raise OSError("Windows no dio la lista de programas")
+    pids = list(arr)[:got.value // ctypes.sizeof(wintypes.DWORD)]
+    before = ram_used_mb()
+    n = skipped = 0
+    for pid in pids:
+        if cancel is not None and cancel.is_set():
+            break
+        if pid in (0, 4, os.getpid(), fg.value):
+            continue
+        h = k32.OpenProcess(0x0400 | 0x0100 | 0x1000, False, pid)   # QUERY_INFORMATION | SET_QUOTA | QUERY_LIMITED
+        if not h:
+            skipped += 1
+            continue
+        try:
+            if _proc_name(k32, h) in skip_names:
+                continue
+            if k32.K32EmptyWorkingSet(h):
+                n += 1
+            else:
+                skipped += 1
+        finally:
+            k32.CloseHandle(h)
+    time.sleep(1.0)                                   # que Windows termine de contar la memoria liberada
+    after = ram_used_mb()
+    log_event("INFO", "Liberar RAM: %d programas; %s → %s MB" % (n, int(before or 0), int(after or 0)))
+    return {"before": before, "after": after, "n": n, "skipped": skipped}
 
 
 # ---- Refrescar PC: dejar la PC "como recién arrancada" sin reiniciar. No reemplaza un reinicio completo.
@@ -8563,6 +8646,52 @@ def build_ui():
         PCM["win"].after(400, cl_scan)          # volver a medir lo que quedó
         pcm_refresh()
 
+    def pcm_ram_free():
+        """Botón 'Liberar RAM' de la pestaña Estado."""
+        if PCM.get("ram_busy") or PCM["reading"]:
+            return
+        if S["pm"] is not None:
+            PCM["w"]["when"].configure(text="Mientras medís un juego no se libera RAM (podría causar tirones).")
+            return
+        PCM["ram_busy"] = True
+        W = PCM["w"]
+        W["opt"].configure(state="disabled")
+        W["when"].configure(text="Liberando RAM…")
+        W["pbar"].grid(row=0, column=2, sticky="e")
+        W["pbar"].start(15)
+        game_ = (S.get("fps") or {}).get("game")
+
+        def work():
+            try:
+                q.put(("ram_done", ram_trim(extra_skip=[game_] if game_ else ())))
+            except Exception as e:
+                log_event("ERROR", "Liberar RAM falló", sys.exc_info())
+                q.put(("ram_done", {"error": str(e)[:150]}))
+        threading.Thread(target=work, name="liberar_ram", daemon=True).start()
+        ensure_poll()
+
+    def pcm_ram_done(r):
+        PCM["ram_busy"] = False
+        W = PCM["w"]
+        W["pbar"].stop()
+        W["pbar"].grid_forget()
+        W["opt"].configure(state="normal")
+        short = "no se pudo liberar RAM"
+        if r.get("error"):
+            msg = "No se pudo liberar RAM: %s" % r["error"]
+        elif r.get("before") is not None and r.get("after") is not None:
+            fr_ = max(0.0, r["before"] - r["after"])
+            short = ("RAM liberada: %.1f GB" % (fr_ / 1024)) if fr_ >= 100 else "la RAM ya estaba liviana"
+            msg = ("Liberados %.1f GB de RAM (%d programas). Los que la necesiten la van a recuperar de a poco; si un "
+                   "programa vuelve a crecer mucho, cerralo y abrilo." % (fr_ / 1024, r["n"])) if fr_ >= 100 else (
+                "La RAM ya estaba liviana: no había mucho para liberar.")
+        else:
+            msg = "Listo."
+        say("PC Manager: " + msg)
+        tray_notify(msg)
+        PCM["ram_msg"] = short
+        pcm_refresh()
+
     def pcm_optimize_all():
         """Botón 'Optimizar todo': va a Limpieza, mide si hace falta y pide confirmación con lo marcado."""
         PCM["nb"].select(1)
@@ -8949,14 +9078,15 @@ def build_ui():
         pbar = ttk.Progressbar(foot, mode="indeterminate", length=px(120))
         b_upd = ttk.Button(foot, text="Actualizar", command=pcm_refresh, image=I("refresh", 16, gap=6), compound="left")
         b_upd.grid(row=0, column=3, sticky="e", padx=(px(8), px(0)))
-        b_opt = ttk.Button(foot, text="Optimizar todo", command=pcm_optimize_all, image=I("sparkles", 16, gap=6),
+        b_opt = ttk.Button(foot, text="Liberar RAM", command=lambda: pcm_ram_free(), image=I("bolt", 16, gap=6),
                            compound="left")
         b_opt.grid(row=0, column=4, sticky="e", padx=(px(8), px(0)))
-        note_l = tk.Label(tab, text="Esta pestaña solo mira. Los datos se leen al abrirla o al tocar Actualizar; el programa "
-                 "no queda vigilando en segundo plano. 'Optimizar todo' usa la pestaña Limpieza y siempre pregunta antes.", bg=PBG, fg=PMUT,
+        note_l = tk.Label(tab, text="Los datos se leen al abrirla o al tocar Actualizar; el programa no queda vigilando en "
+                 "segundo plano. 'Liberar RAM' les pide a los programas en segundo plano que devuelvan la memoria que no "
+                 "usan (no cierra nada ni toca el programa que tenés adelante, como un juego).", bg=PBG, fg=PMUT,
                  font=(base_font, 8), justify="left", anchor="w")
         note_l.grid(row=5, column=0, sticky="ew", pady=(px(10), px(0)))
-        PCM["w"] = {"note": note_l, "tiles": tw, "tiles_fr": tiles, "rows": rows, "adv": adv_txt, "when": when_lbl, "pbar": pbar,
+        PCM["w"] = {"opt": b_opt, "note": note_l, "tiles": tw, "tiles_fr": tiles, "rows": rows, "adv": adv_txt, "when": when_lbl, "pbar": pbar,
                     "upd": b_upd, "tab": tab, "foot": foot}
         PCM["win"] = win
         win.bind("<Configure>", pcm_on_resize)
@@ -9046,6 +9176,9 @@ def build_ui():
             return
         PCM["prev"] = res["groups"]
         pcm_show(res)
+        rm_ = PCM.pop("ram_msg", None)
+        if rm_:
+            W["when"].configure(text="Leído a las %s · %s" % (time.strftime("%H:%M:%S"), rm_))
         win = PCM["win"]          # con los textos ya puestos: que entre todo (sin pasarse de la pantalla)
         win.update_idletasks()
         need = min(win.winfo_reqheight() + px(12), win.winfo_screenheight() - px(80))
@@ -9964,6 +10097,8 @@ def build_ui():
                     upd_state(m[1], m[2], m[3], m[4])
                 elif kind == "upd_done":
                     upd_done(m[1], m[2])
+                elif kind == "ram_done":
+                    pcm_ram_done(m[1])
                 elif kind == "pcm":
                     pcm_done(m[1])
                 elif kind == "tray_ready":
@@ -10169,7 +10304,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"]
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy")
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
