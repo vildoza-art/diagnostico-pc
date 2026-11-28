@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.33.0 Refrescar PC suma: liberar la RAM de los programas en segundo plano y sincronizar la hora (marcados), y
+         reiniciar la conexión de red y la búsqueda de Windows (desmarcados). En el panel de la bandeja, tocar el
+         cuadro "RAM en uso" libera RAM ahí mismo.
   1.32.0 PC Manager → Estado: el botón "Optimizar todo" (que solo llevaba a Limpieza) pasa a ser "Liberar RAM": les
          pide a los programas en segundo plano que devuelvan la memoria que no usan, sin cerrar nada ni tocar el programa
          que está adelante; muestra cuánto se liberó y vuelve a leer el estado.
@@ -221,7 +224,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.32.0"
+VERSION = "1.33.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -6402,14 +6405,24 @@ REFRESH_STEPS = (
     ("temp", "Borrar temporales viejos", "Temporales de tu usuario y de Windows de más de un día.", True, False),
     ("dns", "Vaciar la caché de DNS", "Arregla páginas o juegos online que no conectan por una dirección vieja guardada.",
      True, False),
+    ("ram", "Liberar la RAM de los programas en segundo plano",
+     "Les pide que devuelvan la memoria que no usan (no cierra nada). Es lo que más se nota tras horas prendida.",
+     True, False),
     ("standby", "Liberar la memoria en espera",
      "Vacía la caché de archivos de la RAM (lo mismo que RAMMap). Puede sacar tirones después de muchos días prendida.",
      True, True),
+    ("time", "Sincronizar la hora de Windows",
+     "Si el reloj se desfasó, algunos juegos online, Steam y páginas seguras dan error de conexión.", True, True),
     ("audio", "Reiniciar el sonido de Windows", "Arregla sonido trabado o sin audio. El sonido se corta 1-2 segundos.",
      True, True),
     ("bt", "Reiniciar el Bluetooth",
      "Destraba mandos (como el de PS5) que no se reconectan. Los aparatos Bluetooth se desconectan unos segundos y "
      "vuelven solos.", True, True),
+    ("net", "Reiniciar la conexión de red",
+     "Para cuando internet anda raro o no carga. Corta la conexión 5-10 segundos: no lo uses en medio de una partida.",
+     False, True),
+    ("search", "Reiniciar la búsqueda de Windows",
+     "Arregla el buscador del menú Inicio que no encuentra nada, o 'SearchIndexer' usando mucho procesador.", False, True),
     ("gpu", "Reiniciar el controlador de video",
      "Como Win+Ctrl+Shift+B: la pantalla parpadea 1-2 segundos. No lo uses con un juego abierto.", False, False),
     ("explorer", "Reiniciar el Explorador de Windows",
@@ -6556,8 +6569,41 @@ def refresh_run(keys, hung_pids, admin, game_running=False, cancel=None, on_step
                                    creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
                 if r.returncode != 0:
                     st, det = "error", "ipconfig devolvió %d" % r.returncode
+            elif k == "ram":
+                if game_running:
+                    st, det = "skip", "estás midiendo un juego"
+                else:
+                    r_ = ram_trim()
+                    if r_.get("before") is not None and r_.get("after") is not None:
+                        det = "%.1f GB liberados" % (max(0.0, r_["before"] - r_["after"]) / 1024)
             elif k == "standby":
                 refresh_purge_standby()
+            elif k == "time":
+                ok, out = run_ps("$s = Get-Service w32time; if ($s.StartType -eq 'Disabled') { 'desactivado' } else { "
+                                 "if ($s.Status -ne 'Running') { Start-Service w32time; Start-Sleep -Seconds 2 }; "
+                                 "w32tm /resync /force | Out-Null; if ($LASTEXITCODE -ne 0) { 'fallo' } else { 'ok' } }",
+                                 timeout=60)
+                if not ok:
+                    st, det = "error", (out or "")[:120]
+                elif "desactivado" in (out or ""):
+                    st, det = "skip", "el servicio de hora de Windows está desactivado"
+                elif "fallo" in (out or ""):
+                    st, det = "error", "Windows no pudo conectarse al servidor de hora (¿sin internet?)"
+            elif k == "net":
+                ok, out = run_ps("$a = @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up'); "
+                                 "$a | Restart-NetAdapter -Confirm:$false; Start-Sleep -Seconds 6; $a.Count", timeout=90)
+                if not ok:
+                    st, det = "error", (out or "")[:120]
+                else:
+                    det = "conexión renovada"
+            elif k == "search":
+                ok, out = run_ps("$s = Get-Service WSearch -ErrorAction SilentlyContinue; if (-not $s) { 'no' } "
+                                 "elseif ($s.StartType -eq 'Disabled') { 'desactivado' } "
+                                 "else { Restart-Service WSearch -Force -ErrorAction Stop; 'ok' }", timeout=90)
+                if not ok:
+                    st, det = "error", (out or "")[:120]
+                elif "no" == (out or "").strip() or "desactivado" in (out or ""):
+                    st, det = "skip", "la búsqueda de Windows está desactivada en esta PC"
             elif k == "audio":
                 ok, out = run_ps("Restart-Service -Name Audiosrv -Force -ErrorAction Stop", timeout=60)
                 if not ok:
@@ -10099,6 +10145,8 @@ def build_ui():
                     upd_done(m[1], m[2])
                 elif kind == "ram_done":
                     pcm_ram_done(m[1])
+                elif kind == "fly_ram":
+                    fly_ram_done(m[1])
                 elif kind == "pcm":
                     pcm_done(m[1])
                 elif kind == "tray_ready":
@@ -10304,7 +10352,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy")
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy")
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -10425,20 +10473,87 @@ def build_ui():
     def fly_tile(parent, label, value, sub, frac, lvl, ico):
         col = LVL_COL.get(lvl, LVL_COL["na"])
         f = tk.Frame(parent, bg=FC["surf"], padx=px(10), pady=px(8))
-        tk.Label(f, text=label, bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w",
-                 image=I(ico, 13, FC["mut"], gap=5), compound="left").pack(fill="x")
+        ll = tk.Label(f, text=label, bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w",
+                      image=I(ico, 13, FC["mut"], gap=5), compound="left")
+        ll.pack(fill="x")
         vl = tk.Label(f, text=value, bg=FC["surf"], fg=FC["fg"], font=(base_font, 15, "bold"), anchor="w")
         vl.pack(fill="x")
         f.after(60, lambda: anim_number(vl, value, 380))
         warn_ = lvl in ("warn", "bad")
-        tk.Label(f, text=sub, bg=FC["surf"], fg=col if warn_ else FC["mut"], font=(base_font, 8), anchor="w",
-                 image=I("alert-triangle", 12, col, gap=4) if warn_ else "", compound="left").pack(fill="x")
+        sl = tk.Label(f, text=sub, bg=FC["surf"], fg=col if warn_ else FC["mut"], font=(base_font, 8), anchor="w",
+                      image=I("alert-triangle", 12, col, gap=4) if warn_ else "", compound="left")
+        sl.pack(fill="x")
         m_ = tk.Frame(f, bg=FC["trough"], height=max(4, px(5)))
         m_.pack(fill="x", pady=(px(6), px(0)))
         fl = tk.Frame(m_, bg=col)
         fl.place(x=0, y=0, relheight=1, relwidth=0)
         f.after(60, lambda: anim_fill(fl, frac, 480))
+        f._parts = {"label": ll, "value": vl, "sub": sl, "fill": fl, "meter": m_, "pct": frac * 100}
         return f
+
+    def fly_ram_tile(tile):
+        """El cuadro de RAM del panel se puede tocar: libera la RAM de los programas en segundo plano ahí mismo."""
+        P_ = tile._parts
+        parts = [tile, P_["label"], P_["value"], P_["sub"]]
+        FLY["ram_tile"] = tile
+
+        def enter(_e=None):
+            if not FLY.get("ram_busy"):
+                P_["label"].configure(text="Tocá para liberar", fg=FC["acc"], image=I("bolt", 13, FC["acc"], gap=5))
+
+        def leave(_e=None):
+            if not FLY.get("ram_busy"):
+                P_["label"].configure(text="RAM en uso", fg=FC["mut"], image=I("cpu", 13, FC["mut"], gap=5))
+        for w__ in parts:
+            w__.bind("<Enter>", enter, add="+")
+            w__.bind("<Leave>", leave, add="+")
+        fly_hover(parts, FC["surf"], FC["hover"])
+        fly_click(parts, fly_ram_free)
+
+    def fly_ram_free():
+        if FLY.get("ram_busy") or PCM.get("ram_busy"):
+            return
+        t_ = FLY.get("ram_tile")
+        if S["pm"] is not None:
+            if t_ is not None:
+                t_._parts["sub"].configure(text="No mientras medís un juego", image="")
+            return
+        FLY["ram_busy"] = True
+        if t_ is not None:
+            t_._parts["label"].configure(text="Liberando…", fg=FC["acc"], image=I("bolt", 13, FC["acc"], gap=5))
+
+        def work():
+            try:
+                q.put(("fly_ram", ram_trim()))
+            except Exception as e:
+                log_event("ERROR", "Liberar RAM (panel) falló", sys.exc_info())
+                q.put(("fly_ram", {"error": str(e)[:120]}))
+        threading.Thread(target=work, name="liberar_ram", daemon=True).start()
+        ensure_poll()
+
+    def fly_ram_done(r):
+        FLY["ram_busy"] = False
+        fr_ = None
+        if not r.get("error") and r.get("before") is not None and r.get("after") is not None:
+            fr_ = max(0.0, r["before"] - r["after"])
+        msg = ("RAM liberada: %.1f GB" % (fr_ / 1024)) if fr_ is not None and fr_ >= 100 else (
+            "La RAM ya estaba liviana" if fr_ is not None else "No se pudo liberar RAM")
+        t_ = FLY.get("ram_tile")
+        try:
+            if t_ is not None and t_.winfo_exists() and fr_ is not None:
+                P_ = t_._parts
+                tot = P_.get("total") or 1
+                old_p, new_p = P_["pct"], 100.0 * r["after"] / tot
+                P_["pct"] = new_p
+                tween(P_["value"], "num", 450, lambda e: P_["value"].configure(text="%.0f %%" % (old_p + (new_p - old_p) * e)))
+                anim_fill(P_["fill"], new_p / 100.0, 500)
+                P_["sub"].configure(text=msg, fg=LVL_COL["ok"], image=I("circle-check", 12, LVL_COL["ok"], gap=4))
+                P_["label"].configure(text="RAM en uso", fg=FC["mut"], image=I("cpu", 13, FC["mut"], gap=5))
+            else:
+                tray_notify(msg)
+        except Exception:
+            tray_notify(msg)
+        say("Panel: " + msg)
 
     def fly_data():
         d_ = {"ram": None, "c": None, "up": None}
@@ -10504,9 +10619,12 @@ def build_ui():
         ram = d_.get("ram")
         if ram and ram.get("total_mb"):
             pct = 100.0 * ram["used_mb"] / ram["total_mb"]
-            fly_tile(g, "RAM en uso", "%.0f %%" % pct, "%.1f de %.1f GB" % (ram["used_mb"] / 1024, ram["total_mb"] / 1024),
-                     pct / 100, "bad" if pct >= 90 else ("warn" if pct >= 80 else "ok"), "cpu").grid(
-                row=0, column=0, sticky="nsew", padx=(0, px(4)))
+            rt_ = fly_tile(g, "RAM en uso", "%.0f %%" % pct, "%.1f de %.1f GB" % (ram["used_mb"] / 1024,
+                                                                                  ram["total_mb"] / 1024),
+                           pct / 100, "bad" if pct >= 90 else ("warn" if pct >= 80 else "ok"), "cpu")
+            rt_.grid(row=0, column=0, sticky="nsew", padx=(0, px(4)))
+            rt_._parts["total"] = ram["total_mb"]
+            fly_ram_tile(rt_)
         else:
             fly_tile(g, "RAM en uso", "—", "no se pudo leer", 0, "na", "cpu").grid(row=0, column=0, sticky="nsew",
                                                                                  padx=(0, px(4)))
