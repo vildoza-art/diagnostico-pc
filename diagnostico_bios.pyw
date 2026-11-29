@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.39.1 La flechita de "Medir un juego" en el panel de la bandeja se veía y desaparecía: ahora es una parte fija del
+         botón. En el menú de opciones, los interruptores se deslizan suave en vez de redibujar todo el menú.
   1.39.0 Conexión de la partida: con quién (rival o servidor) se conecta el juego, en qué país y proveedor, el ping, los
          cortes (huecos sin paquetes) y si llegan parejos; separa tu línea de la del otro lado. Usa Packet Monitor de
          Windows (10 versión 2004 o más nuevo, como administrador), solo mientras se mide. "Medir un juego" tiene una
@@ -252,7 +254,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.39.0"
+VERSION = "1.39.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -6539,6 +6541,54 @@ def anim_number(label, text, dur_ms=320):
     tween(label, "num", dur_ms, lambda e: label.configure(text=("%." + str(dec) + "f%s") % (target * e, suf)))
 
 
+SWITCH_FRAMES = 7          # posiciones de la perilla para la animación (0 = apagado, 6 = prendido)
+_SWITCH_CACHE = {}
+
+
+def switch_png(w, h, pos, on_col, off_col, knob_col, bg_col):
+    """PNG de un interruptor (pista redondeada + perilla) con bordes suaves (4 muestras por píxel). pos: 0 a 1.
+    Se dibuja una sola vez por tamaño y tema; animarlo es solo cambiar de imagen. Lógica pura."""
+    tr = [int(c, 16) for c in (mix_color(off_col, on_col, pos)[1:3], mix_color(off_col, on_col, pos)[3:5],
+                               mix_color(off_col, on_col, pos)[5:7])]
+    kn = [int(knob_col[i:i + 2], 16) for i in (1, 3, 5)]
+    r_ = h / 2.0
+    kr = r_ - max(2.0, h * 0.14)
+    kx = r_ + pos * (w - 2 * r_)
+    px_ = bytearray(w * h * 4)
+    sub = ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
+    for y in range(h):
+        for x in range(w):
+            ta = ka = 0
+            for dx, dy in sub:
+                X, Y = x + dx, y + dy
+                cx = min(max(X, r_), w - r_)                    # pista: rectángulo con puntas redondas
+                if (X - cx) ** 2 + (Y - r_) ** 2 <= r_ * r_:
+                    ta += 1
+                if (X - kx) ** 2 + (Y - r_) ** 2 <= kr * kr:
+                    ka += 1
+            o = (y * w + x) * 4
+            if ka:
+                f_ = ka / 4.0
+                col = [int(t + (k - t) * f_) for t, k in zip(tr, kn)]
+                px_[o:o + 4] = bytes(col + [int(255 * max(ta, ka) / 4.0)])
+            elif ta:
+                px_[o:o + 4] = bytes(tr + [int(255 * ta / 4.0)])
+    return _png_rgba(w, h, bytes(px_))
+
+
+def switch_image(w, h, i, on_col, off_col, knob_col, bg_col="#000000"):
+    """tk.PhotoImage del cuadro i (0..SWITCH_FRAMES-1) del interruptor, guardado para no dibujarlo de nuevo."""
+    import tkinter as tk
+    key = (w, h, i, on_col, off_col, knob_col, id(getattr(tk, "_default_root", None)))
+    im = _SWITCH_CACHE.get(key)
+    if im is None:
+        e_ = i / float(SWITCH_FRAMES - 1)
+        e_ = 1 - (1 - e_) ** 2                                   # freno suave al llegar
+        im = tk.PhotoImage(data=base64.b64encode(switch_png(w, h, e_, on_col, off_col, knob_col, bg_col)).decode("ascii"))
+        _SWITCH_CACHE[key] = im
+    return im
+
+
 def mix_color(c1, c2, e):
     """Color intermedio entre dos '#rrggbb'."""
     a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
@@ -9833,12 +9883,27 @@ def build_ui():
         box.pack(fill="both", expand=True, padx=1, pady=1)
         net_ok, net_why = mn_available()
 
+        SW_W, SW_H = px(34), px(18)
+        knob = "#ffffff" if not DK else "#0d1117"
+        off_c = DARK["border"] if DK else "#b4b2a9"
+
+        def sw_img(i, enabled=True):
+            return switch_image(SW_W, SW_H, i, acc if enabled else off_c, off_c, knob)
+
+        for i_ in range(SWITCH_FRAMES):              # se dibujan antes, así la animación no se traba
+            sw_img(i_)
+
         def row(icon_, title, sub, cmd, on=None, enabled=True, sub_col=None):
             r_ = tk.Frame(box, bg=bg_, padx=px(8), pady=px(6), cursor="hand2" if enabled else "arrow")
             r_.pack(fill="x")
-            col_ = (acc if on else mut) if on is not None else (acc if enabled else mut)
-            ic_ = tk.Label(r_, bg=bg_, image=I(icon_, 22 if on is not None else 18, col_))
-            ic_.pack(side="left", anchor="n", padx=(0, px(10)))
+            col_ = acc if enabled else mut
+            if on is not None:                       # interruptor que se desliza (imágenes ya dibujadas)
+                ic_ = tk.Label(r_, bg=bg_, image=sw_img(SWITCH_FRAMES - 1 if on else 0, enabled))
+                ic_._pos = SWITCH_FRAMES - 1 if on else 0
+                ic_.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(2), 0))
+            else:
+                ic_ = tk.Label(r_, bg=bg_, image=I(icon_, 18, col_))
+                ic_.pack(side="left", anchor="n", padx=(0, px(10)))
             tx = tk.Frame(r_, bg=bg_)
             tx.pack(side="left", fill="x", expand=True)
             t1 = tk.Label(tx, text=title, bg=bg_, fg=fg_ if enabled else mut, font=(base_font, 9, "bold"), anchor="w")
@@ -9849,25 +9914,32 @@ def build_ui():
             parts = [r_, ic_, tx, t1, t2]
             if enabled:
                 for p_ in parts:
-                    p_.bind("<Button-1>", lambda e: cmd())
+                    p_.bind("<Button-1>", lambda e: cmd(ic_) if on is not None else cmd())
                     p_.bind("<Enter>", lambda e: [x.configure(bg=hov) for x in parts])
                     p_.bind("<Leave>", lambda e: [x.configure(bg=bg_) for x in parts])
 
-        def toggle(var):
+        def toggle(var, sw_):
+            """Cambia la opción en el lugar (sin rehacer la ventana) y desliza la perilla en ~0,15 s."""
             var.set(not var.get())
-            save_settings(current_settings())
-            g_ = (w_.winfo_x(), w_.winfo_y())
-            meas_menu_close(refocus=False)
-            meas_menu(anchor, topmost, pos=g_)          # se vuelve a dibujar con el cambio, en el mismo lugar
+            target = SWITCH_FRAMES - 1 if var.get() else 0
+            start = getattr(sw_, "_pos", 0)
+
+            def st(e):
+                i = int(round(start + (target - start) * e))
+                if i != getattr(sw_, "_pos", None):
+                    sw_._pos = i
+                    sw_.configure(image=sw_img(i))
+            tween(sw_, "sw", 150, st)
+            w_.after(200, lambda: save_settings(current_settings()))
 
         tk.Label(box, text="Al medir un juego, también:", bg=bg_, fg=mut, font=(base_font, 8),
                  anchor="w").pack(fill="x", padx=px(8), pady=(px(2), px(2)))
         row("toggle-right" if gm_auto_var.get() else "toggle-left", "Prender el modo juego",
-            "Pausa actualizaciones y búsqueda, y libera RAM de programas de fondo", lambda: toggle(gm_auto_var),
+            "Pausa actualizaciones y búsqueda, y libera RAM de programas de fondo", lambda sw_: toggle(gm_auto_var, sw_),
             on=gm_auto_var.get())
         row("toggle-right" if (meas_net_var.get() and net_ok) else "toggle-left", "Medir la conexión de la partida",
             "Ping y cortes con el rival o el servidor" if net_ok else "No disponible: %s" % net_why,
-            lambda: toggle(meas_net_var), on=bool(meas_net_var.get() and net_ok), enabled=net_ok,
+            lambda sw_: toggle(meas_net_var, sw_), on=bool(meas_net_var.get() and net_ok), enabled=net_ok,
             sub_col=None if net_ok else LVL_COL_MAIN["warn"])
         tk.Frame(box, bg=line, height=1).pack(fill="x", padx=px(8), pady=px(4))
         busy_ = S["pm"] is not None or S["busy"] or NO["mn"] is not None
@@ -12882,19 +12954,23 @@ def build_ui():
                  ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope", False),
                  ("Último informe", lambda: btn_html.invoke(), "report-analytics", False)]
         for i, (t_, c_fn, ic_, keep_) in enumerate(items):
+            if i == 0:
+                # botón de medir + flechita de opciones, uno al lado del otro dentro del mismo recuadro
+                gfr = tk.Frame(bx, bg=FC["surf"], highlightthickness=1, highlightbackground=FC["line"])
+                b__ = fly_btn(gfr, t_, c_fn, ic_, keep=keep_)
+                b__.configure(highlightthickness=0)
+                b__.pack(side="left", fill="both", expand=True)
+                ar_ = tk.Label(gfr, bg=FC["surf"], image=I("chevron-down", 14, FC["mut"]), cursor="hand2",
+                               padx=px(7))
+                ar_.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
+                fly_hover([ar_], FC["surf"], FC["hover"])
+                FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, ar_, None
+                gfr.grid(row=0, column=0, sticky="ew", padx=(0, px(4)), pady=(0, 0))
+                fly_game_refresh()
+                continue
             b__ = fly_btn(bx, t_, c_fn, ic_, keep=keep_)
             b__.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0 if i % 2 == 0 else px(4), 0 if i % 2 else px(4)),
                      pady=(0 if i < 2 else px(8), 0))
-            if i == 0:
-                FLY["game_btn"] = b__
-                # flechita de opciones de la medición (igual que en la ventana principal)
-                ar_ = tk.Label(b__, bg=FC["surf"], image=I("chevron-down", 14, FC["mut"]), cursor="hand2",
-                               padx=px(6))
-                ar_.bind("<Button-1>", lambda e, a_=b__: meas_menu(a_, topmost=True))
-                ar_.bind("<Enter>", lambda e, a_=ar_: a_.configure(bg=FC["hover"]))
-                ar_.bind("<Leave>", lambda e, a_=ar_: a_.configure(bg=FC["surf"]))
-                FLY["game_more"] = ar_
-                fly_game_refresh()
         # fila del modo juego
         gf = tk.Frame(body, bg=FC["bg"], padx=px(12))
         gf.pack(fill="x", pady=(0, px(8)))
@@ -13209,11 +13285,13 @@ def build_ui():
                 return
             gt_, gi_, ge_ = fly_game_state()
             ar_ = FLY.get("game_more")
-            if ar_ is not None:
-                if gt_ == "Medir un juego" and ge_:
-                    ar_.place(relx=1.0, rely=0.5, x=-px(3), anchor="e", relheight=0.8)
+            show_ = gt_ == "Medir un juego" and ge_
+            if ar_ is not None and FLY.get("game_more_on") != show_:      # solo si cambió (nada de redibujar seguido)
+                FLY["game_more_on"] = show_
+                if show_:
+                    ar_.pack(side="right", fill="y")
                 else:
-                    ar_.place_forget()
+                    ar_.pack_forget()
             if gb_.cget("text") != gt_:
                 gb_.configure(text=gt_, image=I(gi_, 16, FC["ico"] if ge_ else FC["mut"], gap=8),
                               fg=FC["fg"] if ge_ else FC["mut"], cursor="hand2" if ge_ else "")
