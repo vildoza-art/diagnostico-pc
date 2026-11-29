@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.44.1 Probar la red: un solo ping perdido en una fase (1 de 40) ya no baja la nota a "Regular": es un paquete suelto
+         que le pasa a cualquier conexión. Desde 2 perdidos cuenta (2-3 regular, 4 o más malo).
   1.44.0 La fila "Red" del panel muestra por dónde sale tu PC a internet: el ícono de cable de Windows, o el de Wi-Fi
          con las rayitas según la señal y la banda (2,4 / 5 / 6 GHz). Se pregunta a Windows al abrir el panel (en un
          hilo, como mucho cada 15 s); no se vigila nada de fondo.
@@ -283,7 +285,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.44.0"
+VERSION = "1.44.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -3474,6 +3476,17 @@ def net_stats(vals):
     return {"med": s_[len(s_) // 2], "jit": jit, "loss": 100.0 * (n - len(ok)) / n if n else 0.0, "n": n}
 
 
+def net_lost(x):
+    """Cuántos pings se perdieron en una fase."""
+    return int(round((x.get("loss") or 0) * (x.get("n") or 0) / 100.0))
+
+
+def net_loss_real(x):
+    """% perdido que cuenta para la nota: un solo ping perdido en 10 s es un paquete suelto (le pasa a cualquier
+    conexión) y no alcanza para decir que la línea pierde; desde 2 sí. Lógica pura."""
+    return (x.get("loss") or 0) if net_lost(x) >= 2 or not x.get("n") else 0.0
+
+
 def net_reason(idle, down, up):
     """Por qué salió esa calificación, en palabras (para el panel). Lógica pura."""
     if idle["med"] is None:
@@ -3483,9 +3496,11 @@ def net_reason(idle, down, up):
     worst = max(names[1:], key=lambda x: (x[1]["med"] - idle["med"]) if x[1]["med"] is not None else -1e9)
     if worst[1]["med"] is not None and worst[1]["med"] - idle["med"] > 5:
         R.append("%s el ping sube +%.0f ms" % (worst[0], worst[1]["med"] - idle["med"]))
-    lw = max(names, key=lambda x: x[1]["loss"] or 0)
-    if (lw[1]["loss"] or 0) >= 1:
+    lw = max(names, key=lambda x: net_loss_real(x[1]))
+    if net_loss_real(lw[1]) >= 1:
         R.append("se perdió el %.0f %% de los pings %s" % (lw[1]["loss"], lw[0]))
+    elif sum(net_lost(x) for _n, x in names) == 1:
+        R.append("1 ping suelto perdido (pasa en cualquier conexión, no cuenta)")
     if (idle["jit"] or 0) > 10:
         R.append("el ping varía %.0f ms" % idle["jit"])
     return "; ".join(R) if R else "ping estable y sin pérdidas, aun con la conexión cargada"
@@ -3498,7 +3513,7 @@ def net_grade(idle, down, up):
         return "Sin internet", "bad", "No respondió 1.1.1.1: revisá el cable o el Wi-Fi y el router."
     bloat = max((x["med"] - idle["med"]) for x in (down, up) if x["med"] is not None) if any(
         x["med"] is not None for x in (down, up)) else 0.0
-    loss = max(x["loss"] or 0 for x in (idle, down, up))
+    loss = max(net_loss_real(x) for x in (idle, down, up))
     tips = []
     if bloat > 30:
         side = "bajada" if (down["med"] or 0) - idle["med"] >= (up["med"] or 0) - idle["med"] else "subida"
@@ -3506,7 +3521,7 @@ def net_grade(idle, down, up):
                     "jugás, vas a notar lag. En el MikroTik, bajá el límite de %s del CAKE (alrededor del 90 %% de lo "
                     "que mide este test)." % (side, side))
     if loss >= 2:
-        if (idle["loss"] or 0) >= 2:
+        if net_loss_real(idle) >= 2:
             tips.append("Se pierden pings aun sin carga (%.0f %%): si es por Wi-Fi, probá con cable; si no, puede ser "
                         "la línea del proveedor." % idle["loss"])
         else:
@@ -3518,7 +3533,7 @@ def net_grade(idle, down, up):
         return "Excelente para jugar", "ok", " ".join(tips)
     if bloat <= 30 and loss < 2:
         return "Bien para jugar", "ok", " ".join(tips)
-    if bloat <= 60 and loss < 5:
+    if bloat <= 60 and loss < 8:                  # 40 pings por fase: 2-3 perdidos es regular, 4 o más es malo
         return "Regular", "warn", " ".join(tips)
     return "Mal para jugar online", "bad", " ".join(tips)
 
