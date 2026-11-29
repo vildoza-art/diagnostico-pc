@@ -13,6 +13,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.40.0 Cabecera más sobria: los componentes y los estados van todos en el mismo tono, con un ícono chico; el color
+         queda solo para lo que pide atención (en ámbar). La flechita de "Medir un juego" en la ventana principal tiene
+         otro tono y una línea entera, así se ve como un botón aparte. Si HWiNFO está abierto pero sin "memoria
+         compartida" (la versión gratis la apaga cada 12 horas), lo dice, explica cómo activarla y deja probar de nuevo
+         sin reiniciar el programa.
   1.39.2 Flechita de "Medir un juego" más grande y marcada, con su propia zona separada por una línea (como la de
          Refrescar PC); el panel es un poco más ancho para que el texto entre completo y quede alineado con los demás.
   1.39.1 La flechita de "Medir un juego" en el panel de la bandeja se veía y desaparecía: ahora es una parte fija del
@@ -256,7 +261,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.39.2"
+VERSION = "1.40.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2863,6 +2868,20 @@ def udp_owners():
             port = ((port_raw & 0xFF) << 8) | ((port_raw >> 8) & 0xFF)
             out[port] = pid
     return out
+
+
+def process_running(names):
+    """True si alguno de esos programas (nombre.exe) está abierto."""
+    if not IS_WINDOWS:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    arr = (wintypes.DWORD * 4096)()
+    got = wintypes.DWORD(0)
+    if not ctypes.WinDLL("kernel32").K32EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(got)):
+        return False
+    want = {n.lower() for n in names}
+    return any(n in want for n in pid_names(list(arr)[:got.value // 4]).values())
 
 
 def pid_names(pids):
@@ -9240,10 +9259,22 @@ def build_ui():
     bfr_all.grid(row=2, column=1, columnspan=2, sticky="w", pady=(px(6), px(0)))
     bfr = tk.Frame(bfr_all, bg=hb_)
     bfr.grid(row=0, column=0, sticky="w")
-    for t_, c_ in hw_badges():
-        bg_, fg_ = BADGE_DARK.get(c_, ("#1c2130", "#aab3c8")) if DK else (c_, "#ffffff")
-        tk.Label(bfr, text=t_, bg=bg_, fg=fg_, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
-                 highlightthickness=1 if DK else 0, highlightbackground=fg_).pack(side="left", padx=(px(0), px(6)))
+    # chips sobrios: todos del mismo tono (el color queda solo para lo que pide atención)
+    CHIP_BG = mix_color(hb_, "#ffffff", 0.05 if DK else 0.13)
+    CHIP_LINE = DARK["border"] if DK else mix_color(hb_, "#ffffff", 0.30)
+    CHIP_FG = "#c9d1d9" if DK else "#ffffff"
+    CHIP_IC = DARK["muted"] if DK else "#d6e6fa"
+
+    def hw_icon(t_):
+        if t_.endswith("RAM"):
+            return "stack-2"
+        if re.search(r"\b(RX|RTX|GTX|GT|Arc|Radeon|GeForce|Iris|UHD|Vega)\b", t_, re.I):
+            return "device-gamepad-2"
+        return "cpu"
+    HW_CHIPS = [tk.Label(bfr, text=t_, bg=CHIP_BG, fg=CHIP_FG, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
+                         compound="left", highlightthickness=1, highlightbackground=CHIP_LINE) for t_, c_ in hw_badges()]
+    for l_ in HW_CHIPS:
+        l_.pack(side="left", padx=(px(0), px(6)))     # los íconos se ponen apenas existe I() (más abajo)
     # chips de estado (sensores, administrador, modo juego): reemplazan la línea de texto de antes
     chips_fr = tk.Frame(bfr_all, bg=hb_)
     chips_fr.grid(row=0, column=1, sticky="w", padx=(px(6), px(0)))
@@ -9255,8 +9286,11 @@ def build_ui():
             chips_fr.grid_configure(row=0, column=1, padx=(px(6), px(0)), pady=0)
         else:
             chips_fr.grid_configure(row=1, column=0, padx=0, pady=(px(5), 0))
-    CHIP = ({"ok": ("#0f2e1c", "#39ff88"), "warn": ("#33270a", "#ffb000"), "info": ("#2a1846", "#c79bff")} if DK else
-            {"ok": ("#e3f4ea", "#1f7a45"), "warn": ("#fdf1d8", "#8a5300"), "info": ("#ece6fe", "#5b3fd0")})
+    # (fondo, texto, borde, ícono): bien = sobrio con el ícono verde; aviso = ámbar entero (pide atención)
+    CHIP = ({"ok": (CHIP_BG, CHIP_FG, CHIP_LINE, "#39d98a"), "warn": ("#33270a", "#ffb000", "#ffb000", "#ffb000"),
+             "info": (CHIP_BG, CHIP_FG, CHIP_LINE, "#c79bff")} if DK else
+            {"ok": (CHIP_BG, CHIP_FG, CHIP_LINE, "#9ff0c0"), "warn": ("#fdf1d8", "#8a5300", "#fdf1d8", "#8a5300"),
+             "info": (CHIP_BG, CHIP_FG, CHIP_LINE, "#e2d6ff")})
     CHIPS = {"key": None}
 
     def set_chips(items):
@@ -9268,10 +9302,10 @@ def build_ui():
         for w__ in chips_fr.winfo_children():
             w__.destroy()
         for t_, k_, ic_, cmd_ in items:
-            bg_, fg_ = CHIP[k_]
+            bg_, fg_, ln_, icc_ = CHIP[k_]
             l_ = tk.Label(chips_fr, text=t_, bg=bg_, fg=fg_, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
-                          image=I(ic_, 12, fg_, gap=4), compound="left",
-                          highlightthickness=1 if DK else 0, highlightbackground=fg_)
+                          image=I(ic_, 13, icc_, gap=5), compound="left",
+                          highlightthickness=1, highlightbackground=ln_)
             l_.pack(side="left", padx=(px(0), px(6)))
             if cmd_:
                 l_.configure(cursor="hand2")
@@ -9310,6 +9344,9 @@ def build_ui():
         """Ícono nítido del tamaño justo para la escala de la pantalla (gap: espacio hasta el texto)."""
         return icon(name, max(12, px(pt)), color or ICO, px(gap) if gap else 0)
 
+    for l_ in HW_CHIPS:
+        l_.configure(image=I(hw_icon(l_.cget("text")), 13, CHIP_IC, gap=5))
+
     def btn_text(bt, text, **kw):
         """Cambia el texto de un botón principal junto con su ícono."""
         bt.configure(text=text, image=I(BTN_ICON[text], 20, gap=8) if text in BTN_ICON else "", **kw)
@@ -9319,6 +9356,7 @@ def build_ui():
     CARD_LINE = DARK["border"] if DK else "#cfcdc6"
     CARD_FG = DARK["fg"] if DK else "#1d1d1b"
     CARD_MUT = DARK["muted"] if DK else "#5f5e5a"
+    CARD_SPLIT = mix_color(CARD_BG, CARD_FG, 0.05)       # fondo de la flechita de opciones (se distingue del resto)
 
     class ActionCard(tk.Frame):
         """Tarjeta de acción (ícono de color, título y descripción adentro). Se usa como un botón:
@@ -9348,9 +9386,9 @@ def build_ui():
             s.bind("<space>", lambda e: s.invoke())
             if more:
                 # flechita a la derecha (como en Refrescar PC): abre las opciones; el resto de la tarjeta, la acción
-                mf = tk.Frame(s, bg=CARD_BG, cursor="hand2")
-                tk.Frame(mf, bg=CARD_LINE, width=1).pack(side="left", fill="y", pady=px(8))
-                ml = tk.Label(mf, bg=CARD_BG, image=I("chevron-down-bold", 18, CARD_FG), padx=px(10), cursor="hand2")
+                mf = tk.Frame(s, bg=CARD_SPLIT, cursor="hand2")       # botón aparte: otro tono y una línea entera
+                tk.Frame(mf, bg=CARD_LINE, width=1).pack(side="left", fill="y")
+                ml = tk.Label(mf, bg=CARD_SPLIT, image=I("chevron-down-bold", 18, CARD_FG), padx=px(10), cursor="hand2")
                 ml.pack(side="left", fill="y")
                 s._more, s._more_parts, s._more_fn = mf, (mf, ml), more
                 for w__ in s._more_parts:
@@ -9385,7 +9423,7 @@ def build_ui():
             s._over = False
             s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
             for w__ in s._parts:
-                anim_bg(w__, CARD_BG, 200)
+                anim_bg(w__, CARD_SPLIT if (s._more is not None and w__ in s._more_parts) else CARD_BG, 200)
 
         def _click(s, _e=None):
             try:
@@ -9861,6 +9899,26 @@ def build_ui():
             alert_row("drv", "El driver de video (%s) es de %s, hace %d meses. Uno nuevo suele corregir tirones y "
                       "cuelgues en juegos recientes (en notebooks, mejor el de la página de la marca de la notebook)."
                       % (_short_gpu(drv["name"]), drv["date"].strftime("%m/%Y"), months), btns)
+
+    def sensors_help():
+        """Explica por qué no hay temperatura del CPU y deja probar de nuevo sin reiniciar el programa."""
+        if S.get("hw_proc") and not S.get("hw_open"):
+            txt_ = ("HWiNFO está abierto pero no comparte sus datos. La versión gratis apaga la 'memoria compartida' "
+                    "cada 12 horas: en HWiNFO abrí Configuración (Settings), tildá 'Compatibilidad con memoria "
+                    "compartida' (Shared Memory Support), Aceptar, y tocá 'Probar de nuevo'.")
+        else:
+            txt_ = ("No hay temperatura del CPU. Abrí HWiNFO en 'Solo sensores' con 'Compatibilidad con memoria "
+                    "compartida' activada, o dejá que el programa use LibreHardwareMonitor al medir. Después tocá "
+                    "'Probar de nuevo'.")
+        alert_row("sens", txt_, [("Probar de nuevo", sensors_retry), ("Cerrar", lambda: alert_close("sens"))])
+
+    def sensors_retry():
+        alert_close("sens")
+        if S["busy"]:
+            say("Esperá a que termine lo que está corriendo y probá de nuevo.")
+            return
+        bg(lambda: task_sources(False, source_var.get(), need_lhm=False, quiet=False), "Buscando sensores",
+           done_msg="Sensores revisados")
 
     def open_target(t_):
         try:
@@ -11417,10 +11475,12 @@ def build_ui():
         items = []
         if S["sensors_ok"] and S["reader"]:
             items.append(("Sensores: %s" % S["reader"].name, "ok", "circle-check", None))
+        elif S.get("hw_proc") and not S.get("hw_open"):
+            items.append(("HWiNFO sin memoria compartida", "warn", "alert-triangle", sensors_help))
         elif S.get("lhm_pending"):
-            items.append(("Sensores al medir", "info", "clock", None))
+            items.append(("Sensores al medir", "info", "clock", sensors_help))
         else:
-            items.append(("Sin temperatura del CPU", "warn", "alert-triangle", lambda: details_show(True)))
+            items.append(("Sin temperatura del CPU", "warn", "alert-triangle", sensors_help))
         items.append(("Administrador", "ok", "circle-check", None) if is_admin() else
                      ("Sin administrador", "warn", "alert-triangle", None))
         if GM["on"]:
@@ -11543,6 +11603,10 @@ def build_ui():
             q.put(("log", "Python %s en %s" % (sys.version.split()[0], sys.platform)))
         P(detail="Buscando sensores...")
         S["hw_open"] = S["hw"].open()
+        try:
+            S["hw_proc"] = process_running(("hwinfo64.exe", "hwinfo32.exe", "hwinfo.exe", "hwinfoarm64.exe"))
+        except Exception:
+            S["hw_proc"] = False
         hw = _probe(S["hw"], S["hw_open"])
         lhm = {"opened": S["lhm_open"], "valid": False, "n_cpu": 0}
         want_lhm = pref == "LibreHardwareMonitor" or (pref == "Automática" and not hw["valid"])
@@ -12186,7 +12250,7 @@ def build_ui():
             pass
         root.destroy()
 
-    btn_game = card(BTN_GAME, "Mide FPS, caídas y tirones de cualquier juego. Presionalo, jugá y volvé a presionarlo.", on_game,
+    btn_game = card(BTN_GAME, "FPS, caídas y tirones. Tocalo, jugá y volvé a tocarlo.", on_game,
                     more=lambda w__: meas_menu(w__))
     # orden: lo que más se usa primero; "Ver resultados" al final
     btn_pcm = card(BTN_PCM, "Estado de la PC, limpieza y programas que arrancan con Windows.", lambda: open_pcm())
@@ -12263,7 +12327,9 @@ def build_ui():
         for i, (fr, lb) in enumerate(cards):
             fr.grid_forget()
             fr.grid(row=i // cols, column=i % cols, sticky="nsew", padx=px(4), pady=px(4))
-            lb.configure(wraplength=max(px(120), width // cols - px(70)))
+            wl_ = max(px(110), width // cols - px(70) - (px(44) if getattr(fr, "_more", None) else 0))
+            lb.configure(wraplength=wl_)
+            fr._t.configure(wraplength=wl_)                 # títulos largos bajan de renglón en vez de cortarse
         for c in range(cols):
             main.columnconfigure(c, weight=1, uniform="cards")
         # aviso de administrador: botón al costado o debajo según el ancho
