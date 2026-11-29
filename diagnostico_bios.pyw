@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.47.0 Reportar un problema: botón "Mandar por mail" a diagnosticopc.soporte@gmail.com (abre tu programa de mail con
+         el reporte ya escrito; si no tenés uno, el reporte queda copiado para pegarlo). "Copiar" ahora dice a qué
+         mail mandarlo.
   1.46.2 La etiqueta "modo juego" de la última partida (panel y ventana) lleva un joystick chiquito.
   1.46.1 Informes más justos (revisado con una partida de BF6): huecos de la conexión a menos de 2 s entre sí son
          UN corte (antes 4), con cuánto duró; si fue uno solo, avisa que puede ser morir/reaparecer o un cambio de
@@ -302,7 +305,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.46.2"
+VERSION = "1.47.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -896,6 +899,8 @@ def _excepthook(exc_type, exc_value, exc_tb):
 # persona ve completo antes de mandarlo (no se envía nada solo).
 REPORT_ISSUES_URL = "https://github.com/vildoza-art/diagnostico-pc/issues/new"
 REPORT_URL_MAX = 7500                     # GitHub corta las direcciones muy largas
+REPORT_EMAIL = "diagnosticopc.soporte@gmail.com"
+REPORT_MAILTO_MAX = 1900                  # Windows corta los mailto: largos (unos 2000 caracteres)
 _RE_IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _RE_USERS = re.compile(r"([A-Za-z]:[\\/]+(?:Users|Usuarios|Documents and Settings)[\\/]+)[^\\/\r\n\"'<>|:*?]+", re.I)
 _RE_MAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -961,16 +966,11 @@ def build_problem_report(what, info_lines, log_text):
     return sanitize_report(body)
 
 
-def report_issue_url(title, body, limit=REPORT_URL_MAX):
-    """Dirección de GitHub con el reporte ya escrito. Si es muy largo, se recorta (el completo va copiado).
-    Devuelve (url, recortado). Lógica pura."""
-    from urllib.parse import quote
-    def mk(b_):
-        return "%s?title=%s&body=%s" % (REPORT_ISSUES_URL, quote(title[:120]), quote(b_))
+def _fit_url(mk, body, limit, note):
+    """(url, recortado): mk(texto) con el texto más largo que entra en limit caracteres."""
     url = mk(body)
     if len(url) <= limit:
         return url, False
-    note = "\n\n**(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)**\n"
     lo, hi = 0, len(body)
     while lo < hi:                                   # el texto más largo que entra
         mid = (lo + hi + 1) // 2
@@ -979,6 +979,23 @@ def report_issue_url(title, body, limit=REPORT_URL_MAX):
         else:
             hi = mid - 1
     return mk(body[:lo] + note), True
+
+
+def report_issue_url(title, body, limit=REPORT_URL_MAX):
+    """Dirección de GitHub con el reporte ya escrito. Si es muy largo, se recorta (el completo va copiado).
+    Devuelve (url, recortado). Lógica pura."""
+    from urllib.parse import quote
+    return _fit_url(lambda b_: "%s?title=%s&body=%s" % (REPORT_ISSUES_URL, quote(title[:120]), quote(b_)), body,
+                    limit, "\n\n**(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)**\n")
+
+
+def report_mailto_url(subject, body, limit=REPORT_MAILTO_MAX):
+    """mailto: al soporte con asunto y reporte ya escritos (recortado si no entra; el completo va copiado).
+    Devuelve (url, recortado). Lógica pura."""
+    from urllib.parse import quote
+    return _fit_url(lambda b_: "mailto:%s?subject=%s&body=%s" % (REPORT_EMAIL, quote(subject[:120], safe=""),
+                                                                 quote(b_, safe="")), body, limit,
+                    "\n\n(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)\n")
 
 
 def _thread_excepthook(args):
@@ -6619,6 +6636,12 @@ def pcm_collect():
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 ICON_MASKS = {   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
+    "mail": ("eNrtlj9OwzAUxo2aIQqUvT0Bfw7QLKTtCQBV4SSo4gi0cAF2GEiRChJqBSp7Ya6SpeUAIFF20prYarCd2M2zWDLk2/zyfu99dpzo"
+        "IVSoUC5Urbsg1asSeKP1tsRALV+PkvjmHdZSzxJw4wlralji+TOsrTaHb3/r8/My409o5HkH9p52RzTdZZEBWf80oC+6EZL8RxZ4"
+        "pwXDjgmhzQ7F8YyFJqs9+bVsvOavkics1o8PJdNC3DxSn0U9dqxTB9Q8kifl8eLKUjY/D7GaD8IMC3/NFzMZ77HnMgus+dTxpLyQ"
+        "om4eFVfwiSxFcz4/ySssJMuqeZmFdM11fCpdsqe1vEhIN5TBI7MbQ35cKuyaCMwjZAfi3yKw+afZvHhXkxcKwPMWxOZQPrYguc0w"
+        "PrIQnZ5vp+NQHhnNpoH+wStU8Pnib8j6Hs4/kPxrtr4k648tKF7+JPkXLODSz2S0B8P3X2h6iys4158fvni7bX3+lLdUGuriA2F+"
+        "QlZPD79N/ROOx/D5cXwoO9eKA5tfDyrFrF8oJ/oFVfxq0A=="),
     "bug": ("eNpjYBgFo2CQAm49Ly89bnJ1B2z+/h8Ivm3yI0e36tH/cHBYhWTtTu/+I4G3jiRq1/r4HwV81iNJO+e9/2jgDgd+HaIbvl0JhvPK"
         "wXr+Lbbh5rZd+g/MKYFLBl/5tkEUXf8GkJr1UhAO8ysQ7084hBf1B8R7wQzhSa0H8Tag6/8KtuRDBiOIYwfmNMDkWsBcGxCTMeMD"
         "mPMVXf8VqD8PaQA51eB454HJ8YLTQSWQpXEIquwKRnx9gsr8qGFlmApiHERIgnVNYWCt+QFV9MkJIwAVdsCC+trsRyDq8So4eAzi"
@@ -10571,7 +10594,7 @@ def build_ui():
                 root.clipboard_clear()
                 root.clipboard_append(body())
                 if msg:
-                    st.configure(text="Copiado. Pegalo (Ctrl+V) en WhatsApp o en un mail para el autor.", fg=LVL_COL["ok"])
+                    st.configure(text="Copiado. Pegalo (Ctrl+V) en un mail a %s." % REPORT_EMAIL, fg=LVL_COL["ok"])
                 return True
             except Exception:
                 log_event("WARN", "No se pudo copiar el reporte", sys.exc_info())
@@ -10587,13 +10610,32 @@ def build_ui():
                 webbrowser.open(url)
             except Exception:
                 log_event("WARN", "No se pudo abrir el navegador para el reporte", sys.exc_info())
-                st.configure(text="No se pudo abrir el navegador. Usá 'Copiar' y mandalo por WhatsApp o mail.",
+                st.configure(text="No se pudo abrir el navegador. Usá 'Copiar' y mandalo a %s." % REPORT_EMAIL,
                              fg=LVL_COL["warn"])
                 return
             st.configure(text="Se abrió GitHub en tu navegador: revisá y tocá 'Create' para mandarlo (necesitás una "
                               "cuenta de GitHub, es gratis). " +
                               ("Como era largo se recortó: el reporte completo quedó copiado, pegalo abajo con Ctrl+V."
                                if cut else "El reporte también quedó copiado, por si hace falta."), fg=LVL_COL["ok"])
+
+        def mail_():
+            url, cut = report_mailto_url(title_(), body())
+            copy_(msg=False)
+            try:
+                if IS_WINDOWS:
+                    os.startfile(url)
+                else:
+                    import webbrowser
+                    webbrowser.open(url)
+                opened = True
+            except Exception:
+                log_event("WARN", "No se pudo abrir el programa de mail para el reporte", sys.exc_info())
+                opened = False
+            st.configure(text=("Se abrió tu programa de mail con el reporte: tocá Enviar. " if opened else "") +
+                         "Si no se abrió ninguno (por ejemplo, si usás Gmail en el navegador), escribí a %s y pegá "
+                         "el reporte con Ctrl+V: ya quedó copiado.%s" % (
+                             REPORT_EMAIL, " Era largo: en el mail va recortado, pegá el completo." if cut and opened
+                             else ""), fg=LVL_COL["ok"])
 
         def close_():
             PRB["win"] = None
@@ -10608,6 +10650,8 @@ def build_ui():
         ttk.Button(bts, text="Copiar", command=copy_, image=I("file-text", 16, gap=6), compound="left").pack(
             side="right", padx=(0, px(8)))
         ttk.Button(bts, text="Abrir en GitHub", command=github_, image=I("bug", 16, gap=6), compound="left").pack(
+            side="right", padx=(0, px(8)))
+        ttk.Button(bts, text="Mandar por mail", command=mail_, image=I("mail", 16, gap=6), compound="left").pack(
             side="right", padx=(0, px(8)))
         win.protocol("WM_DELETE_WINDOW", close_)
         win.bind("<Escape>", lambda e: close_())

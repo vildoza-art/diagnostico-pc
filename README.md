@@ -27,7 +27,9 @@ En el programa, abajo a la derecha: **Reportar un problema**.
 
 1. Contá qué pasó.
 2. Revisá lo que se va a mandar: el programa le saca tu nombre de usuario, el nombre de la PC, direcciones IP y mails. No se envía nada solo.
-3. **Abrir en GitHub** (necesitás una cuenta gratis de GitHub) o **Copiar** para mandarlo por WhatsApp o mail al autor.
+3. **Mandar por mail** (se abre tu programa de mail con el reporte ya escrito), **Abrir en GitHub** (necesitás una cuenta gratis) o **Copiar** para pegarlo en un mail.
+
+Contacto: **diagnosticopc.soporte@gmail.com**
 
 Los reportes quedan en la sección [Issues](../../issues).
 
