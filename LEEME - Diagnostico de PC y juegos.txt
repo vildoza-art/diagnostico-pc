@@ -41,6 +41,13 @@ Avisos al abrir: si el monitor está en menos Hz de los que soporta (por ejemplo
 placa de video tiene más de unos 5 meses, avisa y abre la página oficial (AMD, NVIDIA o Intel); no descarga nada.
 "No avisar más" lo apaga.
 
+Conexión de la partida: la flechita de "Medir un juego" (en la ventana y en el panel) tiene las opciones de la
+medición: prender el modo juego y medir la conexión de la partida (se pueden apagar). También "Medir solo la red de
+la partida": sin FPS, para probar con quién o desde dónde jugás. El informe dice contra quién o qué servidor jugaste
+(país y proveedor aproximados), el ping, los cortes y si el problema es de tu línea o del otro lado. Usa Packet
+Monitor, que viene con Windows 10 versión 2004 o más nuevo, y necesita el programa abierto como administrador. Solo
+mira los encabezados de los paquetes, no su contenido, y se apaga al terminar.
+
 Modo juego (en el panel): pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la
 RAM de navegadores y programas de fondo (Chrome, Brave, Discord, Spotify…) y saca el plan de energía de "ahorro".
 Se prende solo al medir un juego y se apaga al terminar (se puede desactivar en Opciones avanzadas → Modo juego).

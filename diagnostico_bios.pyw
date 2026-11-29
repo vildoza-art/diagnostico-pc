@@ -13,6 +13,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.39.0 Conexión de la partida: con quién (rival o servidor) se conecta el juego, en qué país y proveedor, el ping, los
+         cortes (huecos sin paquetes) y si llegan parejos; separa tu línea de la del otro lado. Usa Packet Monitor de
+         Windows (10 versión 2004 o más nuevo, como administrador), solo mientras se mide. "Medir un juego" tiene una
+         flechita con las opciones (modo juego y conexión de la partida, se pueden apagar) y "Medir solo la red de la
+         partida", sin FPS. Si el programa se cierra mal, la captura se apaga al volver a abrirlo.
   1.38.0 Informe de trabas más detallado: para cada una dice quién demoró el cuadro (el juego con la placa de video libre,
          la placa de video, o algo fuera del juego como Windows o el driver) y si llegan con ritmo fijo (algo programado),
          en rachas (momentos del juego) o sueltas. Los consejos de "Qué hacer" salen de eso.
@@ -247,7 +252,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.38.0"
+VERSION = "1.39.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2737,6 +2742,524 @@ class NetSampler:
         return {"gw": self.gw, "inet": self.inet, "rows": list(self.rows)}
 
 
+# ---- Conexión de la partida: con quién (o con qué servidor) se conecta el juego, y si los paquetes llegan parejos.
+# Usa Packet Monitor (pktmon), que viene con Windows 10 2004 o más nuevo: solo mira los encabezados de los paquetes
+# UDP (64 bytes), no el contenido. Corre SOLO mientras se mide; si el programa se cierra mal, se apaga al volver a abrirlo.
+MN_MARKER = "captura_red.json"
+MN_MIN_BUILD = 19041
+MN_SKIP_PORTS = {53, 67, 68, 123, 137, 138, 443, 1900, 5353, 5355, 3702}
+MN_SKIP_PROCS = {"svchost.exe", "system", "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe",
+                 "discord.exe", "steamwebhelper.exe", "spotify.exe", "teams.exe", "ms-teams.exe", "zoom.exe",
+                 "whatsapp.exe", "telegram.exe", "claude.exe", "lsass.exe", "nvcontainer.exe", "pythonw.exe",
+                 "python.exe", "searchhost.exe", "onedrive.exe", "msmpeng.exe", "amdrsserv.exe"}
+MN_GAP_MS = 250.0              # un hueco de 250 ms sin paquetes en medio de la partida se siente como un corte
+MN_PAUSE_S = 5.0               # más de 5 s sin paquetes: pausa (menú, entre rounds), no se cuenta como corte
+_RE_HMS = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})\.(\d{1,9})")
+_RE_OLD = re.compile(r"IP Dest ([0-9a-fA-F.:]+), IP Src ([0-9a-fA-F.:]+), Protocol UDP\s*, Port Dest (\d+), Port Src (\d+)")
+_RE_TCPD = re.compile(r"(\d+\.\d+\.\d+\.\d+)\.(\d+) > (\d+\.\d+\.\d+\.\d+)\.(\d+): UDP")
+
+
+def mn_parse_line(line, last_ts=None):
+    """Una línea de pktmon → (hora o None, (ip_origen, puerto, ip_destino, puerto) o None). Lógica pura.
+    Soporta los dos formatos que usó pktmon ('IP Dest..., IP Src...' y el estilo tcpdump 'a.b.c.d.p > ...: UDP')."""
+    ts = None
+    m_ = _RE_HMS.search(line)
+    if m_:
+        frac = float("0." + m_.group(4))
+        ts = int(m_.group(1)) * 3600 + int(m_.group(2)) * 60 + int(m_.group(3)) + frac
+    p_ = _RE_OLD.search(line)
+    if p_:
+        return ts, (p_.group(2), int(p_.group(4)), p_.group(1), int(p_.group(3)))
+    p_ = _RE_TCPD.search(line)
+    if p_:
+        return ts, (p_.group(1), int(p_.group(2)), p_.group(3), int(p_.group(4)))
+    return ts, None
+
+
+def mn_is_public(ip):
+    try:
+        import ipaddress
+        a = ipaddress.ip_address(ip)
+        return not (a.is_private or a.is_loopback or a.is_multicast or a.is_link_local or a.is_reserved
+                    or a.is_unspecified or ip.endswith(".255"))
+    except Exception:
+        return False
+
+
+def mn_available():
+    """(True, '') si se puede medir la conexión de la partida; si no (False, motivo en palabras)."""
+    if not IS_WINDOWS:
+        return False, "solo funciona en Windows"
+    try:
+        if sys.getwindowsversion().build < MN_MIN_BUILD:
+            return False, "necesita Windows 10 versión 2004 o más nuevo"
+    except Exception:
+        return False, "no se pudo leer la versión de Windows"
+    if not os.path.isfile(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PktMon.exe")):
+        return False, "esta versión de Windows no trae Packet Monitor (pktmon)"
+    if not is_admin():
+        return False, "necesita abrir el programa como administrador"
+    return True, ""
+
+
+def _pktmon(*args, timeout=20):
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PktMon.exe")
+    r_ = subprocess.run([exe] + list(args), capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+    return r_.returncode, decode_console(r_.stdout + r_.stderr)
+
+
+def mn_cleanup_leftover():
+    """Si quedó una captura prendida (el programa se cerró mal), la apaga. Devuelve True si había algo."""
+    if not DATA_ROOT:
+        return False
+    p = os.path.join(DATA_ROOT, MN_MARKER)
+    if not os.path.isfile(p):
+        return False
+    try:
+        with open(p, encoding="utf-8") as f:
+            st = json.load(f)
+    except Exception:
+        st = {}
+    try:
+        _pktmon("stop")
+        if st.get("own_filter"):
+            _pktmon("filter", "remove")
+    except Exception:
+        log_event("WARN", "No se pudo apagar una captura de red anterior", sys.exc_info())
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+    return True
+
+
+def udp_owners():
+    """{puerto local UDP: pid} de todos los programas (GetExtendedUdpTable). Vacío fuera de Windows."""
+    out = {}
+    if not IS_WINDOWS:
+        return out
+    import ctypes
+    ip = ctypes.windll.iphlpapi
+    for fam in (2, 23):                     # IPv4, IPv6
+        size = ctypes.c_ulong(0)
+        ip.GetExtendedUdpTable(None, ctypes.byref(size), False, fam, 1, 0)     # UDP_TABLE_OWNER_PID
+        if not size.value:
+            continue
+        buf = ctypes.create_string_buffer(size.value)
+        if ip.GetExtendedUdpTable(buf, ctypes.byref(size), False, fam, 1, 0) != 0:
+            continue
+        n = struct.unpack_from("<I", buf.raw, 0)[0]
+        rec = 12 if fam == 2 else 28        # MIB_UDPROW_OWNER_PID / MIB_UDP6ROW_OWNER_PID
+        for i in range(n):
+            o = 4 + i * rec
+            if fam == 2:
+                port_raw, pid = struct.unpack_from("<II", buf.raw, o + 4)
+            else:
+                port_raw, pid = struct.unpack_from("<II", buf.raw, o + 20)
+            port = ((port_raw & 0xFF) << 8) | ((port_raw >> 8) & 0xFF)
+            out[port] = pid
+    return out
+
+
+def pid_names(pids):
+    """{pid: nombre.exe en minúsculas}."""
+    out = {}
+    if not IS_WINDOWS:
+        return out
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                               ctypes.POINTER(ctypes.c_ulong)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    for pid in set(pids):
+        h = k32.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if h:
+            try:
+                out[pid] = _proc_name(k32, h)
+            finally:
+                k32.CloseHandle(h)
+    return out
+
+
+class MatchNet:
+    """Mide la conexión de la partida mientras corre. Hilos: uno lee pktmon, otro anota qué programa usa cada puerto
+    (cada 3 s) y hace ping al rival (1 por segundo) cuando ya sabe quién es. Todo se detiene en stop()."""
+
+    def __init__(self, local_ips=None):
+        self.flows = {}               # (puerto local, ip remota, puerto remoto) -> {"in": [horas], "out": n}
+        self.owners = {}              # puerto local -> nombre del programa
+        self.peer_pings = {}          # ip -> [[hora, ms o -1]]
+        self.sample = []              # primeras líneas de pktmon (para revisar el formato si algo no se reconoce)
+        self.local = set(local_ips or [])
+        self.error = ""
+        self.lines = 0
+        self.parsed = 0
+        self._proc = None
+        self._own_filter = False
+        self._stop = threading.Event()
+        self._ths = []
+        self._day0 = None
+        self._lock = threading.Lock()
+        self._sampler = None
+        self.t0 = self.t1 = None
+
+    def _local_ips(self):
+        import socket
+        ips = set()
+        try:
+            for fam in (socket.AF_INET, socket.AF_INET6):
+                for r_ in socket.getaddrinfo(socket.gethostname(), None, fam):
+                    ips.add(r_[4][0].split("%")[0])
+        except Exception:
+            pass
+        try:
+            s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s_.connect((NET_INET, 53))
+            ips.add(s_.getsockname()[0])
+            s_.close()
+        except Exception:
+            pass
+        return ips
+
+    def start(self):
+        ok, why = mn_available()
+        if not ok:
+            self.error = why
+            return False
+        self.local |= self._local_ips()
+        try:
+            rc, out = _pktmon("filter", "list")
+            # si ya había filtros (de otra persona o programa) no se tocan: se mide sin filtro y no se borra nada
+            self._own_filter = rc == 0 and not any(re.match(r"\s*\d+\s", ln_) for ln_ in out.splitlines())
+            if self._own_filter:
+                _pktmon("filter", "add", "DiagnosticoPC", "-t", "UDP")
+            if DATA_ROOT:
+                atomic_write_text(os.path.join(DATA_ROOT, MN_MARKER),
+                                  json.dumps({"own_filter": self._own_filter, "when": time.time()}))
+            exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PktMon.exe")
+            self._proc = subprocess.Popen([exe, "start", "--capture", "--comp", "nics", "--pkt-size", "64",
+                                           "-m", "real-time"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+        except Exception as e:
+            self.error = "no se pudo iniciar Packet Monitor (%s)" % e
+            log_event("ERROR", "No se pudo iniciar pktmon", sys.exc_info())
+            self._cleanup()
+            return False
+        self.t0 = time.time()
+        d_ = datetime.datetime.now()
+        self._day0 = datetime.datetime(d_.year, d_.month, d_.day).timestamp()
+        for fn, nm in ((self._read, "red_partida"), (self._owners_loop, "red_puertos"), (self._ping_loop, "red_ping")):
+            t_ = threading.Thread(target=fn, name=nm, daemon=True)
+            t_.start()
+            self._ths.append(t_)
+        return True
+
+    def _read(self):
+        last = None
+        try:
+            for raw in iter(self._proc.stdout.readline, b""):
+                if self._stop.is_set():
+                    break
+                line = decode_console(raw).strip()
+                if not line:
+                    continue
+                self.lines += 1
+                if len(self.sample) < 120:
+                    self.sample.append(line[:300])
+                ts, pkt = mn_parse_line(line)
+                if ts is not None:
+                    t_abs = self._day0 + ts
+                    if t_abs < time.time() - 43200:            # pasó la medianoche
+                        t_abs += 86400
+                    last = t_abs
+                if pkt is None:
+                    continue
+                self.parsed += 1
+                src, sp, dst, dp = pkt
+                when = last if last is not None else time.time()
+                if src in self.local and dst not in self.local:
+                    key, inbound = (sp, dst, dp), False
+                elif dst in self.local and src not in self.local:
+                    key, inbound = (dp, src, sp), True
+                else:
+                    continue
+                if key[2] in MN_SKIP_PORTS or key[0] in MN_SKIP_PORTS or not mn_is_public(key[1]):
+                    continue
+                with self._lock:
+                    f_ = self.flows.get(key)
+                    if f_ is None:
+                        if len(self.flows) > 3000:
+                            continue
+                        f_ = self.flows[key] = {"in": [], "out": 0}
+                    if inbound:
+                        if len(f_["in"]) < 2000000:
+                            f_["in"].append(round(when, 4))
+                    else:
+                        f_["out"] += 1
+        except Exception:
+            log_event("WARN", "Se cortó la lectura de pktmon", sys.exc_info())
+
+    def _owners_loop(self):
+        while not self._stop.wait(3.0):
+            try:
+                own = udp_owners()
+                need = {p: pid for p, pid in own.items() if p not in self.owners}
+                if need:
+                    names = pid_names(need.values())
+                    for p, pid in need.items():
+                        if names.get(pid):
+                            self.owners[p] = names[pid]
+            except Exception:
+                log_event("WARN", "No se pudo leer qué programa usa cada puerto", sys.exc_info())
+                self._stop.wait(20)
+
+    def current_peer(self, window_s=10.0):
+        """(ip, puerto, programa, paquetes/s) del rival o servidor de ahora: el que más paquetes mandó en los últimos
+        segundos, de un programa que no sea navegador, Discord ni Windows. None si todavía no hay."""
+        now = time.time()
+        best = None
+        with self._lock:
+            items = list(self.flows.items())
+        for (lp, ip, rp), f_ in items:
+            proc = self.owners.get(lp, "")
+            if proc in MN_SKIP_PROCS:
+                continue
+            n_ = 0
+            for t_ in reversed(f_["in"]):
+                if t_ < now - window_s:
+                    break
+                n_ += 1
+            if n_ >= 3 * window_s and (best is None or n_ > best[3]):
+                best = (ip, rp, proc, n_ / window_s)
+        return best
+
+    def _ping_loop(self):
+        try:
+            ns = NetSampler()
+        except Exception:
+            log_event("WARN", "No se pudo preparar el ping al rival", sys.exc_info())
+            return
+        self._sampler = ns
+        try:
+            fails = {}
+            while not self._stop.wait(1.0):
+                p_ = self.current_peer()
+                if not p_:
+                    continue
+                ip = p_[0]
+                if fails.get(ip, 0) >= 15 and not any(v >= 0 for _t, v in self.peer_pings.get(ip, [])):
+                    continue                                    # su router no contesta pings: no insistir
+                v = ns.ping(ip, 800)
+                self.peer_pings.setdefault(ip, []).append([round(time.time(), 2), v])
+                if v < 0:
+                    fails[ip] = fails.get(ip, 0) + 1
+        finally:
+            ns.stop()
+
+    def stop(self):
+        if self._stop.is_set():
+            return
+        self._stop.set()
+        self.t1 = time.time()
+        try:
+            _pktmon("stop", timeout=15)
+        except Exception:
+            log_event("WARN", "pktmon stop falló", sys.exc_info())
+        if self._proc is not None:
+            try:
+                self._proc.wait(timeout=5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+        for t_ in self._ths:
+            t_.join(timeout=4)
+        self._cleanup()
+
+    def _cleanup(self):
+        try:
+            if self._own_filter:
+                _pktmon("filter", "remove")
+        except Exception:
+            log_event("WARN", "No se pudo quitar el filtro de pktmon", sys.exc_info())
+        if DATA_ROOT:
+            try:
+                os.remove(os.path.join(DATA_ROOT, MN_MARKER))
+            except OSError:
+                pass
+
+    def result(self, game=None, geo=True):
+        with self._lock:
+            flows = {k: {"in": list(v["in"]), "out": v["out"]} for k, v in self.flows.items()}
+        res = match_net_analyze(flows, dict(self.owners), game, self.peer_pings, self.t0, self.t1)
+        res["lines"], res["parsed"] = self.lines, self.parsed
+        if not self.parsed and self.lines:
+            res["format_problem"] = True
+        if geo:
+            for p_ in res.get("peers", [])[:4]:
+                p_["geo"] = ip_geo(p_["ip"])
+        return res
+
+
+def _gaps_stats(ts):
+    """Huecos y variación de llegada de los paquetes de una conexión (horas ordenadas). Lógica pura."""
+    if len(ts) < 20:
+        return None
+    iv = [(b - a) * 1000.0 for a, b in zip(ts, ts[1:])]
+    active = [x for x in iv if x < MN_PAUSE_S * 1000.0]
+    if not active:
+        return None
+    s_ = sorted(active)
+    med = s_[len(s_) // 2]
+    gaps = [x for x in active if x >= max(MN_GAP_MS, 6 * med)]
+    dev = sorted(abs(x - med) for x in active)
+    play_s = sum(active) / 1000.0
+    return {"med_ms": med, "rate": 1000.0 / med if med > 0 else None, "gaps": len(gaps),
+            "gap_max": max(gaps) if gaps else 0.0, "jit_p95": dev[int(0.95 * (len(dev) - 1))],
+            "play_s": play_s, "gaps_min": len(gaps) / max(play_s / 60.0, 0.5),
+            "pauses": sum(1 for x in iv if x >= MN_PAUSE_S * 1000.0)}
+
+
+def match_net_analyze(flows, owners, game=None, pings=None, t0=None, t1=None):
+    """Elige las conexiones de la partida (las del juego, o las de mucho tráfico de un programa que no sea navegador,
+    Discord ni Windows) y saca sus números. Lógica pura: se prueba sin Windows."""
+    g_ = (game or "").lower()
+    cands = []
+    for (lp, ip, rp), f_ in flows.items():
+        proc = owners.get(lp, "")
+        if proc in MN_SKIP_PROCS:
+            continue
+        if g_ and proc and proc != g_:
+            continue
+        ins = sorted(f_["in"])
+        if len(ins) < 100:
+            continue
+        dur = ins[-1] - ins[0]
+        if dur < 20:
+            continue
+        cands.append((len(ins), lp, ip, rp, proc, ins, f_["out"]))
+    cands.sort(reverse=True)
+    peers = []
+    for n_, lp, ip, rp, proc, ins, out in cands[:6]:
+        st = _gaps_stats(ins)
+        if not st or (st["rate"] or 0) < 5:
+            continue
+        pv = [v for _t, v in (pings or {}).get(ip, [])]
+        ok = sorted(v for v in pv if v >= 0)
+        peers.append(dict(st, ip=ip, port=rp, local_port=lp, proc=proc, n_in=n_, n_out=out,
+                          start=ins[0], end=ins[-1],
+                          ping_n=len(pv), ping_ok=len(ok),
+                          ping_med=ok[len(ok) // 2] if ok else None,
+                          ping_p95=ok[int(0.95 * (len(ok) - 1))] if ok else None,
+                          ping_loss=(100.0 * (len(pv) - len(ok)) / len(pv)) if pv and ok else None))
+    return {"peers": peers, "t0": t0, "t1": t1, "game": game, "n_flows": len(flows)}
+
+
+def ip_geo(ip):
+    """País, ciudad y proveedor aproximados de una IP pública (ipwho.is, 4 s como mucho). None si no se pudo."""
+    if not mn_is_public(ip):
+        return None
+    try:
+        import urllib.request
+        req = urllib.request.Request("https://ipwho.is/%s?fields=success,country,city,connection" % ip,
+                                     headers={"User-Agent": "DiagnosticoPC/%s" % VERSION})
+        with urllib.request.urlopen(req, timeout=4) as r_:
+            d_ = json.loads(r_.read(20000).decode("utf-8", "replace"))
+        if not d_.get("success"):
+            return None
+        c_ = d_.get("connection") or {}
+        org = " ".join(str(c_.get(k) or "") for k in ("org", "isp")).strip()
+        hosting = bool(re.search(r"amazon|aws|google|microsoft|azure|akamai|cloudflare|ovh|valve|hetzner|"
+                                 r"digitalocean|linode|vultr|oracle|tencent|alibaba|i3d|gcore|leaseweb|psychz|"
+                                 r"multiplay|unity|playfab|bandai|konami|epic", org, re.I))
+        return {"country": d_.get("country") or "", "city": d_.get("city") or "",
+                "isp": c_.get("isp") or c_.get("org") or "", "server": hosting}
+    except Exception:
+        return None
+
+
+def match_net_grade(p_):
+    """(nivel 'ok'/'warn'/'bad', palabra, por qué) de una conexión de partida. Lógica pura."""
+    why, lvl = [], 0
+    if p_.get("ping_med") is not None:
+        if p_["ping_med"] >= 150:
+            lvl = max(lvl, 2)
+            why.append("ping alto (%.0f ms)" % p_["ping_med"])
+        elif p_["ping_med"] >= 80:
+            lvl = max(lvl, 1)
+            why.append("ping medio (%.0f ms)" % p_["ping_med"])
+    if p_["gaps_min"] >= 2:
+        lvl = max(lvl, 2)
+        why.append("cortes seguidos (%.1f por minuto)" % p_["gaps_min"])
+    elif p_["gaps_min"] >= 0.5:
+        lvl = max(lvl, 1)
+        why.append("algunos cortes (%.1f por minuto)" % p_["gaps_min"])
+    if p_["jit_p95"] >= 40:
+        lvl = max(lvl, 1)
+        why.append("paquetes que llegan desparejos (±%.0f ms)" % p_["jit_p95"])
+    if (p_.get("ping_loss") or 0) >= 3:
+        lvl = max(lvl, 1)
+        why.append("se perdió el %.0f %% de los pings" % p_["ping_loss"])
+    return ("ok", "warn", "bad")[lvl], ("Buena", "Regular", "Mala")[lvl], ", ".join(why) or "estable"
+
+
+def match_net_lines(mn, inet=None):
+    """Hallazgos [(gravedad, título, detalle, qué hacer)] de la conexión de la partida. inet: stats del ping a
+    1.1.1.1 en el mismo rato (para separar tu línea de la del rival). Lógica pura."""
+    F = []
+    if not mn:
+        return F
+    if mn.get("error"):
+        F.append((INFO, "Conexión de la partida", "No se midió: %s." % mn["error"], ""))
+        return F
+    peers = mn.get("peers") or []
+    if not peers:
+        msg = ("no se encontró ninguna conexión de juego con tráfico parejo (¿la partida era sin internet, o el juego "
+               "usa TCP?)")
+        if mn.get("format_problem"):
+            msg = "Packet Monitor respondió en un formato que el programa todavía no reconoce (se guardó una muestra)"
+        F.append((INFO, "Conexión de la partida", msg + ".", ""))
+        return F
+    for i, p_ in enumerate(peers[:3]):
+        lvl, word, why = match_net_grade(p_)
+        g = p_.get("geo") or {}
+        who = "servidor o relay" if g.get("server") else ("rival (conexión directa)" if g else "rival o servidor")
+        where = ", ".join(x for x in (g.get("city"), g.get("country")) if x)
+        isp = g.get("isp") or ""
+        ping_txt = ("ping %.0f ms (95 %% de las veces menos de %.0f)" % (p_["ping_med"], p_["ping_p95"])
+                    if p_.get("ping_med") is not None else "su router no responde pings (normal en muchas casas)")
+        det = "%s %s:%d%s%s — %s; %d corte(s) de más de %.0f ms (el peor %.0f ms), %.1f por minuto; los paquetes llegan " \
+              "cada %.0f ms (±%.0f ms) durante %s%s." % (
+                  who.capitalize(), p_["ip"], p_["port"], (" en " + where) if where else "", (" (%s)" % isp) if isp else "",
+                  ping_txt, p_["gaps"], MN_GAP_MS, p_["gap_max"], p_["gaps_min"], p_["med_ms"], p_["jit_p95"],
+                  fmt_dur(p_["play_s"]), (" · juego: %s" % p_["proc"]) if p_.get("proc") else "")
+        act = ""
+        if lvl != "ok":
+            mine = inet and ((inet.get("loss_pct") or 0) >= 1 or (inet.get("p95") or 0) >= 80)
+            if mine:
+                act = "Tu internet también tuvo picos en ese rato (ver 'Internet durante el juego'): el problema está de tu lado."
+            elif p_.get("ping_med") is not None and p_["ping_med"] >= 80:
+                act = "Tu línea anduvo bien: la demora es la distancia o la ruta hasta ese rival/servidor."
+            else:
+                act = "Tu línea anduvo bien: los cortes vienen de la conexión del otro lado o de la ruta."
+        F.append(({"ok": OK, "warn": WARN, "bad": WARN}[lvl],
+                  "Conexión de la partida%s: %s" % ((" %d" % (i + 1)) if len(peers) > 1 else "", word), det, act))
+    return F
+
+
+def match_net_summary(mn):
+    """Versión chica para resumen.json (sin las listas de horas)."""
+    if not mn:
+        return None
+    keep = ("ip", "port", "proc", "rate", "med_ms", "gaps", "gap_max", "gaps_min", "jit_p95", "play_s", "ping_med",
+            "ping_p95", "ping_loss", "geo")
+    return {"peers": [{k: p_.get(k) for k in keep} for p_ in (mn.get("peers") or [])[:4]], "error": mn.get("error")}
+
+
 # ---- Test de red rápido (desde el panel): 10 s quieto + 10 s descargando + 10 s subiendo, con ping a internet.
 # Muestra si el ping sube cuando la conexión está cargada ("bufferbloat"): lo que arruina las partidas online.
 NETTEST_PHASE_S = 10
@@ -3360,6 +3883,11 @@ class PresentMonCapture:
         self._close_sampler()
         if self._net:
             self._net.stop()
+        if getattr(self, "mn", None) is not None:
+            try:
+                self.mn.stop()                 # conexión de la partida (pktmon): se apaga junto con la medición
+            except Exception:
+                log_event("WARN", "No se pudo detener la medición de la conexión", sys.exc_info())
         self._write_meta()
         try:
             subprocess.run([self.exe, "--terminate_existing_session", "--session_name", PM_SESSION],
@@ -5847,10 +6375,21 @@ def _icon_weights(n_src, n_dst):
     return out
 
 
+ICON_ROTATED = {"chevron-down": "chevron-right"}       # mismo dibujo girado 90° (sin sumar otra máscara)
+
+
 def icon_alpha(name, size):
     """Transparencia del ícono (bytes size×size, 0-255), reducida desde la máscara de 64×64. Lógica pura."""
     key = (name, size)
     if key in _ICON_ALPHA:
+        return _ICON_ALPHA[key]
+    if name in ICON_ROTATED:
+        a = icon_alpha(ICON_ROTATED[name], size)
+        out = bytearray(size * size)
+        for y in range(size):
+            for x in range(size):
+                out[y * size + x] = a[(size - 1 - x) * size + y]       # 90° en sentido horario
+        _ICON_ALPHA[key] = bytes(out)
         return _ICON_ALPHA[key]
     src = zlib.decompress(base64.b64decode(ICON_MASKS[name]))
     n = int(len(src) ** 0.5)
@@ -7279,6 +7818,10 @@ def save_session(sdir, fp, extra_files=()):
     summ["notable_episodes"] = fp.get("notable_episodes")
     summ["when"] = datetime.datetime.now().isoformat(timespec="seconds")
     try:
+        summ["matchnet"] = match_net_summary(fp.get("matchnet"))
+    except Exception:
+        pass
+    try:
         summ["game_mode"] = gm_state_load() is not None        # para comparar partidas con y sin modo juego
     except Exception:
         summ["game_mode"] = False
@@ -7720,6 +8263,7 @@ def fps_findings(fp):
                   "Para la medición más limpia, cerrá el navegador y Discord mientras medís."))
     F.extend(sysplay_findings(fp))
     F.extend(net_findings(fp))
+    F.extend(match_net_lines(fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st")))
     if fp.get("admin") is False:
         F.append((WARN, "Medido sin permisos de administrador",
                   "PresentMon no pudo identificar algunos procesos (aparecen como <unknown>) y puede perder cuadros del juego.",
@@ -7796,7 +8340,8 @@ def fps_report_lines(fp):
             (" | " + e_["who_txt"]) if e_.get("who_txt") else ""))
     if len(eps) > 40:
         L.append("  ... y %d más" % (len(eps) - 40))
-    for sev, title, detail, action in sysplay_findings(fp) + net_findings(fp):
+    for sev, title, detail, action in sysplay_findings(fp) + net_findings(fp) + match_net_lines(
+            fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st")):
         L.append("%s: %s%s" % (title, detail, (" → " + action) if action else ""))
     return L
 
@@ -8406,7 +8951,8 @@ SETTINGS_KEYS = {"theme": "Oscuro", "tray": True, "autostart": False, "ask_admin
                  "ram_min": 30, "ram_pct": 70, "hud": True,
                  "hud_mode": HUD_MODES[0], "hud_corner": HUD_CORNERS[0], "hud_size": "Normal",
                  "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True,
-                 "details": False, "drv_skip": "", "hz_skip": []}
+                 "details": False, "drv_skip": "", "hz_skip": [],
+                 "meas_net": True}
 
 
 def settings_path():
@@ -8712,10 +9258,11 @@ def build_ui():
         """Tarjeta de acción (ícono de color, título y descripción adentro). Se usa como un botón:
         configure(text=..., state=...), cget('text'), invoke()."""
 
-        def __init__(s, parent, text, desc, cmd, color):
+        def __init__(s, parent, text, desc, cmd, color, more=None):
             tk.Frame.__init__(s, parent, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE,
                               highlightcolor=color, takefocus=1, cursor="hand2")
             s._text, s._cmd, s._color, s._state, s._over = text, cmd, color, "normal", False
+            s._base_text, s._more = text, None
             s._ic = tk.Label(s, bg=CARD_BG, bd=0)
             s._ic.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(px(12), px(10)), pady=(px(11), px(10)))
             s._t = tk.Label(s, text=text, bg=CARD_BG, fg=CARD_FG, font=(base_font, 11, "bold"), anchor="w",
@@ -8733,7 +9280,23 @@ def build_ui():
                 w__.bind("<ButtonRelease-1>", s._click, add="+")
             s.bind("<Return>", lambda e: s.invoke())
             s.bind("<space>", lambda e: s.invoke())
+            if more:
+                # flechita a la derecha (como en Refrescar PC): abre las opciones; el resto de la tarjeta, la acción
+                mf = tk.Frame(s, bg=CARD_BG, cursor="hand2")
+                tk.Frame(mf, bg=CARD_LINE, width=1).pack(side="left", fill="y", pady=px(8))
+                ml = tk.Label(mf, bg=CARD_BG, image=I("chevron-down", 16, CARD_MUT), padx=px(9), cursor="hand2")
+                ml.pack(side="left", fill="y")
+                s._more, s._more_parts, s._more_fn = mf, (mf, ml), more
+                for w__ in s._more_parts:
+                    w__.bind("<ButtonRelease-1>", lambda e: s._more_click(), add="+")
+                    w__.bind("<Enter>", s._enter, add="+")
+                    w__.bind("<Leave>", s._leave, add="+")
+                s._parts = s._parts + (mf, ml)
             s._paint()
+
+        def _more_click(s):
+            if s._more is not None and s._more.winfo_ismapped():
+                s._more_fn(s._more)
 
         def _inside(s):
             try:
@@ -8759,6 +9322,12 @@ def build_ui():
                 anim_bg(w__, CARD_BG, 200)
 
         def _click(s, _e=None):
+            try:
+                w__ = s.winfo_containing(*s.winfo_pointerxy())
+            except Exception:
+                w__ = None
+            if s._more is not None and w__ in s._more_parts:
+                return                             # la flecha tiene su propia acción
             if s._inside():
                 s.invoke()
 
@@ -8768,6 +9337,11 @@ def build_ui():
             s._ic.configure(image=I(ic_, 22, s._color if on else CARD_MUT) if ic_ else "")
             s._t.configure(text=s._text, fg=CARD_FG if on else CARD_MUT)
             tk.Frame.configure(s, cursor="hand2" if on else "arrow")
+            if s._more is not None:          # la flecha solo con el texto de siempre (no "Terminar...") y habilitada
+                if on and s._text == s._base_text:
+                    s._more.grid(row=0, column=2, rowspan=2, sticky="ns")
+                else:
+                    s._more.grid_remove()
             if not on and s._over:
                 s._over = False
                 s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
@@ -8805,8 +9379,8 @@ def build_ui():
             return tk.Frame.cget(s, key)
         __getitem__ = cget
 
-    def card(text, desc, cmd):
-        c_ = ActionCard(main, text, desc, cmd, card_colors[len(cards) % len(card_colors)])
+    def card(text, desc, cmd, more=None):
+        c_ = ActionCard(main, text, desc, cmd, card_colors[len(cards) % len(card_colors)], more=more)
         cards.append((c_, c_._d))
         return c_
 
@@ -9070,16 +9644,22 @@ def build_ui():
             res_fr.grid_remove()
             return
         REP["path"], REP["html"] = path, S.get("last_html")
-        bad = [x for x in items if x[0] in ("CRÍTICO", "AVISO")]
+        conn = [x for x in items if x[1].startswith("Conexión de la partida")]     # siempre a la vista
+        bad = conn + [x for x in items if x[0] in ("CRÍTICO", "AVISO") and x not in conn]
         res_fr.columnconfigure(1, weight=1)
-        kind = "bad" if any(x[0] == "CRÍTICO" for x in bad) else ("warn" if bad else "ok")
+        kind = "bad" if any(x[0] == "CRÍTICO" for x in bad) else (
+            "warn" if any(x[0] == "AVISO" for x in bad) else "ok")
         col_ = LVL_COL_MAIN[kind]
-        tk.Label(res_fr, image=I("stethoscope" if not (S.get("fps") or {}).get("per_sec") else "player-play", 20, col_),
+        tk.Label(res_fr, image=I("wifi" if S.get("report_kind") == "red" else
+                                 "stethoscope" if not (S.get("fps") or {}).get("per_sec") else "player-play", 20, col_),
                  bg=CARD_BG).grid(row=0, column=0, rowspan=2, sticky="nw", padx=(px(12), px(10)), pady=(px(10), 0))
         when = datetime.datetime.now().strftime("%H:%M")
         title = "Resultado del chequeo · %s" % when
         fp_ = S.get("fps") or {}
-        if fp_.get("per_sec") and fp_.get("game"):
+        kind_ = S.pop("report_kind", None)
+        if kind_ == "red":
+            title = "Resultado de la red de la partida · %s" % when
+        elif fp_.get("per_sec") and fp_.get("game"):
             title = "Resultado de la partida (%s) · %s" % (game_label(fp_["game"]), when)
         top = tk.Frame(res_fr, bg=CARD_BG)
         top.grid(row=0, column=1, sticky="ew", pady=(px(9), 0))
@@ -9225,6 +9805,268 @@ def build_ui():
         except Exception:
             log_event("ERROR", "No se pudo abrir", sys.exc_info(), context=t_)
             say("No se pudo abrir automáticamente: %s" % t_)
+
+    # ---- menú de "Medir un juego" (la flechita): qué más se hace al medir, y medir solo la red de la partida
+    MM = {"win": None}
+
+    def meas_menu(anchor, topmost=False, pos=None):
+        """Ventanita con las opciones de la medición. Se cierra al tocar afuera o con Esc."""
+        if MM["win"] is not None and pos is None:
+            meas_menu_close()
+            return
+        bg_ = DARK["surf"] if DK else "#ffffff"
+        hov = DARK["surf2"] if DK else "#eef3fb"
+        line = DARK["border"] if DK else "#cfcdc6"
+        fg_ = DARK["fg"] if DK else "#1d1d1b"
+        mut = DARK["muted"] if DK else "#5f5e5a"
+        acc = DARK["neon"] if DK else UI_ACCENT
+        w_ = tk.Toplevel(root)
+        w_.withdraw()
+        w_.overrideredirect(True)
+        try:
+            w_.attributes("-topmost", True)
+        except Exception:
+            pass
+        w_.configure(bg=line)
+        MM["win"] = w_
+        box = tk.Frame(w_, bg=bg_, padx=px(6), pady=px(6))
+        box.pack(fill="both", expand=True, padx=1, pady=1)
+        net_ok, net_why = mn_available()
+
+        def row(icon_, title, sub, cmd, on=None, enabled=True, sub_col=None):
+            r_ = tk.Frame(box, bg=bg_, padx=px(8), pady=px(6), cursor="hand2" if enabled else "arrow")
+            r_.pack(fill="x")
+            col_ = (acc if on else mut) if on is not None else (acc if enabled else mut)
+            ic_ = tk.Label(r_, bg=bg_, image=I(icon_, 22 if on is not None else 18, col_))
+            ic_.pack(side="left", anchor="n", padx=(0, px(10)))
+            tx = tk.Frame(r_, bg=bg_)
+            tx.pack(side="left", fill="x", expand=True)
+            t1 = tk.Label(tx, text=title, bg=bg_, fg=fg_ if enabled else mut, font=(base_font, 9, "bold"), anchor="w")
+            t1.pack(fill="x")
+            t2 = tk.Label(tx, text=sub, bg=bg_, fg=sub_col or mut, font=(base_font, 8), anchor="w", justify="left",
+                          wraplength=px(250))
+            t2.pack(fill="x")
+            parts = [r_, ic_, tx, t1, t2]
+            if enabled:
+                for p_ in parts:
+                    p_.bind("<Button-1>", lambda e: cmd())
+                    p_.bind("<Enter>", lambda e: [x.configure(bg=hov) for x in parts])
+                    p_.bind("<Leave>", lambda e: [x.configure(bg=bg_) for x in parts])
+
+        def toggle(var):
+            var.set(not var.get())
+            save_settings(current_settings())
+            g_ = (w_.winfo_x(), w_.winfo_y())
+            meas_menu_close(refocus=False)
+            meas_menu(anchor, topmost, pos=g_)          # se vuelve a dibujar con el cambio, en el mismo lugar
+
+        tk.Label(box, text="Al medir un juego, también:", bg=bg_, fg=mut, font=(base_font, 8),
+                 anchor="w").pack(fill="x", padx=px(8), pady=(px(2), px(2)))
+        row("toggle-right" if gm_auto_var.get() else "toggle-left", "Prender el modo juego",
+            "Pausa actualizaciones y búsqueda, y libera RAM de programas de fondo", lambda: toggle(gm_auto_var),
+            on=gm_auto_var.get())
+        row("toggle-right" if (meas_net_var.get() and net_ok) else "toggle-left", "Medir la conexión de la partida",
+            "Ping y cortes con el rival o el servidor" if net_ok else "No disponible: %s" % net_why,
+            lambda: toggle(meas_net_var), on=bool(meas_net_var.get() and net_ok), enabled=net_ok,
+            sub_col=None if net_ok else LVL_COL_MAIN["warn"])
+        tk.Frame(box, bg=line, height=1).pack(fill="x", padx=px(8), pady=px(4))
+        busy_ = S["pm"] is not None or S["busy"] or NO["mn"] is not None
+        row("wifi", "Medir solo la red de la partida",
+            ("Sin FPS: para probar con quién o desde dónde jugás" if not busy_ else "Esperá a que termine lo que está corriendo")
+            if net_ok else "No disponible: %s" % net_why,
+            lambda: (meas_menu_close(), netonly_start()), enabled=net_ok and not busy_,
+            sub_col=None if net_ok else LVL_COL_MAIN["warn"])
+        w_.update_idletasks()
+        W_, H_ = w_.winfo_reqwidth(), w_.winfo_reqheight()
+        sw, sh = w_.winfo_screenwidth(), w_.winfo_screenheight()
+        if pos is not None:
+            x_, y_ = pos
+        else:
+            x_ = anchor.winfo_rootx() + anchor.winfo_width() - W_
+            y_ = anchor.winfo_rooty() + anchor.winfo_height() + px(4)
+            if y_ + H_ > sh - px(8):
+                y_ = anchor.winfo_rooty() - H_ - px(4)         # no entra abajo (por ejemplo, desde el panel): arriba
+        x_ = max(px(4), min(x_, sw - W_ - px(4)))
+        w_.geometry("+%d+%d" % (x_, max(0, y_)))
+        w_.deiconify()
+        try:
+            round_corners(w_)
+        except Exception:
+            pass
+        w_.bind("<Escape>", lambda e: meas_menu_close())
+        w_.bind("<FocusOut>", lambda e: w_.after(120, meas_menu_focus_check))
+        w_.focus_force()
+
+    def meas_menu_focus_check():
+        w_ = MM["win"]
+        if w_ is None:
+            return
+        try:
+            f_ = w_.focus_get()
+            if f_ is not None and str(f_).startswith(str(w_)):
+                return
+        except Exception:
+            pass
+        meas_menu_close()
+
+    def meas_menu_close(refocus=True):
+        w_ = MM["win"]
+        MM["win"] = None
+        if w_ is not None:
+            try:
+                w_.destroy()
+            except Exception:
+                pass
+        if refocus and FLY.get("win") is not None:
+            try:
+                FLY["win"].focus_force()               # vuelve al panel (que se cierra solo al tocar afuera)
+            except Exception:
+                pass
+
+    # ---- medir solo la red de la partida (sin FPS ni sensores)
+    NO = {"mn": None, "ns": None, "t0": None, "clock": None}
+    BTN_NET_STOP = "Terminar medición de red"
+    BTN_ICON[BTN_NET_STOP] = "player-stop"
+
+    def netonly_start():
+        if S["pm"] is not None or S["busy"] or NO["mn"] is not None:
+            say("Esperá a que termine lo que está corriendo.")
+            return
+        ok_, why_ = mn_available()
+        if not ok_:
+            say("No se puede medir la red de la partida: %s." % why_)
+            return
+
+        def work():
+            mn_ = MatchNet()
+            if not mn_.start():
+                q.put(("log", "No se pudo empezar a medir la red: %s." % mn_.error))
+                return
+            ns_ = None
+            try:
+                ns_ = NetSampler()
+                ns_.start()
+            except Exception:
+                log_event("WARN", "No se pudo medir el ping al router e internet", sys.exc_info())
+            P(op="handoff")                     # la barra la sigue la medición (no "listo")
+            q.put(("netonly_start", mn_, ns_))
+        bg(work, "Preparando la medición de red")
+
+    def netonly_started(mn_, ns_):
+        NO.update(mn=mn_, ns=ns_, t0=time.time())
+        btn_text(btn_game, BTN_NET_STOP, state="normal")
+        btn_check.configure(state="disabled")
+        btn_ram.configure(state="disabled")
+        prog_show("Midiendo la red de la partida — 00:00", det=False, cancel=netonly_cancel,
+                  detail="Abrí el juego y jugá online. Al terminar volvé y presioná 'Terminar medición de red'.")
+        say("Medición de red iniciada. Jugá online normalmente; al terminar presioná 'Terminar medición de red'.")
+        netonly_clock()
+
+    def netonly_clock():
+        if NO["mn"] is None:
+            return
+        try:
+            if PG["running"] and not S["busy"]:
+                p_ = NO["mn"].current_peer()
+                prog_set(title="Midiendo la red de la partida — %s" % fmt_dur(time.time() - NO["t0"]),
+                         detail=("Conexión de juego: %s (%s, %.0f paquetes/s)%s" % (
+                             p_[0], p_[2] or "?", p_[3], (" · ping %.0f ms" % netonly_last_ping(p_[0]))
+                             if netonly_last_ping(p_[0]) is not None else ""))
+                         if p_ else "Esperando el tráfico del juego… (empezá una partida online)")
+        except Exception:
+            log_event("WARN", "No se pudo actualizar la medición de red", sys.exc_info())
+        NO["clock"] = root.after(1000, netonly_clock)
+
+    def netonly_last_ping(ip):
+        v = [x for _t, x in (NO["mn"].peer_pings.get(ip) or [])[-5:] if x >= 0] if NO["mn"] else []
+        return v[-1] if v else None
+
+    def netonly_halt():
+        mn_, ns_ = NO["mn"], NO["ns"]
+        NO.update(mn=None, ns=None)
+        if NO["clock"]:
+            try:
+                root.after_cancel(NO["clock"])
+            except Exception:
+                pass
+            NO["clock"] = None
+        btn_text(btn_game, BTN_GAME, state="normal")
+        btn_check.configure(state="normal")
+        btn_ram.configure(state="normal")
+        return mn_, ns_
+
+    def netonly_cancel():
+        mn_, ns_ = netonly_halt()
+        for x in (mn_, ns_):
+            try:
+                if x is not None:
+                    x.stop()
+            except Exception:
+                pass
+        prog_done("cancel", "Medición de red cancelada")
+
+    def netonly_stop():
+        t0_ = NO["t0"]
+        mn_, ns_ = netonly_halt()
+        if mn_ is None:
+            return
+
+        def work():
+            P(det=False, title="Analizando la conexión de la partida...", detail="")
+            mn_.stop()
+            if ns_ is not None:
+                ns_.stop()
+            res = mn_.result(None)
+            text, path = netonly_report(res, ns_.meta() if ns_ is not None else None, t0_, mn_)
+            S["report_kind"] = "red"
+            q.put(("report", text, path))
+        bg(work, "Analizando la red de la partida", done_msg="Red de la partida analizada")
+
+    def netonly_report(res, net, t0_, mn_):
+        """Informe de texto de la medición de red (mismo formato que los otros, así sale en el resumen)."""
+        fp_ = {"per_sec": [(int(r[0]), 0) for r in (net or {}).get("rows") or []]}
+        try:
+            analyze_net_play(fp_, net)
+        except Exception:
+            log_event("WARN", "No se pudo analizar el ping al router e internet", sys.exc_info())
+        inet = (fp_.get("netplay") or {}).get("inet_st")
+        F = match_net_lines(res, inet) + net_findings(fp_)
+        worst = max((SEV_ORDER.index(x[0]) for x in F), default=0)
+        peers = res.get("peers") or []
+        if not peers:
+            verdict = "NO SE ENCONTRÓ LA CONEXIÓN DEL JUEGO (ver abajo)."
+        elif worst >= SEV_ORDER.index(WARN):
+            verdict = "LA CONEXIÓN TUVO PROBLEMAS (ver avisos)."
+        else:
+            verdict = "CONEXIÓN BUENA PARA JUGAR."
+        L = ["INFORME DE DIAGNÓSTICO — %s (red de la partida)" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+             "=" * 70, "VEREDICTO: " + verdict,
+             "Medido: %s · %s" % (fmt_dur(time.time() - (t0_ or time.time())), "Packet Monitor de Windows + ping"), "",
+             "HALLAZGOS"]
+        for sv, t_, d_, a_ in F:
+            L.append("[%s] %s — %s" % (sv, t_, d_))
+            if a_:
+                L.append("      → %s" % a_)
+        L += ["", "CÓMO LEERLO",
+              "- Ping: lo que tarda ir y volver hasta el rival o el servidor. Si su router no responde pings, no hay número "
+              "(no es un error).",
+              "- Cortes: momentos de %.0f ms o más sin paquetes del juego en medio de la partida; se sienten como lag o "
+              "teletransportes. Las pausas de más de %.0f s (menús, entre rounds) no cuentan." % (MN_GAP_MS, MN_PAUSE_S),
+              "- País y proveedor: aproximados (ipwho.is). 'Servidor o relay' = el juego pasa por un servidor y no va "
+              "directo al rival.", "",
+              "HERRAMIENTA: v%s | admin=%s | líneas de Packet Monitor: %d (reconocidas %d)" % (
+                  VERSION, is_admin(), res.get("lines", 0), res.get("parsed", 0))]
+        text = "\n".join(L)
+        path = None
+        try:
+            d_ = data_dir("informes")
+            path = os.path.join(d_, "informe_red_%s.txt" % datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+            atomic_write_text(path, text)
+            if not peers and mn_.sample:
+                atomic_write_text(path[:-4] + "_muestra.txt", "\n".join(mn_.sample))
+        except Exception:
+            log_event("WARN", "No se pudo guardar el informe de red", sys.exc_info())
+        return text, path
 
     HZ = {"job": None, "busy": False}
 
@@ -9443,6 +10285,7 @@ def build_ui():
                                                                                   UPDATE_KEEP))
     upd_info.pack(fill="x", pady=(px(8), 0))
     gm_auto_var = tk.BooleanVar(value=bool(ST.get("gm_auto", True)))
+    meas_net_var = tk.BooleanVar(value=bool(ST.get("meas_net", True)))
     gm_fr = ttk.Frame(sections["gm"][0])
     gm_fr._full = True
     sections["gm"][1].append(gm_fr)
@@ -10441,6 +11284,7 @@ def build_ui():
         st["autostart"] = bool(autostart_var.get())
         st["ask_admin"] = bool(ask_admin_var.get())
         st["gm_auto"] = bool(gm_auto_var.get())
+        st["meas_net"] = bool(meas_net_var.get())
         st["hud_mode"] = hud_var.get()
         st["hud"] = hud_var.get() != HUD_MODES[2]
         st["hud_corner"] = hud_corner_var.get()
@@ -10565,6 +11409,11 @@ def build_ui():
                 q.put(("log", "El modo juego había quedado prendido: se volvió todo a como estaba."))
         except Exception:
             log_event("WARN", "No se pudo deshacer un modo juego anterior", sys.exc_info())
+        try:
+            if mn_cleanup_leftover():
+                q.put(("log", "Había quedado prendida una medición de red (el programa se cerró mal): se apagó."))
+        except Exception:
+            log_event("WARN", "No se pudo revisar una medición de red anterior", sys.exc_info())
         try:                                         # monitor y driver de video: lecturas instantáneas, una vez al abrir
             q.put(("alerts", monitor_hz_check(), gpu_driver_check()))
         except Exception:
@@ -10880,6 +11729,9 @@ def build_ui():
         bg(task_dump, "Leyendo todos los sensores", done_msg="Volcado de sensores listo")
 
     def on_game():
+        if NO["mn"] is not None:
+            netonly_stop()
+            return
         pm = S["pm"]
         if pm is not None:
             btn_game.configure(state="disabled")
@@ -10934,6 +11786,14 @@ def build_ui():
                         analyze_net_play(S["fps"], pm.net_meta() if hasattr(pm, "net_meta") else None)
                     except Exception:
                         log_event("ERROR", "No se pudo analizar la red de la partida", sys.exc_info())
+                    if getattr(pm, "mn", None) is not None:
+                        P(det=False, title="Analizando la conexión de la partida...", detail="")
+                        try:
+                            S["fps"]["matchnet"] = pm.mn.result(game)
+                        except Exception:
+                            log_event("ERROR", "No se pudo analizar la conexión de la partida", sys.exc_info())
+                    elif getattr(pm, "mn_why", ""):
+                        S["fps"]["matchnet"] = {"error": pm.mn_why}
                     if not frames:
                         S["fps"]["error"] = note + " Registro de PresentMon: " + pm.log_tail()
                     else:
@@ -10945,6 +11805,9 @@ def build_ui():
                                     shutil.move(sp_, os.path.join(sdir, "serie.csv"))
                             S["prev_session"] = previous_session(game, sdir)
                             save_session(sdir, S["fps"])
+                            mn_ = getattr(pm, "mn", None)
+                            if mn_ is not None and not (S["fps"].get("matchnet") or {}).get("peers") and mn_.sample:
+                                atomic_write_text(os.path.join(sdir, "red_muestra.txt"), "\n".join(mn_.sample))
                             S["session_dir"] = sdir
                             S["fps"]["_icon"] = ensure_game_icon(game, (pm.game_paths or {}).get(game), sdir)
                             q.put(("log", "Sesión guardada en: %s" % sdir))
@@ -10958,6 +11821,7 @@ def build_ui():
             return
 
         pref = source_var.get()
+        want_net = bool(meas_net_var.get())
 
         def prep():
             allow_cancel()
@@ -10989,6 +11853,14 @@ def build_ui():
                 cap.disk_temp_start = disk_temps()        # una sola lectura al empezar (y otra al terminar)
             except Exception:
                 log_event("WARN", "No se pudo leer la temperatura de los discos al empezar", sys.exc_info())
+            if want_net:
+                mn_ = MatchNet()
+                if mn_.start():
+                    cap.mn = mn_
+                    q.put(("log", "Midiendo también la conexión de la partida (Packet Monitor de Windows)."))
+                else:
+                    cap.mn_why = mn_.error
+                    q.put(("log", "La conexión de la partida no se mide: %s." % mn_.error))
             P(op="handoff")
             q.put(("game_start", cap))
         bg(prep, "Preparando la medición de FPS")
@@ -11005,6 +11877,15 @@ def build_ui():
         except Exception:
             log_event("WARN", "No se pudo leer memoria/disco", sys.exc_info())
         hud_tick()
+        if S["clock_n"] % 5 == 0 and getattr(S["pm"], "mn", None) is not None and PG["running"] and not S["busy"]:
+            try:
+                p_ = S["pm"].mn.current_peer()
+                if p_:
+                    pv = [x for _t, x in (S["pm"].mn.peer_pings.get(p_[0]) or [])[-5:] if x >= 0]
+                    prog_set(detail="Jugá normalmente. Conexión de la partida: %s (%.0f paquetes/s)%s" % (
+                        p_[0], p_[3], (" · ping %.0f ms" % pv[-1]) if pv else ""))
+            except Exception:
+                log_event("WARN", "No se pudo mostrar la conexión de la partida", sys.exc_info())
         if S["clock_n"] % 5 == 0:
             try:
                 S["pm"].sample_display()       # resolución de la ventana del juego (barato, solo al medir)
@@ -11201,6 +12082,9 @@ def build_ui():
                 m.join(timeout=3)
             if S["pm"] is not None:
                 S["pm"].stop()
+            for x_ in (NO.get("mn"), NO.get("ns")):
+                if x_ is not None:
+                    x_.stop()                  # captura de red: nunca queda prendida al cerrar
             r_ = S["ramtest"]
             if r_ is not None and r_.is_alive():
                 r_.stop_event.set()
@@ -11214,7 +12098,8 @@ def build_ui():
             pass
         root.destroy()
 
-    btn_game = card(BTN_GAME, "Mide FPS, caídas y tirones de cualquier juego. Presionalo, jugá y volvé a presionarlo.", on_game)
+    btn_game = card(BTN_GAME, "Mide FPS, caídas y tirones de cualquier juego. Presionalo, jugá y volvé a presionarlo.", on_game,
+                    more=lambda w__: meas_menu(w__))
     # orden: lo que más se usa primero; "Ver resultados" al final
     btn_pcm = card(BTN_PCM, "Estado de la PC, limpieza y programas que arrancan con Windows.", lambda: open_pcm())
     btn_check = card(BTN_CHECK, "Errores de hardware, reinicios, pantallazos azules y RAM. Tarda un minuto.", on_check)
@@ -11370,6 +12255,8 @@ def build_ui():
                     fly_disk_done(m[1])
                 elif kind == "gm_done":
                     gm_done(m[1], m[2])
+                elif kind == "netonly_start":
+                    netonly_started(m[1], m[2])
                 elif kind == "alerts":
                     show_alerts(m[1], m[2])
                 elif kind == "hz_done":
@@ -11593,7 +12480,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"]
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"] or NO["mn"] is not None
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -12000,6 +12887,14 @@ def build_ui():
                      pady=(0 if i < 2 else px(8), 0))
             if i == 0:
                 FLY["game_btn"] = b__
+                # flechita de opciones de la medición (igual que en la ventana principal)
+                ar_ = tk.Label(b__, bg=FC["surf"], image=I("chevron-down", 14, FC["mut"]), cursor="hand2",
+                               padx=px(6))
+                ar_.bind("<Button-1>", lambda e, a_=b__: meas_menu(a_, topmost=True))
+                ar_.bind("<Enter>", lambda e, a_=ar_: a_.configure(bg=FC["hover"]))
+                ar_.bind("<Leave>", lambda e, a_=ar_: a_.configure(bg=FC["surf"]))
+                FLY["game_more"] = ar_
+                fly_game_refresh()
         # fila del modo juego
         gf = tk.Frame(body, bg=FC["bg"], padx=px(12))
         gf.pack(fill="x", pady=(0, px(8)))
@@ -12291,7 +13186,7 @@ def build_ui():
 
     def fly_game_state():
         """Botón de medir en el panel: (texto, ícono, se puede tocar). El mismo botón empieza y termina."""
-        if S["pm"] is not None:
+        if S["pm"] is not None or NO["mn"] is not None:
             return "Terminar medición", "player-stop", True
         if S["busy"]:
             return "Esperá…", "player-pause", False
@@ -12313,6 +13208,12 @@ def build_ui():
             if not gb_.winfo_exists():
                 return
             gt_, gi_, ge_ = fly_game_state()
+            ar_ = FLY.get("game_more")
+            if ar_ is not None:
+                if gt_ == "Medir un juego" and ge_:
+                    ar_.place(relx=1.0, rely=0.5, x=-px(3), anchor="e", relheight=0.8)
+                else:
+                    ar_.place_forget()
             if gb_.cget("text") != gt_:
                 gb_.configure(text=gt_, image=I(gi_, 16, FC["ico"] if ge_ else FC["mut"], gap=8),
                               fg=FC["fg"] if ge_ else FC["mut"], cursor="hand2" if ge_ else "")
@@ -12366,6 +13267,9 @@ def build_ui():
             f_ = w_.focus_get()
         except Exception:
             f_ = None
+        mm_ = MM.get("win")
+        if mm_ is not None and f_ is not None and str(f_).split(".")[1:2] == str(mm_).split(".")[1:2]:
+            return                                   # se abrió el menú de la medición desde el panel: sigue abierto
         if f_ is None or str(f_).split(".")[1:2] != str(w_).split(".")[1:2]:
             fly_close()
 
