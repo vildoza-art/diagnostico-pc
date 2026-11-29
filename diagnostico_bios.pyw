@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.44.0 La fila "Red" del panel muestra por dónde sale tu PC a internet: el ícono de cable de Windows, o el de Wi-Fi
+         con las rayitas según la señal y la banda (2,4 / 5 / 6 GHz). Se pregunta a Windows al abrir el panel (en un
+         hilo, como mucho cada 15 s); no se vigila nada de fondo.
   1.43.0 Último juego también de Epic, EA, Battle.net y otras apps: para los juegos que ya mediste alguna vez, se mira
          en la carpeta Prefetch de Windows cuándo se abrió su .exe (solo nombres y fechas, al abrir el panel, en un
          hilo aparte; necesita administrador). Si lo abriste después de tu última medición, aparece en el panel con
@@ -280,7 +283,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.43.0"
+VERSION = "1.44.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2888,6 +2891,61 @@ def udp_owners():
                 port_raw, pid = struct.unpack_from("<II", buf.raw, o + 20)
             port = ((port_raw & 0xFF) << 8) | ((port_raw >> 8) & 0xFF)
             out[port] = pid
+    return out
+
+
+def parse_wlan(text):
+    """De 'netsh wlan show interfaces' (en cualquier idioma de Windows): (banda en GHz o None, señal % o None).
+    Si Windows no dice la banda (Windows 10), sale del canal: 1-14 es 2,4 GHz y el resto 5 GHz. Lógica pura."""
+    band = chan = sig = None
+    for ln in (text or "").splitlines():
+        if ":" not in ln:
+            continue
+        k_, v_ = ln.split(":", 1)
+        k_, v_ = k_.strip().lower(), v_.strip()
+        if band is None and k_ in ("banda", "band"):
+            m_ = re.match(r"(\d+(?:[.,]\d+)?)\s*GHz", v_, re.I)
+            if m_:
+                band = float(m_.group(1).replace(",", "."))
+        elif chan is None and k_ in ("canal", "channel"):
+            m_ = re.match(r"(\d+)", v_)
+            if m_:
+                chan = int(m_.group(1))
+        elif sig is None and k_[:1] == "s" and k_.endswith("al") and re.match(r"^\d+\s*%$", v_):
+            sig = int(re.match(r"\d+", v_).group(0))
+    if band is None and chan:
+        band = 2.4 if chan <= 14 else 5.0
+    return band, sig
+
+
+def net_link():
+    """Por dónde sale a internet esta PC ahora: {"kind": "cable"/"wifi"/"movil"/"otro"/None, "band": GHz, "signal": %}.
+    Pregunta a Windows qué adaptador usa para llegar a internet (sin mandar nada) y, si es Wi-Fi, la banda y la
+    señal con netsh (una vez, con tiempo límite)."""
+    out = {"kind": None, "band": None, "signal": None}
+    if not IS_WINDOWS:
+        return out
+    try:
+        import ctypes, socket
+        iph = ctypes.WinDLL("iphlpapi")
+        idx = ctypes.c_ulong(0)
+        dest = struct.unpack("<I", socket.inet_aton(NET_INET))[0]
+        if iph.GetBestInterface(ctypes.c_ulong(dest), ctypes.byref(idx)) != 0:
+            return out
+        luid = ctypes.c_uint64(0)
+        if iph.ConvertInterfaceIndexToLuid(idx, ctypes.byref(luid)) != 0:
+            return out
+        out["kind"] = {6: "cable", 71: "wifi", 243: "movil", 244: "movil"}.get((luid.value >> 48) & 0xFFFF, "otro")
+    except Exception:
+        log_event("WARN", "No se pudo saber por dónde sale la red", sys.exc_info())
+        return out
+    if out["kind"] == "wifi":
+        try:
+            r_ = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, timeout=4,
+                                creationflags=CREATE_NO_WINDOW)
+            out["band"], out["signal"] = parse_wlan(decode_console(r_.stdout))
+        except Exception:
+            log_event("WARN", "No se pudo leer la banda del Wi-Fi", sys.exc_info())
     return out
 
 
@@ -6391,6 +6449,18 @@ def pcm_collect():
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 ICON_MASKS = {   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
+    "device-desktop": ("eNpjYBgFo4CBrfrIl/9Egy+Hq9hQtMtd+k8iuCSLpJ1xz3+SwS5GhH7P/2QAd4T+FnL01yP0rwDxj4cSDY6D1C9H6F8F4q8iPrbQ"
+        "1Y/qH9U/qn9U/6j+Uf3k6J9ATv3Xj9AfS47+GIR+gSeka3/Mj+Qhz1+kav/ljhIiRudJ037eCD1MJb0Q9fsxkJJjuPleEqPpExcQ"
+        "9sMdfn7CBLU7fcIXbZ+cCOm/gj/erxDS/xW//q+E9G/Ar38DIf2iG37g1v1jg+hoV2cUIAMANLIT/Q=="),
+    "wifi-0": ("eNrt0LEJACAMRNGMJIirBhvnDFanE1gYwea//sNxZgAAAADeKN5rJg9ptvvetY1/fXZ/9j8ARwu37hYn"),
+    "wifi-1": ("eNpjYBgFo2AUjIJRMApGwSgYREDU0NvLQIRMzYot5/+DwL9zzQqk6xaf+vM/HPycLEaidqNH/1HAMwuStId8/48GvoeQoJ3n038M"
+        "8ImHeP26EC2XczS5ubXyrkB4usTr53wDCrRMJgiPKRsUlG84SfCA89P/d20QXJu7/586kxSALOJMyFwmcZYBScAG02YYU6IdmAx+"
+        "mpKvfxoo3uYOnH5K3U9p+I2CUTAK8AIAIHKElQ=="),
+    "wifi-2": ("eNpjYBgFo2AUjIJRMAqQgFTEpJ133/35/e72jonhkiRqFs4/+R8FHM8TIl63zKQv/zHAl4nSxOlmq8CiGwQ+l7MRoV3t3H+c4Kwq"
+        "Qe2Bn+Gqn6xqTo+MTG9Z9RQu9MmfgPb0P1CVj5u0EKLaTY+hwn/S8Gr3hVmdgOZVtiSYI3zx6d8AVvJvEg+mFO+Uf2DJDfj0LweH"
+        "sx92yQBw0CzHp9/s+///r0zhXFFDby8DEYTsq///v5vhDQDN1iopKFOx5TzEN+eaFWBpuqpVk8g0KD71JyLef04WIzEDGD1CTTnP"
+        "LEjSHvIdPel9DyFBO88nzLT7iYd4/boQLZdzNLm5tfKuQHi6xOvnfAMKtEwmCI8pGxSUbzhJ8IDz0/93bRBcm7v/nzqTFIAs4kzI"
+        "XCZxlgEpRA2mzTCmRDswGfw0JV//NFC8zR04/ZS6n9LwGwWjYBTgBQCZTEx1"),
     "refresh": ("eNpjYBgFowAL4AloX3rkybt7V06va/XjJ1Ezf/7uH/+RwJ/tQawEtAj7asGYYm0f/mOA5614HeH06f//LjCLteHrf6zgRTwjbv1X"
         "QCq0gQytM/9xgiPKOPX/BcmHMDCkfoerfrN1allaYXX/jrdwode2uPSDpcMYSv7BvNtiyQyTY7KY9Qkq/DMer/5aqLIHWRxosVkI"
         "C9JkPPoPQZT8m8SFqUB8IUTylytu/RDw0gW7FXGQJPFBB7/+p5q4wsjmNVjBFVZ8+h/hjiMG829gJaV49P+ywpfKgsHR/FUBt/6n"
@@ -6684,6 +6754,7 @@ def _icon_weights(n_src, n_dst):
     return out
 
 
+ICON_LEVEL = {"wifi-l0": "wifi-0", "wifi-l1": "wifi-1", "wifi-l2": "wifi-2"}
 ICON_ROTATED = {"chevron-down": "chevron-right"}       # mismo dibujo girado 90° (sin sumar otra máscara)
 ICON_BOLD = {"chevron-down-bold": "chevron-down"}      # mismo dibujo con el trazo más grueso
 
@@ -6705,6 +6776,11 @@ def icon_alpha(name, size):
                         m_ = max(m_, int(a[Y * size + X] * 0.85))
                 out[y * size + x] = m_
         _ICON_ALPHA[key] = bytes(out)
+        return _ICON_ALPHA[key]
+    if name in ICON_LEVEL:                          # Wi-Fi con rayitas: las que faltan se ven tenues, como en Windows
+        a = icon_alpha(ICON_LEVEL[name], size)
+        full = icon_alpha("wifi", size)
+        _ICON_ALPHA[key] = bytes(max(x, int(y * 0.32)) for x, y in zip(a, full))
         return _ICON_ALPHA[key]
     if name in ICON_ROTATED:
         a = icon_alpha(ICON_ROTATED[name], size)
@@ -12787,6 +12863,8 @@ def build_ui():
                     netonly_started(m[1], m[2])
                 elif kind == "steam_info":
                     steam_info_done(m[1])
+                elif kind == "link_info":
+                    link_done(m[1])
                 elif kind == "alerts":
                     show_alerts(m[1], m[2])
                 elif kind == "hz_done":
@@ -13011,7 +13089,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"]
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"] or LINK["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -13469,17 +13547,19 @@ def build_ui():
         ntop.pack(fill="x")
         nti = tk.Label(ntop, text="Red", bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"))
         nti.pack(side="left")
+        nlink = tk.Label(ntop, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
         npill = tk.Label(ntop, text="", font=(base_font, 8, "bold"), padx=px(7), pady=0)
         nping = tk.Label(ntop, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
         nping.pack(side="right")
         nsub = tk.Label(ncol, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
                         wraplength=W_ - px(80))
         nsub.pack(fill="x")
-        nparts = [nrow, nic, ncol, ntop, nti, nping, nsub]
+        nparts = [nrow, nic, ncol, ntop, nti, nlink, nping, nsub]
         fly_click(nparts + [npill], net_start)
         fly_hover(nparts, FC["surf"], FC["hover"])
-        FLY["net"] = {"ic": nic, "pill": npill, "ping": nping, "sub": nsub, "title": nti, "after": nti}
+        FLY["net"] = {"ic": nic, "pill": npill, "ping": nping, "sub": nsub, "title": nti, "after": nlink, "link": nlink}
         net_row_update()
+        link_refresh_async()
         lfc = tk.Frame(body, bg=FC["bg"], padx=px(12))
         lfc.pack(fill="x")
         FLY["last_fr"] = lfc
@@ -13797,25 +13877,70 @@ def build_ui():
             {"ok": ("#dff5e7", "#1f7a45"), "warn": ("#fff1cc", "#8a5a00"), "bad": ("#fde2e2", "#a32d2d"),
              "run": ("#e3ecf8", UI_ACCENT)})
 
+    LINK = {"info": None, "t": 0.0, "busy": False}
+
+    def link_refresh_async():
+        """Cable o Wi-Fi (y banda): en un hilo, como mucho cada 15 s (no se vigila nada de fondo)."""
+        if LINK["busy"] or time.time() - LINK["t"] < 15:
+            return
+        LINK["busy"] = True
+
+        def work():
+            try:
+                info = net_link()
+            except Exception:
+                info = None
+            q.put(("link_info", info))
+        threading.Thread(target=work, name="red_tipo", daemon=True).start()
+        ensure_poll()
+
+    def link_done(info):
+        LINK.update(info=info, t=time.time(), busy=False)
+        net_row_update()
+
+    def link_look():
+        """(ícono, texto chico) de la conexión: el ícono de cable de Windows, o el de Wi-Fi con las rayitas de señal."""
+        li = LINK.get("info") or {}
+        k_ = li.get("kind")
+        if k_ == "cable":
+            return "device-desktop", "Cable"
+        if k_ == "wifi":
+            sg = li.get("signal")
+            ic_ = "wifi" if sg is None or sg >= 75 else "wifi-l2" if sg >= 50 else "wifi-l1" if sg >= 25 else "wifi-l0"
+            b_ = li.get("band")
+            bt = (" %s GHz" % ("%g" % b_).replace(".", ",")) if b_ else ""
+            return ic_, "Wi-Fi%s%s" % (bt, (" · señal %d %%" % sg) if sg is not None else "")
+        if k_ == "movil":
+            return "wifi", "Datos móviles"
+        return "wifi", ""
+
     def net_row_update():
         N = FLY.get("net")
         if not N:
             return
         try:
+            nic_name, link_txt = link_look()
+            if N.get("link") is not None:
+                N["link"].configure(text=link_txt)
+                if link_txt:
+                    N["link"].pack(side="left", padx=(px(6), 0), after=N["title"])
+                else:
+                    N["link"].pack_forget()
             def pill(text, kind):
                 if not text:
                     N["pill"].pack_forget()
                     return
                 bgp, fgp = PILL[kind]
                 N["pill"].configure(text=text, bg=bgp, fg=fgp)
-                N["pill"].pack(side="left", padx=(px(7), 0), after=N["after"])
+                N["pill"].pack(side="left", padx=(px(7), 0),
+                               after=N["link"] if N["link"].winfo_manager() else N["title"])
             if NET["busy"]:
-                N["ic"].configure(image=I("wifi", 18, FC["acc"]))
+                N["ic"].configure(image=I(nic_name, 18, FC["acc"]))
                 pill("Probando…", "run")
                 N["ping"].configure(text="")
                 N["sub"].configure(text="30 segundos. Podés cerrar el panel: te aviso al terminar.", fg=FC["mut"])
             elif NET["note"]:
-                N["ic"].configure(image=I("wifi", 18, LVL_COL["warn"]))
+                N["ic"].configure(image=I(nic_name, 18, LVL_COL["warn"]))
                 pill("", "warn")
                 N["ping"].configure(text="")
                 N["sub"].configure(text=NET["note"], fg=LVL_COL["warn"])
@@ -13823,12 +13948,12 @@ def build_ui():
                 word, lvl, _tip = NET["last"]["grade"]
                 P3 = NET["last"]["phases"]
                 why = net_reason(P3["idle"], P3["down"], P3["up"])
-                N["ic"].configure(image=I("wifi", 18, LVL_COL.get(lvl, FC["mut"])))
+                N["ic"].configure(image=I(nic_name, 18, LVL_COL.get(lvl, FC["mut"])))
                 pill(NET_SHORT.get(word, word), lvl if lvl in PILL else "warn")
                 N["ping"].configure(text=("%.0f ms" % P3["idle"]["med"]) if P3["idle"]["med"] is not None else "")
                 N["sub"].configure(text="%s · tocá para repetir" % (why[:1].upper() + why[1:]), fg=FC["mut"])
             else:
-                N["ic"].configure(image=I("wifi", 18, FC["mut"]))
+                N["ic"].configure(image=I(nic_name, 18, FC["mut"]))
                 pill("", "ok")
                 N["ping"].configure(text="")
                 N["sub"].configure(text="Probar la red para jugar online (30 s)", fg=FC["mut"])
