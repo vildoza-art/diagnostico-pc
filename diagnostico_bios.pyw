@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.47.1 "Mandar por mail" ahora pregunta cómo: Gmail u Outlook/Hotmail en el navegador (se abre el mail ya escrito,
+         aunque no tengas un programa de mail), el programa de mail de Windows, o solo copiar. Antes abría el
+         programa de mail de Windows y, sin uno configurado, terminaba en la bandeja de Gmail sin nada escrito.
   1.47.0 Reportar un problema: botón "Mandar por mail" a diagnosticopc.soporte@gmail.com (abre tu programa de mail con
          el reporte ya escrito; si no tenés uno, el reporte queda copiado para pegarlo). "Copiar" ahora dice a qué
          mail mandarlo.
@@ -305,7 +308,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.47.0"
+VERSION = "1.47.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -987,6 +990,22 @@ def report_issue_url(title, body, limit=REPORT_URL_MAX):
     from urllib.parse import quote
     return _fit_url(lambda b_: "%s?title=%s&body=%s" % (REPORT_ISSUES_URL, quote(title[:120]), quote(b_)), body,
                     limit, "\n\n**(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)**\n")
+
+
+REPORT_WEBMAIL = {   # redactar un mail ya escrito en el navegador (sin programa de mail instalado)
+    "gmail": "https://mail.google.com/mail/?view=cm&fs=1&to={to}&su={su}&body={body}",
+    "outlook": "https://outlook.live.com/mail/0/deeplink/compose?to={to}&subject={su}&body={body}",
+}
+
+
+def report_webmail_url(kind, subject, body, limit=REPORT_URL_MAX):
+    """Dirección de Gmail u Outlook.com que abre un mail nuevo al soporte con asunto y reporte ya escritos.
+    Devuelve (url, recortado). Lógica pura."""
+    from urllib.parse import quote
+    tpl = REPORT_WEBMAIL[kind]
+    return _fit_url(lambda b_: tpl.format(to=quote(REPORT_EMAIL, safe="@"), su=quote(subject[:120], safe=""),
+                                          body=quote(b_, safe="")), body, limit,
+                    "\n\n(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)\n")
 
 
 def report_mailto_url(subject, body, limit=REPORT_MAILTO_MAX):
@@ -10618,24 +10637,47 @@ def build_ui():
                               ("Como era largo se recortó: el reporte completo quedó copiado, pegalo abajo con Ctrl+V."
                                if cut else "El reporte también quedó copiado, por si hace falta."), fg=LVL_COL["ok"])
 
-        def mail_():
-            url, cut = report_mailto_url(title_(), body())
+        def mail_send(kind):
             copy_(msg=False)
             try:
-                if IS_WINDOWS:
-                    os.startfile(url)
+                if kind == "app":
+                    url, cut = report_mailto_url(title_(), body())
+                    if IS_WINDOWS:
+                        os.startfile(url)
+                    else:
+                        import webbrowser
+                        webbrowser.open(url)
                 else:
+                    url, cut = report_webmail_url(kind, title_(), body())
                     import webbrowser
                     webbrowser.open(url)
-                opened = True
             except Exception:
-                log_event("WARN", "No se pudo abrir el programa de mail para el reporte", sys.exc_info())
-                opened = False
-            st.configure(text=("Se abrió tu programa de mail con el reporte: tocá Enviar. " if opened else "") +
-                         "Si no se abrió ninguno (por ejemplo, si usás Gmail en el navegador), escribí a %s y pegá "
-                         "el reporte con Ctrl+V: ya quedó copiado.%s" % (
-                             REPORT_EMAIL, " Era largo: en el mail va recortado, pegá el completo." if cut and opened
-                             else ""), fg=LVL_COL["ok"])
+                log_event("WARN", "No se pudo abrir el mail para el reporte", sys.exc_info())
+                st.configure(text="No se pudo abrir. El reporte quedó copiado: escribí a %s y pegalo con Ctrl+V."
+                             % REPORT_EMAIL, fg=LVL_COL["warn"])
+                return
+            where = {"gmail": "Gmail", "outlook": "Outlook"}.get(kind)
+            st.configure(text=(("Se abrió %s en tu navegador con el mail ya escrito: revisá y tocá Enviar. Si te pide "
+                                "iniciar sesión, entrá con tu cuenta y volvé a tocar el botón. " % where) if where else
+                               "Se abrió tu programa de mail con el reporte: tocá Enviar. Si Windows te preguntó con qué "
+                               "abrirlo o no apareció el mail escrito, mejor usá la opción de Gmail u Outlook. ") +
+                         ("Era largo: va recortado, pegá el completo con Ctrl+V (ya quedó copiado)." if cut else
+                          "El reporte también quedó copiado, por si hace falta."), fg=LVL_COL["ok"])
+
+        def mail_():
+            m_ = tk.Menu(win, tearoff=0)
+            if DK:
+                m_.configure(bg=DARK["surf"], fg=DARK["fg"], activebackground=DARK["border"],
+                             activeforeground=DARK["fg"], bd=0)
+            m_.add_command(label="Con Gmail (en el navegador)", command=lambda: mail_send("gmail"))
+            m_.add_command(label="Con Outlook / Hotmail (en el navegador)", command=lambda: mail_send("outlook"))
+            m_.add_command(label="Con el programa de mail de Windows", command=lambda: mail_send("app"))
+            m_.add_separator()
+            m_.add_command(label="Solo copiar (lo pego yo en un mail a %s)" % REPORT_EMAIL, command=copy_)
+            try:
+                m_.tk_popup(mail_btn.winfo_rootx(), mail_btn.winfo_rooty() + mail_btn.winfo_height())
+            finally:
+                m_.grab_release()
 
         def close_():
             PRB["win"] = None
@@ -10651,8 +10693,9 @@ def build_ui():
             side="right", padx=(0, px(8)))
         ttk.Button(bts, text="Abrir en GitHub", command=github_, image=I("bug", 16, gap=6), compound="left").pack(
             side="right", padx=(0, px(8)))
-        ttk.Button(bts, text="Mandar por mail", command=mail_, image=I("mail", 16, gap=6), compound="left").pack(
-            side="right", padx=(0, px(8)))
+        mail_btn = ttk.Button(bts, text="Mandar por mail  ▾", command=mail_, image=I("mail", 16, gap=6),
+                              compound="left")
+        mail_btn.pack(side="right", padx=(0, px(8)))
         win.protocol("WM_DELETE_WINDOW", close_)
         win.bind("<Escape>", lambda e: close_())
         refresh()
