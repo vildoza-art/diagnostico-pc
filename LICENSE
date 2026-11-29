@@ -1,0 +1,28 @@
+Diagnóstico de PC y juegos
+Copyright (c) 2026 Vildoza (https://github.com/vildoza-art). Todos los derechos reservados.
+
+LICENCIA DE USO LIBRE (freeware)
+
+1. Usarlo: podés usar el programa gratis, en todas las PC que quieras, personales o de trabajo
+   (también para revisar PCs de otras personas, por ejemplo en un servicio técnico).
+
+2. Compartirlo: podés compartir el instalador original, sin modificar y gratis. Lo recomendado es pasar
+   el enlace oficial: https://github.com/vildoza-art/diagnostico-pc/releases/latest
+
+3. Lo que NO está permitido sin permiso escrito del autor:
+   - venderlo o cobrar por el programa en sí;
+   - publicarlo como propio o quitarle el nombre del autor;
+   - distribuir versiones modificadas.
+
+4. El código: está a la vista para que cualquiera pueda revisar qué hace. Podés leerlo y cambiarlo para
+   tu propio uso. Si querés proponer una mejora o avisar de un error, usá "Reportar un problema" en el
+   programa o la sección Issues del repositorio.
+
+5. Sin garantía: el programa se entrega "tal cual", sin garantías de ningún tipo. El autor no se hace
+   responsable por daños o pérdidas que pudieran surgir de su uso. El programa no cambia el BIOS, y lo
+   que cambia de Windows queda anotado y se puede deshacer desde el propio programa.
+
+6. Componentes de terceros: los programas y bibliotecas que el programa incluye o descarga conservan
+   sus propias licencias, entre ellos: Python (Python Software Foundation License), Pillow
+   (MIT-CMU), pystray (LGPL-3.0), Tabler Icons (MIT), PresentMon de Intel (MIT),
+   LibreHardwareMonitor (MPL-2.0) y PawnIO. HWiNFO no se incluye: si lo usás, es tu propia instalación.

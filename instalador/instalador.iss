@@ -40,6 +40,7 @@ Source: "runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdi
 Source: "icono.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "instalado.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LEEME - Diagnostico de PC y juegos.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENCIA.txt"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\diagnostico_bios.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\icono.ico"

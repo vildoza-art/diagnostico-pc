@@ -10,9 +10,26 @@ Programa para Windows 10 y 11 que mide el rendimiento de los juegos (FPS, caída
 
 Las versiones nuevas se instalan solas desde el propio programa: cuando hay una, aparece el aviso en el panel de la bandeja (al lado del reloj).
 
+## Qué necesita
+
+- Windows 10 (versión 1809 o más nueva) u 11, de 64 bits.
+- Abrirlo como **administrador** para medir todo (cuadros del juego, conexión de la partida, eventos de hardware).
+- Para temperaturas y voltajes: [HWiNFO](https://www.hwinfo.com/) abierto con "Shared Memory Support", o lo que el programa instala solo (LibreHardwareMonitor).
+- Probado a fondo en una PC AMD (Ryzen + Radeon). En PCs con Intel, placas NVIDIA o notebooks debería andar, pero todavía no está probado: si algo no anda bien, reportalo.
+
 ## Si algo falla
 
-Mandale al autor el archivo `C:\DiagnosticoPC\error_log.txt`.
+En el programa, abajo a la derecha: **Reportar un problema**.
+
+1. Contá qué pasó.
+2. Revisá lo que se va a mandar: el programa le saca tu nombre de usuario, el nombre de la PC, direcciones IP y mails. No se envía nada solo.
+3. **Abrir en GitHub** (necesitás una cuenta gratis de GitHub) o **Copiar** para mandarlo por WhatsApp o mail al autor.
+
+Los reportes quedan en la sección [Issues](../../issues).
+
+## Licencia
+
+Uso libre y gratis, en todas las PC que quieras, y se puede compartir el instalador original. No se puede vender ni publicar como propio ni distribuir modificado. Detalle completo en [LICENSE](LICENSE).
 
 ---
-© Vildoza. Íconos: [Tabler Icons](https://tabler.io/icons) (licencia MIT).
+© 2026 Vildoza. Íconos: [Tabler Icons](https://tabler.io/icons) (licencia MIT).

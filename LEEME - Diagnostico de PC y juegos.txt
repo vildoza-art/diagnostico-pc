@@ -227,3 +227,10 @@ SI ALGO FALLA
 
 Íconos: Tabler Icons (https://tabler.io/icons), licencia MIT, (c) Paweł Kuna. El aviso de licencia completo está
 al principio de la lista de íconos dentro del programa.
+
+Reportar un problema: botón abajo a la derecha en la ventana. Contás qué pasó y ves todo lo que se manda
+(versión, Windows, equipo y los últimos errores), sin tu nombre de usuario, el de la PC, IPs ni mails. Se manda
+con 'Abrir en GitHub' (cuenta gratis) o con 'Copiar' para pasarlo por WhatsApp o mail. No se envía nada solo.
+
+Licencia: uso libre y gratis. Se puede compartir el instalador original; no se puede vender, publicar como
+propio ni distribuir modificado. Texto completo en LICENCIA.txt (carpeta del programa) o LICENSE en GitHub.

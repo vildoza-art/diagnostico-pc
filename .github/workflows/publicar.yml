@@ -68,6 +68,7 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "No se pudo instalar Inno Setup" }
           Copy-Item diagnostico_bios.pyw instalador\
           if (Test-Path "LEEME - Diagnostico de PC y juegos.txt") { Copy-Item "LEEME - Diagnostico de PC y juegos.txt" instalador\ }
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" instalador\ }
           & $iscc /Q "/DMyAppVersion=${{ steps.ver.outputs.version }}" instalador\instalador.iss
           if ($LASTEXITCODE -ne 0) { throw "Falló Inno Setup" }
 

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 r"""
 Diagnóstico de PC y juegos
+© 2026 Vildoza (github.com/vildoza-art). Uso libre y gratis; no se puede vender ni distribuir modificado (ver LICENSE).
 Windows 10/11. Mide el rendimiento de cualquier juego (FPS por cuadro con PresentMon) y la estabilidad de la PC
 (errores WHEA, reinicios, pantallazos azules, test de RAM), con sensores de HWiNFO o LibreHardwareMonitor.
 
@@ -13,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.46.0 "Reportar un problema" (abajo a la derecha en la ventana): la persona cuenta qué pasó y ve el reporte entero
+         antes de mandarlo (versión, Windows, equipo y los últimos errores de error_log.txt), sin su nombre de
+         usuario, el de la PC, IPs ni mails. Se manda abriendo GitHub con el reporte ya escrito, o copiándolo para
+         WhatsApp o mail. No se envía nada solo. Licencia de uso libre (LICENSE).
   1.45.2 Cabecera: "PC" y "JUEGOS" llevan una pantallita y un joystick chiquitos, en el mismo celeste.
   1.45.1 Cabecera: debajo de "Diagnóstico" dice "PC - JUEGOS" en celeste, empezando después de la g.
   1.45.0 Cabecera nueva (ventana y panel): "Diagnóstico" en blanco y, debajo y chiquito en celeste, "PC - JUEGOS";
@@ -291,7 +296,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.45.2"
+VERSION = "1.46.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -877,7 +882,97 @@ def _where_log():
 
 def _excepthook(exc_type, exc_value, exc_tb):
     log_event("ERROR", "Excepción no controlada (hilo principal)", (exc_type, exc_value, exc_tb))
-    notify_error(APP_TITLE, "Ocurrió un error inesperado.\n\n%s: %s\n\n%s" % (exc_type.__name__, exc_value, _where_log()))
+    notify_error(APP_TITLE, "Ocurrió un error inesperado.\n\n%s: %s\n\n%s\n\nPara avisarle al autor: botón "
+                 "'Reportar un problema', abajo en la ventana del programa." % (exc_type.__name__, exc_value, _where_log()))
+
+
+# ---- Reportar un problema: arma un texto con lo necesario para corregir el error, SIN datos personales, que la
+# persona ve completo antes de mandarlo (no se envía nada solo).
+REPORT_ISSUES_URL = "https://github.com/vildoza-art/diagnostico-pc/issues/new"
+REPORT_URL_MAX = 7500                     # GitHub corta las direcciones muy largas
+_RE_IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_RE_USERS = re.compile(r"([A-Za-z]:[\\/]+(?:Users|Usuarios|Documents and Settings)[\\/]+)[^\\/\r\n\"'<>|:*?]+", re.I)
+_RE_MAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+def sanitize_report(text, user=None, host=None):
+    """Saca lo personal de un texto: nombre de usuario y de la PC, carpetas personales, direcciones IP y mails.
+    Lógica pura (user/host se pasan para probar; por defecto, los de esta PC)."""
+    t_ = text or ""
+    t_ = _RE_USERS.sub(lambda m_: m_.group(1) + "<usuario>", t_)
+    for val, tag in ((user if user is not None else os.environ.get("USERNAME", ""), "<usuario>"),
+                     (host if host is not None else os.environ.get("COMPUTERNAME", ""), "<equipo>")):
+        if val and len(val) >= 3:
+            t_ = re.sub(r"(?<![\w])%s(?![\w])" % re.escape(val), tag, t_, flags=re.I)
+    t_ = _RE_MAIL.sub("<mail>", t_)
+    keep = {"1.1.1.1", "127.0.0.1", "0.0.0.0", "8.8.8.8"}
+    def ip_(m_):
+        v_ = m_.group(0)
+        if v_ in keep or any(int(x) > 255 for x in v_.split(".")):      # >255: es un número de versión, no una IP
+            return v_
+        return "<ip>"
+    t_ = _RE_IPV4.sub(ip_, t_)
+    return t_
+
+
+def error_log_tail(path=None, max_chars=3500):
+    """Los últimos errores de error_log.txt (entradas completas, las más nuevas), sin pasar de max_chars."""
+    path = path or LOG_PATH
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            data = f.read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+    entries, cur = [], []
+    for ln in data.splitlines():
+        if re.match(r"^\[\d{4}-\d{2}-\d{2} ", ln) and cur:
+            entries.append("\n".join(cur))
+            cur = []
+        cur.append(ln)
+    if cur:
+        entries.append("\n".join(cur))
+    out, n_ = [], 0
+    for e_ in reversed(entries):
+        if not re.match(r"^\[\d{4}-", e_):
+            continue
+        if n_ + len(e_) > max_chars:
+            if not out:
+                out.append(e_[-max_chars:])
+            break
+        out.append(e_)
+        n_ += len(e_) + 1
+    return "\n".join(reversed(out))
+
+
+def build_problem_report(what, info_lines, log_text):
+    """Texto del reporte (formato de GitHub), ya sin datos personales. Lógica pura."""
+    body = "### Qué pasó\n%s\n\n### Equipo\n%s\n\n### Últimos errores del programa\n```\n%s\n```\n" % (
+        (what or "").strip() or "(sin descripción)", "\n".join("- " + x for x in info_lines),
+        (log_text or "").strip() or "(error_log.txt está vacío)")
+    return sanitize_report(body)
+
+
+def report_issue_url(title, body, limit=REPORT_URL_MAX):
+    """Dirección de GitHub con el reporte ya escrito. Si es muy largo, se recorta (el completo va copiado).
+    Devuelve (url, recortado). Lógica pura."""
+    from urllib.parse import quote
+    def mk(b_):
+        return "%s?title=%s&body=%s" % (REPORT_ISSUES_URL, quote(title[:120]), quote(b_))
+    url = mk(body)
+    if len(url) <= limit:
+        return url, False
+    note = "\n\n**(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)**\n"
+    lo, hi = 0, len(body)
+    while lo < hi:                                   # el texto más largo que entra
+        mid = (lo + hi + 1) // 2
+        if len(mk(body[:mid] + note)) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return mk(body[:lo] + note), True
 
 
 def _thread_excepthook(args):
@@ -6470,6 +6565,16 @@ def pcm_collect():
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 ICON_MASKS = {   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
+    "bug": ("eNpjYBgFo2CQAm49Ly89bnJ1B2z+/h8Ivm3yI0e36tH/cHBYhWTtTu/+I4G3jiRq1/r4HwV81iNJO+e9/2jgDgd+HaIbvl0JhvPK"
+        "wXr+Lbbh5rZd+g/MKYFLBl/5tkEUXf8GkJr1UhAO8ysQ7084hBf1B8R7wQzhSa0H8Tag6/8KtuRDBiOIYwfmNMDkWsBcGxCTMeMD"
+        "mPMVXf8VqD8PaQA51eB454HJ8YLTQSWQpXEIquwKRnx9gsr8qGFlmApiHERIgnVNYWCt+QFV9MkJIwAVdsCC+trsRyDq8So4eAzi"
+        "P5pxAabigBq2KIh9/Z8o8DoWVxwuIUb7ElHcqcDzASHdDzzxJiOeCX/x6f47gYdAymV6AlZ3986uVUhg1527YHOfMBFK+aZge5ox"
+        "JVrBEsaE9INT/i8sQST2GyRTRkj/ZpCqo9hkjoFkNhHSD07HXdhkurGmW3TwGaQqE5tMJrgcwa6rFjXphWFTE4aaCGuRpKLRojkZ"
+        "m/5kNEXRCKmFaFIdMAkWR0cWGLsDTdFChP56NKkiqLjA+f//zwtAOUVoiuoR+kHqsPm/Hlkdqv8R5kLcGQoFKPpXgDgrUPTD1CH8"
+        "hQpQ9K8CcVah6CcU/5TqBxeDSdj0p4A4HwnpvwlSVY1Nfy2Ic52Q/v3IQYaiH8zZS0j/TJCq72yY+tnBZfd0AtqDX4JDKQ9TfwFY"
+        "4mUwPt3qO6GJ4xk7un6OF1Cpneo4WzsdP+Gpawa6/llwqZ8d2FtEYY+Rk2c5qv5yZLnHWPK36C6Y7G8INZMdoZ9jForU//+7sNf/"
+        "ILBR4zi0pohhg+hnj3sIETmqvhGmCkf9//+2FwODJMwjH8H16CNYzfxInIHB6/Z/PPX/1xpwuOs9xlb3PNIFJ4Oarzjr/7XysMA4"
+        "iKn9mARUUn4t1vpf2FcLweFo/ILWfmtgR2rc+QoTbMFJTP2A0P1hijjpDVg2tyn7Xv/793rfZFe20a7EKMAOAKw0JOE="),
     "device-desktop": ("eNpjYBgFo4CBrfrIl/9Egy+Hq9hQtMtd+k8iuCSLpJ1xz3+SwS5GhH7P/2QAd4T+FnL01yP0rwDxj4cSDY6D1C9H6F8F4q8iPrbQ"
         "1Y/qH9U/qn9U/6j+Uf3k6J9ATv3Xj9AfS47+GIR+gSeka3/Mj+Qhz1+kav/ljhIiRudJ037eCD1MJb0Q9fsxkJJjuPleEqPpExcQ"
         "9sMdfn7CBLU7fcIXbZ+cCOm/gj/erxDS/xW//q+E9G/Ar38DIf2iG37g1v1jg+hoV2cUIAMANLIT/Q=="),
@@ -10308,8 +10413,166 @@ def build_ui():
     txt.configure(yscrollcommand=sb.set)
     txt.grid(row=0, column=0, sticky="nsew")
     sb.grid(row=0, column=1, sticky="ns")
-    det_btn = ttk.Button(root, text="Detalles técnicos", image=I("file-text", 16, ICO_MUT, gap=6), compound="left")
-    det_btn.grid(row=7, column=0, sticky="e", padx=px(12), pady=(px(2), px(8)))
+    bot_r = ttk.Frame(root)
+    bot_r.grid(row=7, column=0, sticky="e", padx=px(12), pady=(px(2), px(8)))
+    det_btn = ttk.Button(bot_r, text="Detalles técnicos", image=I("file-text", 16, ICO_MUT, gap=6), compound="left")
+    det_btn.pack(side="right")
+    rep_btn = ttk.Button(bot_r, text="Reportar un problema", image=I("bug", 16, ICO_MUT, gap=6),
+                         compound="left", command=lambda: report_open())
+    rep_btn.pack(side="right", padx=(0, px(8)))
+    PRB = {"win": None, "log": "", "after": None}
+
+    def report_info():
+        """Lo del equipo que sirve para corregir un error (nada personal)."""
+        L = ["Programa: v%s (%s)" % (VERSION, "instalado" if INSTALLED else "archivo .pyw")]
+        try:
+            import platform
+            wv = sys.getwindowsversion() if IS_WINDOWS else None
+            L.append("Windows: %s%s" % (platform.release(), (" (compilación %d)" % wv.build) if wv else ""))
+        except Exception:
+            pass
+        L.append("Abierto como administrador: %s" % ("sí" if is_admin() else "no"))
+        try:
+            hw_ = [t_ for t_, _c in hw_badges()]
+            if hw_:
+                L.append("Equipo: " + " · ".join(hw_))
+        except Exception:
+            pass
+        L.append("Escala de pantalla: %.0f %% · tema %s" % (UI_SCALE * 100, "oscuro" if DK else "claro"))
+        L.append("Python: %s" % sys.version.split()[0])
+        return L
+
+    def report_open():
+        w_ = PRB.get("win")
+        if w_ is not None:
+            try:
+                w_.deiconify()
+                w_.lift()
+                w_.focus_force()
+                return
+            except Exception:
+                PRB["win"] = None
+        PRB["log"] = error_log_tail()                  # se lee una sola vez, al abrir
+        info = report_info()
+        win = tk.Toplevel(root)
+        win.withdraw()
+        win.title("Reportar un problema — " + APP_TITLE)
+        win.configure(bg=PBG)
+        win.transient(root)
+        PRB["win"] = win
+        WRAP = px(640)
+        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(14))
+        fr.pack(fill="both", expand=True)
+        tk.Label(fr, text="Reportar un problema", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
+                 image=I("bug", 22, gap=10), compound="left").pack(fill="x")
+        tk.Label(fr, text="Contá qué pasó. Abajo ves exactamente lo que se manda: no lleva tu nombre de usuario, el "
+                          "nombre de tu PC, direcciones IP ni mails. No se envía nada hasta que vos lo mandes.",
+                 bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w", wraplength=WRAP).pack(
+            fill="x", pady=(px(2), px(10)))
+        tk.Label(fr, text="¿Qué pasó? ¿Qué estabas haciendo?", bg=PBG, fg=PFG, font=(base_font, 10, "bold"),
+                 anchor="w").pack(fill="x")
+        tcol = dict(bg=DARK["text_bg"], fg=DARK["text_fg"], insertbackground=DARK["fg"], selectbackground="#24476b",
+                    highlightthickness=1, highlightbackground=DARK["trough"], highlightcolor=DARK["border"],
+                    relief="flat") if DK else dict(relief="solid", bd=1)
+        ent = tk.Text(fr, height=4, wrap="word", font=(base_font, 10), **tcol)
+        ent.pack(fill="x", pady=(px(3), px(10)))
+        tk.Label(fr, text="Lo que se va a enviar:", bg=PBG, fg=PFG, font=(base_font, 10, "bold"), anchor="w").pack(
+            fill="x")
+        pf = tk.Frame(fr, bg=PBG)
+        pf.pack(fill="both", expand=True, pady=(px(3), px(8)))
+        prev = tk.Text(pf, height=13, width=72, wrap="word", font=("Consolas" if IS_WINDOWS else "TkFixedFont", 9),
+                       **tcol)
+        psb = ttk.Scrollbar(pf, orient="vertical", command=prev.yview)
+        prev.configure(yscrollcommand=psb.set)
+        prev.pack(side="left", fill="both", expand=True)
+        psb.pack(side="right", fill="y")
+        st = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w", wraplength=WRAP)
+        st.pack(fill="x", pady=(0, px(8)))
+
+        def body():
+            return build_problem_report(ent.get("1.0", "end"), info, PRB["log"])
+
+        def refresh(*_a):
+            PRB["after"] = None
+            prev.configure(state="normal")
+            prev.delete("1.0", "end")
+            prev.insert("1.0", body())
+            prev.configure(state="disabled")
+
+        def later(_e=None):
+            if PRB.get("after"):
+                try:
+                    win.after_cancel(PRB["after"])
+                except Exception:
+                    pass
+            PRB["after"] = win.after(300, refresh)
+
+        def title_():
+            first = (ent.get("1.0", "end").strip().splitlines() or [""])[0].strip()
+            return "[v%s] %s" % (VERSION, sanitize_report(first[:70]) if first else "Problema en el programa")
+
+        def copy_(msg=True):
+            try:
+                root.clipboard_clear()
+                root.clipboard_append(body())
+                if msg:
+                    st.configure(text="Copiado. Pegalo (Ctrl+V) en WhatsApp o en un mail para el autor.", fg=LVL_COL["ok"])
+                return True
+            except Exception:
+                log_event("WARN", "No se pudo copiar el reporte", sys.exc_info())
+                st.configure(text="No se pudo copiar.", fg=LVL_COL["warn"])
+                return False
+
+        def github_():
+            b_ = body()
+            url, cut = report_issue_url(title_(), b_)
+            copy_(msg=False)
+            try:
+                import webbrowser
+                webbrowser.open(url)
+            except Exception:
+                log_event("WARN", "No se pudo abrir el navegador para el reporte", sys.exc_info())
+                st.configure(text="No se pudo abrir el navegador. Usá 'Copiar' y mandalo por WhatsApp o mail.",
+                             fg=LVL_COL["warn"])
+                return
+            st.configure(text="Se abrió GitHub en tu navegador: revisá y tocá 'Create' para mandarlo (necesitás una "
+                              "cuenta de GitHub, es gratis). " +
+                              ("Como era largo se recortó: el reporte completo quedó copiado, pegalo abajo con Ctrl+V."
+                               if cut else "El reporte también quedó copiado, por si hace falta."), fg=LVL_COL["ok"])
+
+        def close_():
+            PRB["win"] = None
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        ent.bind("<KeyRelease>", later)
+        bts = tk.Frame(fr, bg=PBG)
+        bts.pack(fill="x")
+        ttk.Button(bts, text="Cerrar", command=close_).pack(side="right")
+        ttk.Button(bts, text="Copiar", command=copy_, image=I("file-text", 16, gap=6), compound="left").pack(
+            side="right", padx=(0, px(8)))
+        ttk.Button(bts, text="Abrir en GitHub", command=github_, image=I("bug", 16, gap=6), compound="left").pack(
+            side="right", padx=(0, px(8)))
+        win.protocol("WM_DELETE_WINDOW", close_)
+        win.bind("<Escape>", lambda e: close_())
+        refresh()
+        win.update_idletasks()
+        try:
+            x_ = root.winfo_rootx() + max(0, (root.winfo_width() - win.winfo_reqwidth()) // 2)
+            y_ = root.winfo_rooty() + px(40)
+            win.geometry("+%d+%d" % (max(0, x_), max(0, y_)))
+        except Exception:
+            pass
+
+        def show_():
+            win.deiconify()
+            ent.focus_set()
+        if DK and IS_WINDOWS:
+            show_dark(win, show_)
+        else:
+            show_()
+    root._report_open = report_open
 
     def details_show(on=None):
         """El registro de texto (lo técnico) se muestra solo si se pide; abajo a la derecha."""
