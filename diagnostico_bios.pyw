@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.47.2 Arreglo (encontrado con el primer reporte por mail): el aviso de versión nueva intentaba actualizar el panel
+         ya cerrado y anotaba un error en error_log.txt. Los reportes ahora llevan solo avisos y errores, no las
+         notas de "inicio del programa".
   1.47.1 "Mandar por mail" ahora pregunta cómo: Gmail u Outlook/Hotmail en el navegador (se abre el mail ya escrito,
          aunque no tengas un programa de mail), el programa de mail de Windows, o solo copiar. Antes abría el
          programa de mail de Windows y, sin uno configurado, terminaba en la bandeja de Gmail sin nada escrito.
@@ -308,7 +311,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.47.1"
+VERSION = "1.47.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -950,7 +953,8 @@ def error_log_tail(path=None, max_chars=3500):
         entries.append("\n".join(cur))
     out, n_ = [], 0
     for e_ in reversed(entries):
-        if not re.match(r"^\[\d{4}-", e_):
+        # solo avisos y errores: "inicio del programa" y otras notas no sirven para corregir nada
+        if not re.match(r"^\[\d{4}-[^\]]*\] \[(ERROR|WARN|CRASH|FATAL)", e_):
             continue
         if n_ + len(e_) > max_chars:
             if not out:
@@ -14411,6 +14415,11 @@ def build_ui():
     def upd_row_update():
         U_ = FLY.get("upd")
         if not U_:
+            return
+        try:                                       # el panel ya se cerró: sus widgets no existen más
+            if FLY.get("win") is None or not U_["wrap"].winfo_exists():
+                return
+        except Exception:
             return
         try:
             av = upd_available()
