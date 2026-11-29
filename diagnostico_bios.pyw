@@ -13,6 +13,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.42.1 Arreglo: el panel no mostraba la última partida si Steam no tenía un juego más nuevo (la fila se dibujaba
+         antes de que el panel existiera). Conexión de la partida: pktmon anota cada paquete varias veces (una por
+         capa de la placa de red); ahora cuenta una sola llegada, así el ritmo y la variación son los reales. Los
+         cortes durante cargas, menús o con el juego minimizado ya no cuentan, y el informe dice a qué hora fue cada
+         corte en plena partida.
   1.42.0 Último juego aunque no se haya medido: lee lo que anota Steam (cuándo abriste cada juego y las horas totales).
          En el panel, si el último juego de Steam es más nuevo que la última medición, aparece ese juego ("jugando
          ahora" si está abierto, horas en Steam y, si alguna vez lo mediste, cómo anduvo); en la ventana principal, una
@@ -271,7 +276,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.42.0"
+VERSION = "1.42.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2773,6 +2778,8 @@ MN_SKIP_PROCS = {"svchost.exe", "system", "chrome.exe", "msedge.exe", "brave.exe
                  "python.exe", "searchhost.exe", "onedrive.exe", "msmpeng.exe", "amdrsserv.exe"}
 MN_GAP_MS = 250.0              # un hueco de 250 ms sin paquetes en medio de la partida se siente como un corte
 MN_PAUSE_S = 5.0               # más de 5 s sin paquetes: pausa (menú, entre rounds), no se cuenta como corte
+MN_DUP_MS = 1.0                # pktmon anota el mismo paquete en varias capas de la placa de red (a ~0.1 ms): se
+                               # cuenta una sola llegada; así el ritmo y la variación son los reales del juego
 _RE_HMS = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})\.(\d{1,9})")
 _RE_OLD = re.compile(r"IP Dest ([0-9a-fA-F.:]+), IP Src ([0-9a-fA-F.:]+), Protocol UDP\s*, Port Dest (\d+), Port Src (\d+)")
 _RE_TCPD = re.compile(r"(\d+\.\d+\.\d+\.\d+)\.(\d+) > (\d+\.\d+\.\d+\.\d+)\.(\d+): UDP")
@@ -3142,19 +3149,28 @@ def _gaps_stats(ts):
     """Huecos y variación de llegada de los paquetes de una conexión (horas ordenadas). Lógica pura."""
     if len(ts) < 20:
         return None
+    arr = [ts[0]]
+    for t_ in ts[1:]:
+        if (t_ - arr[-1]) * 1000.0 >= MN_DUP_MS:
+            arr.append(t_)
+    ts = arr
+    if len(ts) < 20:
+        return None
     iv = [(b - a) * 1000.0 for a, b in zip(ts, ts[1:])]
     active = [x for x in iv if x < MN_PAUSE_S * 1000.0]
     if not active:
         return None
     s_ = sorted(active)
     med = s_[len(s_) // 2]
-    gaps = [x for x in active if x >= max(MN_GAP_MS, 6 * med)]
+    lim = max(MN_GAP_MS, 6 * med)
+    gaps = [x for x in active if x >= lim]
+    gap_at = [[round(a, 2), round(x, 1)] for a, x in zip(ts, iv) if lim <= x < MN_PAUSE_S * 1000.0][:40]
     dev = sorted(abs(x - med) for x in active)
     play_s = sum(active) / 1000.0
     return {"med_ms": med, "rate": 1000.0 / med if med > 0 else None, "gaps": len(gaps),
             "gap_max": max(gaps) if gaps else 0.0, "jit_p95": dev[int(0.95 * (len(dev) - 1))],
             "play_s": play_s, "gaps_min": len(gaps) / max(play_s / 60.0, 0.5),
-            "pauses": sum(1 for x in iv if x >= MN_PAUSE_S * 1000.0)}
+            "pauses": sum(1 for x in iv if x >= MN_PAUSE_S * 1000.0), "gap_at": gap_at}
 
 
 def match_net_analyze(flows, owners, game=None, pings=None, t0=None, t1=None):
@@ -3240,9 +3256,29 @@ def match_net_grade(p_):
     return ("ok", "warn", "bad")[lvl], ("Buena", "Regular", "Mala")[lvl], ", ".join(why) or "estable"
 
 
-def match_net_lines(mn, inet=None):
+def match_net_in_play(p_, out_ranges=None):
+    """Copia de la conexión sin los cortes que cayeron en pantallas de carga, menús o con el juego minimizado (ahí el
+    servidor manda menos a propósito: no es lag). Agrega "gaps_out" y "gap_times" (horas de los cortes en juego)."""
+    p_ = dict(p_)
+    at = p_.get("gap_at")
+    if at is None:                                  # sesiones viejas: sin horas, queda como estaba
+        return p_
+    out = set()
+    for a, b, _r in out_ranges or []:
+        out.update(range(int(a) - 1, int(b) + 2))
+    inp = [g for g in at if int(g[0]) not in out]
+    p_["gaps_out"] = len(at) - len(inp)
+    p_["gaps"] = len(inp)
+    p_["gap_max"] = max((g[1] for g in inp), default=0.0)
+    p_["gaps_min"] = len(inp) / max((p_.get("play_s") or 0) / 60.0, 0.5)
+    p_["gap_times"] = [g[0] for g in inp]
+    return p_
+
+
+def match_net_lines(mn, inet=None, out_ranges=None):
     """Hallazgos [(gravedad, título, detalle, qué hacer)] de la conexión de la partida. inet: stats del ping a
-    1.1.1.1 en el mismo rato (para separar tu línea de la del rival). Lógica pura."""
+    1.1.1.1 en el mismo rato (para separar tu línea de la del rival). out_ranges: lo que no fue partida (carga,
+    menú, segundo plano), para no contar como corte lo que pasa ahí. Lógica pura."""
     F = []
     if not mn:
         return F
@@ -3258,17 +3294,30 @@ def match_net_lines(mn, inet=None):
         F.append((INFO, "Conexión de la partida", msg + ".", ""))
         return F
     for i, p_ in enumerate(peers[:3]):
+        p_ = match_net_in_play(p_, out_ranges)
         lvl, word, why = match_net_grade(p_)
         g = p_.get("geo") or {}
         who = "servidor o relay" if g.get("server") else ("rival (conexión directa)" if g else "rival o servidor")
         where = ", ".join(x for x in (g.get("city"), g.get("country")) if x)
         isp = g.get("isp") or ""
         ping_txt = ("ping %.0f ms (95 %% de las veces menos de %.0f)" % (p_["ping_med"], p_["ping_p95"])
-                    if p_.get("ping_med") is not None else "su router no responde pings (normal en muchas casas)")
-        det = "%s %s:%d%s%s — %s; %d corte(s) de más de %.0f ms (el peor %.0f ms), %.1f por minuto; los paquetes llegan " \
-              "cada %.0f ms (±%.0f ms) durante %s%s." % (
+                    if p_.get("ping_med") is not None else
+                    ("no responde pings (muchos servidores de juegos los bloquean)" if g.get("server")
+                     else "su router no responde pings (normal en muchas casas)"))
+        if p_["gaps"]:
+            cut_txt = "%d corte(s) de más de %.0f ms %s (el peor %.0f ms), %.1f por minuto" % (
+                p_["gaps"], MN_GAP_MS, "en plena partida" if "gap_at" in p_ else "(pueden incluir cargas o menús)",
+                p_["gap_max"], p_["gaps_min"])
+            if p_.get("gap_times"):
+                cut_txt += " (%s%s)" % (", ".join(_hms(t_) for t_ in p_["gap_times"][:8]),
+                                        " y más" if len(p_["gap_times"]) > 8 else "")
+        else:
+            cut_txt = "sin cortes de más de %.0f ms en plena partida" % MN_GAP_MS
+        if p_.get("gaps_out"):
+            cut_txt += "; %d pausa(s) más en cargas o menús, que no cuentan (ahí el servidor manda menos)" % p_["gaps_out"]
+        det = "%s %s:%d%s%s — %s; %s; llega un paquete cada %.0f ms (unos %.0f por segundo, ±%.0f ms) durante %s%s." % (
                   who.capitalize(), p_["ip"], p_["port"], (" en " + where) if where else "", (" (%s)" % isp) if isp else "",
-                  ping_txt, p_["gaps"], MN_GAP_MS, p_["gap_max"], p_["gaps_min"], p_["med_ms"], p_["jit_p95"],
+                  ping_txt, cut_txt, p_["med_ms"], p_.get("rate") or 0, p_["jit_p95"],
                   fmt_dur(p_["play_s"]), (" · juego: %s" % p_["proc"]) if p_.get("proc") else "")
         act = ""
         if lvl != "ok":
@@ -3289,7 +3338,7 @@ def match_net_summary(mn):
     if not mn:
         return None
     keep = ("ip", "port", "proc", "rate", "med_ms", "gaps", "gap_max", "gaps_min", "jit_p95", "play_s", "ping_med",
-            "ping_p95", "ping_loss", "geo")
+            "ping_p95", "ping_loss", "geo", "gap_at")
     return {"peers": [{k: p_.get(k) for k in keep} for p_ in (mn.get("peers") or [])[:4]], "error": mn.get("error")}
 
 
@@ -8581,7 +8630,7 @@ def fps_findings(fp):
                   "Para la medición más limpia, cerrá el navegador y Discord mientras medís."))
     F.extend(sysplay_findings(fp))
     F.extend(net_findings(fp))
-    F.extend(match_net_lines(fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st")))
+    F.extend(match_net_lines(fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st"), fp.get("out_ranges")))
     if fp.get("admin") is False:
         F.append((WARN, "Medido sin permisos de administrador",
                   "PresentMon no pudo identificar algunos procesos (aparecen como <unknown>) y puede perder cuadros del juego.",
@@ -8659,7 +8708,7 @@ def fps_report_lines(fp):
     if len(eps) > 40:
         L.append("  ... y %d más" % (len(eps) - 40))
     for sev, title, detail, action in sysplay_findings(fp) + net_findings(fp) + match_net_lines(
-            fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st")):
+            fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st"), fp.get("out_ranges")):
         L.append("%s: %s%s" % (title, detail, (" → " + action) if action else ""))
     return L
 
@@ -13495,8 +13544,8 @@ def build_ui():
         return re.sub(r"[™®©]", "", a_.get("name") or "").strip()
 
     def fly_last_render():
-        lf = FLY.get("last_fr")
-        if lf is None or FLY.get("win") is None:
+        lf = FLY.get("last_fr")                  # (se llama también mientras se arma el panel, antes de FLY["win"])
+        if lf is None:
             return
         try:
             if not lf.winfo_exists():
