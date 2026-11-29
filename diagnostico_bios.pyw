@@ -13,6 +13,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.41.0 Panel de la bandeja: la última partida se ve como en la ventana principal (ícono, "modo juego" en la esquina si
+         estaba prendido, cuándo fue, cuánto jugaste, FPS, 1 % bajo y cómo anduvo, más el total jugado de ese juego);
+         un clic abre su informe. Los tiempos jugados se muestran en minutos y horas ("32 min", "1 h 05 min").
   1.40.1 "Medir un juego": la flechita ya no parece apretada (mismo fondo que la tarjeta) y al pasar el mouse se ilumina
          solo la parte que vas a tocar: la acción o la flechita (que además toma color).
   1.40.0 Cabecera más sobria: los componentes y los estados van todos en el mismo tono, con un ícono chico; el color
@@ -263,7 +266,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.40.1"
+VERSION = "1.41.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -7866,6 +7869,54 @@ def sessions_by_game(sessions):
     return [tuple(x) for x in out]
 
 
+_TOTALS_CACHE = {}
+
+
+def game_totals(game, latest_dir=None):
+    """Tiempo jugado y partidas medidas de un juego (lee los resumen.json una vez; se guarda hasta la próxima partida)."""
+    key = (game, latest_dir)
+    if key in _TOTALS_CACHE:
+        return _TOTALS_CACHE[key]
+    secs = n = 0
+    for _d, sm in recent_sessions(500, scan=1000):
+        if sm.get("game") == game:
+            secs += sm.get("play_duration") or 0
+            n += 1
+    _TOTALS_CACHE.clear()
+    _TOTALS_CACHE[key] = {"secs": secs, "n": n}
+    return _TOTALS_CACHE[key]
+
+
+def human_dur(secs):
+    """'45 s', '32 min', '1 h 05 min'. Lógica pura."""
+    secs = int(round(secs or 0))
+    if secs < 60:
+        return "%d s" % secs
+    m_ = secs // 60
+    if m_ < 60:
+        return "%d min" % m_
+    return "%d h %02d min" % (m_ // 60, m_ % 60)
+
+
+def session_when_text(sdir, now=None):
+    """'hace 3 h', 'ayer', 'el 24/11'... según el nombre de la carpeta de la sesión. Lógica pura."""
+    try:
+        t_ = datetime.datetime.strptime(os.path.basename(sdir or "")[:15], "%Y%m%d_%H%M%S")
+    except Exception:
+        return ""
+    now = now or datetime.datetime.now()
+    d_ = (now - t_).total_seconds()
+    if d_ < 0:
+        return ""
+    if d_ < 3600:
+        return "hace %d min" % max(1, d_ // 60)
+    if d_ < 86400 and t_.date() == now.date():
+        return "hace %d h" % (d_ // 3600)
+    if (now.date() - t_.date()).days == 1:
+        return "ayer"
+    return "el %s" % t_.strftime("%d/%m")
+
+
 def gm_compare(game, sessions=None):
     """Compara las partidas de un juego con y sin modo juego (hasta 5 de cada una). None si falta alguna de las dos."""
     ss = recent_sessions(40) if sessions is None else sessions
@@ -9695,7 +9746,7 @@ def build_ui():
             n_, prev_ = info.get(d, (1, None))
             cnt_ = (" · %d partidas" % n_) if n_ > 1 else ""
             wh_ = tk.Label(r_, text=("   %s%s" % (when.split(" ")[0], cnt_)) if compact else
-                           "   %s · %s jugado%s" % (when, fmt_dur(sm.get("play_duration") or 0), cnt_), bg=CARD_BG,
+                           "   %s · %s jugados%s" % (when, human_dur(sm.get("play_duration") or 0), cnt_), bg=CARD_BG,
                            fg=CARD_MUT, font=(base_font, 9))
             wh_.grid(row=0, column=2, sticky="w")
             parts += [ic_, nm_, wh_]
@@ -13131,6 +13182,8 @@ def build_ui():
             sd_, sm_ = None, None
         if sm_:
             color, word = session_grade(sm_)
+            gcol_ = LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), FC["fg"])
+            tot_ = game_totals(sm_["game"], sd_)
             lf = tk.Frame(body, bg=FC["bg"], padx=px(12))
             lf.pack(fill="x")
             row_ = tk.Frame(lf, bg=FC["surf"], padx=px(10), pady=px(8))
@@ -13140,20 +13193,52 @@ def build_ui():
                 gp = os.path.join(sd_, "icono.png") if sd_ else None
                 if gp and os.path.isfile(gp):
                     gimg = tk.PhotoImage(file=gp)
-                    k_ = max(1, int(round(max(gimg.width(), gimg.height()) / float(px(22)))))
+                    k_ = max(1, int(round(max(gimg.width(), gimg.height()) / float(px(30)))))
                     if k_ > 1:
                         gimg = gimg.subsample(k_, k_)
                     FLY["game_img"] = gimg
             except Exception:
                 gimg = None
-            tk.Label(row_, bg=FC["surf"], image=gimg or I("device-gamepad-2", 18, color)).pack(
-                side="left", padx=(0, px(10)))
+            gl_ = tk.Label(row_, bg=FC["surf"], image=gimg or I("device-gamepad-2", 22, FC["mut"]))
+            gl_.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(2), 0))
+            has_rep = bool(sd_) and os.path.isfile(os.path.join(sd_, "informe.html"))
+            ch_ = tk.Label(row_, bg=FC["surf"], image=I("chevron-right", 14, FC["mut"] if has_rep else FC["surf"]))
+            ch_.pack(side="right", padx=(px(6), 0))
             gc = tk.Frame(row_, bg=FC["surf"])
             gc.pack(side="left", fill="x", expand=True)
-            tk.Label(gc, text=game_label(sm_["game"]), bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"),
-                     anchor="w").pack(fill="x")
-            tk.Label(gc, text="Última partida · %s · %.0f FPS" % (word, sm_["avg_fps"]), bg=FC["surf"],
-                     fg=FC["mut"], font=(base_font, 8), anchor="w").pack(fill="x")
+            gt = tk.Frame(gc, bg=FC["surf"])
+            gt.pack(fill="x")
+            g1 = tk.Label(gt, text=game_label(sm_["game"]), bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"),
+                          anchor="w")
+            g1.pack(side="left")
+            parts_ = [row_, gl_, ch_, gc, gt, g1]
+            gpl = None
+            if sm_.get("game_mode"):                     # en la esquina, igual que en la ventana principal
+                pm_c = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
+                gpl = tk.Label(gt, text="modo juego", bg=pm_c[0], fg=pm_c[1], font=(base_font, 7, "bold"), padx=px(6))
+                gpl.pack(side="right")
+                parts_.append(gpl)
+            when_ = session_when_text(sd_)
+            g2 = tk.Label(gc, text="Última partida%s · %s jugados" % ((" " + when_) if when_ else "",
+                                                                     human_dur(sm_.get("play_duration") or 0)),
+                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
+            g2.pack(fill="x")
+            g3f = tk.Frame(gc, bg=FC["surf"])
+            g3f.pack(fill="x")
+            g3 = tk.Label(g3f, text="%.0f FPS · 1 %% bajo %.0f · " % (sm_["avg_fps"], sm_.get("low1_fps") or 0),
+                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
+            g3.pack(side="left")
+            g4 = tk.Label(g3f, text=word, bg=FC["surf"], fg=gcol_, font=(base_font, 8, "bold"))
+            g4.pack(side="left")
+            parts_ += [g2, g3f, g3, g4]
+            if tot_ and tot_["n"] > 1:
+                g5 = tk.Label(gc, text="En total: %s en %d partidas" % (human_dur(tot_["secs"]), tot_["n"]),
+                              bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
+                g5.pack(fill="x")
+                parts_.append(g5)
+            if has_rep:                                  # un clic: su informe (como en la ventana principal)
+                fly_click(parts_, lambda d_=sd_: fly_do(lambda: open_report(d_)))
+                fly_hover([w__ for w__ in parts_ if w__ is not gpl], FC["surf"], FC["hover"])
         ft = tk.Frame(body, bg=FC["bg"], padx=px(12), pady=px(10))
         ft.pack(fill="x")
         fv = tk.Label(ft, text="v" + VERSION, bg=FC["bg"], fg=FC["mut"], cursor="hand2", font=(base_font, 8))
