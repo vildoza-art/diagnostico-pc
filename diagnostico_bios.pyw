@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.49.0 Informe visual de partidas largas (más de 25 min): el gráfico de FPS ya no es una tira apretada de miles de
+         puntos; cada punto resume unos segundos (línea = promedio, sombreado = del mínimo al máximo, donde se ven las
+         caídas) y al pasar el mouse dice el tramo. La tabla de datos pasa a ser por minuto (FPS promedio y mínimo,
+         CPU y GPU), así el informe pesa mucho menos. Las partidas cortas se ven igual que antes.
   1.48.2 Arreglo: el panel mostraba RDR2 como "sin medir" aunque lo habías medido, porque el .exe (RDR2.exe) no se
          llama como el juego en Steam (Red Dead Redemption 2). Ahora se reconoce por los .exe de la carpeta del juego,
          y si lo último que jugaste en Steam es la partida medida, el panel muestra la medición (con modo juego y su
@@ -323,7 +327,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.48.2"
+VERSION = "1.49.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1031,6 +1035,40 @@ def report_mailto_url(subject, body, limit=REPORT_MAILTO_MAX):
     return _fit_url(lambda b_: "mailto:%s?subject=%s&body=%s" % (REPORT_EMAIL, quote(subject[:120], safe=""),
                                                                  quote(b_, safe="")), body, limit,
                     "\n\n(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)\n")
+
+
+REPORT_PS_MAX = 1500        # más de 25 min de partida: el gráfico se agrupa (si no, son miles de puntos apretados)
+REPORT_PS_TARGET = 600      # puntos que quedan en el gráfico
+
+
+def bucket_per_sec(rows, b):
+    """Agrupa filas [t, fps, ...] de a b segundos: (filas con el promedio de cada columna, mínimos de FPS, máximos).
+    Los valores None no cuentan. Lógica pura."""
+    out, lo, hi = [], [], []
+    if not rows:
+        return out, lo, hi
+    k0 = rows[0][0]
+    cur, key = [], None
+    def flush():
+        cols = len(cur[0])
+        r_ = [cur[0][0]]
+        for c in range(1, cols):
+            v_ = [x[c] for x in cur if x[c] is not None]
+            r_.append(round(sum(v_) / len(v_), 1) if v_ else None)
+        fv = [x[1] for x in cur if x[1] is not None]
+        out.append(r_)
+        lo.append(min(fv) if fv else None)
+        hi.append(max(fv) if fv else None)
+    for r in rows:
+        k_ = int((r[0] - k0) // b)
+        if key is not None and k_ != key:
+            flush()
+            cur = []
+        key = k_
+        cur.append(r)
+    if cur:
+        flush()
+    return out, lo, hi
 
 
 def ep_when(e_):
@@ -8805,14 +8843,14 @@ details summary{cursor:pointer;color:var(--ink2)}.badge{display:inline-block;pad
 <h1>__ICON____TITLE__</h1><p class="sub">__SUBTITLE__</p>
 __LIGHTS__<div class="tiles">__TILES__</div>
 <h2>Qué hacer</h2><div class="card"><ul>__RECS__</ul></div>
-<h2>FPS por segundo</h2><div class="card chart" id="c1"><div class="note">Línea punteada: objetivo de __TARGET__ FPS. Bandas amarillas: caídas detectadas. Bandas grises: fuera de la partida, no se cuentan (pasá el mouse para ver el detalle).</div><div class="tip"></div></div>
+<h2 id="c1h">FPS por segundo</h2><div class="card chart" id="c1"><div class="note">Línea punteada: objetivo de __TARGET__ FPS. Bandas amarillas: caídas detectadas. Bandas grises: fuera de la partida, no se cuentan (pasá el mouse para ver el detalle).</div><div class="tip"></div></div>
 <h2>Uso de CPU y GPU</h2><div class="card chart" id="c2"><div class="legend"><span><span class="key" style="background:var(--s1)"></span>Hilo del CPU más cargado</span><span><span class="key" style="background:var(--s2)"></span>GPU</span></div><div class="tip"></div></div>
 __MEMORY__
 <h2>Caídas de FPS</h2><div class="card wrap">__EVENTS__</div>
 <h2>Trabas (tirones)</h2><div class="card wrap">__SPIKES__</div>
 __COMPARE__
 <h2>Sistema y estabilidad</h2><div class="card"><p><b>__VERDICT__</b></p><ul>__FINDINGS__</ul><p class="note">__SYSTEM__</p></div>
-<h2>Datos</h2><div class="card"><details><summary>Ver la tabla por segundo</summary><div class="wrap">__TABLE__</div></details></div>
+<h2>Datos</h2><div class="card"><details><summary>__TABLE_TITLE__</summary><div class="wrap">__TABLE__</div></details></div>
 <p class="note">Generado por Diagnóstico de PC y juegos __VERSION__. La causa de cada caída se estima por cuadro (tiempo de CPU y de GPU medido por PresentMon); es una orientación, no una medición exacta.</p>
 </main>
 <script>
@@ -8833,6 +8871,9 @@ function draw(id,series,yMax,yLab,bands,target){
   const t=add('text',{x:m.l-6,y:Y(v)+4,'text-anchor':'end','font-size':11,fill:css('--muted')});t.textContent=v}
  const nt=Math.min(6,Math.floor(W/140));for(let i=0;i<=nt;i++){const t=x0+(x1-x0)*i/nt;const e=add('text',{x:X(t),y:H-8,'text-anchor':i==0?'start':i==nt?'end':'middle','font-size':11,fill:css('--muted')});e.textContent=hms(t).slice(0,5)}
  if(target){add('line',{x1:m.l,x2:W-m.r,y1:Y(target),y2:Y(target),stroke:css('--muted'),'stroke-width':1,'stroke-dasharray':'4 4'})}
+ if(id==='c1'&&D.lo){let up='',dn='';D.ps.forEach((r,j)=>{up+=(j?'L':'M')+X(r[0]).toFixed(1)+' '+Y(Math.min(D.hi[j],yMax)).toFixed(1)});
+  for(let j=D.ps.length-1;j>=0;j--)dn+='L'+X(D.ps[j][0]).toFixed(1)+' '+Y(Math.min(D.lo[j],yMax)).toFixed(1);
+  add('path',{d:up+dn+'Z',fill:css('--s1'),'fill-opacity':.16,stroke:'none'})}
  series.forEach(s=>{let d='',pen=false;D.ps.forEach(r=>{const v=s.get(r);if(v==null){pen=false;return}d+=(pen?'L':'M')+X(r[0]).toFixed(1)+' '+Y(Math.min(v,yMax)).toFixed(1);pen=true});
   add('path',{d:d,fill:'none',stroke:css(s.c),'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'})});
  const cross=add('line',{y1:m.t,y2:H-m.b,stroke:css('--axis'),'stroke-width':1,visibility:'hidden'});
@@ -8841,8 +8882,9 @@ function draw(id,series,yMax,yLab,bands,target){
  svg.addEventListener('mousemove',ev=>{const bb=svg.getBoundingClientRect(),px=(ev.clientX-bb.left)*W/bb.width;
   const t=x0+(px-m.l)/(W-m.l-m.r)*(x1-x0);let i=0,best=1e18;D.ps.forEach((r,j)=>{const dd=Math.abs(r[0]-t);if(dd<best){best=dd;i=j}});const r=D.ps[i];
   cross.setAttribute('x1',X(r[0]));cross.setAttribute('x2',X(r[0]));cross.setAttribute('visibility','visible');
-  let h='<b>'+hms(r[0])+'</b>';series.forEach((s,k)=>{const v=s.get(r);if(v==null){dots[k].setAttribute('visibility','hidden');return}
-   dots[k].setAttribute('cx',X(r[0]));dots[k].setAttribute('cy',Y(Math.min(v,yMax)));dots[k].setAttribute('visibility','visible');h+='<br>'+s.n+': '+Math.round(v)+s.u});
+  let h='<b>'+hms(r[0])+(D.bin>1?'–'+hms(r[0]+D.bin):'')+'</b>';series.forEach((s,k)=>{const v=s.get(r);if(v==null){dots[k].setAttribute('visibility','hidden');return}
+   dots[k].setAttribute('cx',X(r[0]));dots[k].setAttribute('cy',Y(Math.min(v,yMax)));dots[k].setAttribute('visibility','visible');h+='<br>'+s.n+(D.bin>1?' (promedio)':'')+': '+Math.round(v)+s.u});
+  if(id==='c1'&&D.lo)h+='<br>Mínimo '+D.lo[i]+' · máximo '+D.hi[i];
   const b=(bands||[]).find(b=>r[0]>=b[0]&&r[0]<=b[1]);if(b)h+='<br>Caída: '+b[3];
   const o=(D.out||[]).find(b=>r[0]>=b[0]&&r[0]<=b[1]);if(o)h+='<br>Fuera de la partida: '+o[2];
   tip.innerHTML=h;tip.style.display='block';const left=X(r[0])/W*bb.width;tip.style.left=Math.min(left+14,bb.width-tip.offsetWidth)+'px';tip.style.top='28px'});
@@ -8853,6 +8895,8 @@ function all(){const inOut=t=>(D.out||[]).some(b=>t>=b[0]&&t<=b[1]);const mx=Mat
  draw('c2',[{n:'Hilo del CPU más cargado',c:'--s1',u:' %',get:r=>r[2]},{n:'GPU',c:'--s2',u:' %',get:r=>r[3]}],100,'Uso de CPU y GPU',D.ev,null);
  const c4=document.getElementById('c4');if(c4)draw('c4',[{n:'Internet',c:'--s1',u:' ms',get:r=>r[7]},{n:'Router',c:'--s2',u:' ms',get:r=>r[6]}],+c4.dataset.ymax,'Ping',D.ev,null);
  if(document.getElementById('c3'))draw('c3',[{n:'RAM usada',c:'--s1',u:' %',get:r=>r[4]},{n:'Memoria de video usada',c:'--s2',u:' %',get:r=>r[5]}],100,'Memoria usada',D.ev,null)}
+if(D.bin>1){const h=document.getElementById('c1h');if(h)h.textContent='FPS a lo largo de la partida';
+ const n=document.querySelector('#c1 .note');if(n)n.textContent='La partida es larga: cada punto resume '+D.bin+' segundos. Línea: el promedio; sombreado: del mínimo al máximo de ese tramo (ahí se ven las caídas). '+n.textContent}
 all();let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(all,150)});
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',all);
 </script></body></html>"""
@@ -9019,6 +9063,7 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
                                                    (" · " + " · ".join(extra)) if extra else "")
     sens = fp.get("sens_sec") or {}
     memsec = fp.get("mem_sec") or {}
+    ps_full_for_table = []
     netsec = fp.get("net_sec") or {}
     ps = []
     trs = []
@@ -9028,9 +9073,27 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
         nv = netsec.get(k) or netsec.get(str(k)) or [None, None]
         ps.append([k, n, sv[0], sv[1], mv[0], mv[1], nv[0] if (nv[0] is None or nv[0] >= 0) else None,
                    nv[1] if (nv[1] is None or nv[1] >= 0) else None])
+        ps_full_for_table.append(ps[-1])
         trs.append("<tr><td>%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             _hms(k), n, *[("%.0f" % v) if v is not None else "—" for v in (sv[0], sv[1], sv[2])]))
     table = "<table><tr><th>Hora</th><th>FPS</th><th>Hilo CPU %</th><th>GPU %</th><th>CPU °C</th></tr>" + "".join(trs) + "</table>"
+    table_title = "Ver la tabla por segundo"
+    lo_ = hi_ = None
+    bin_ = 1
+    if len(ps) > REPORT_PS_MAX:
+        # partida larga: un punto cada pocos segundos (línea = promedio, banda = mín–máx) y tabla por minuto;
+        # miles de puntos apretados se ven como una tira confusa y hacen pesado el informe
+        bin_ = int(math.ceil(len(ps) / float(REPORT_PS_TARGET)))
+        ps, lo_, hi_ = bucket_per_sec(ps, bin_)
+        mins_, _l, _h = bucket_per_sec([[r[0], r[1], r[2], r[3]] for r in ps_full_for_table], 60)
+        trs = []
+        for r, l_, h_ in zip(mins_, _l, _h):
+            trs.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                _hms(r[0])[:5], ("%.0f" % r[1]) if r[1] is not None else "—", l_ if l_ is not None else "—",
+                *[("%.0f" % v) if v is not None else "—" for v in (r[2], r[3])]))
+        table = ("<table><tr><th>Minuto</th><th>FPS prom.</th><th>FPS mín.</th><th>Hilo CPU %</th><th>GPU %</th></tr>"
+                 + "".join(trs) + "</table>")
+        table_title = "Ver la tabla por minuto"
     spl = fp.get("sysplay") or {}
     mem_html = ""
     if memsec:
@@ -9051,9 +9114,11 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
                      '<div class="card" style="margin-top:12px"><ul>%s</ul></div>') % (
             min(300, max(40, int((max((nst.get("p95") or 20) * 2, nst.get("max") or 0) + 19) // 20 * 20))),
             "".join("<li><b>%s</b> — %s%s</li>" % (E(t_), E(d_), (" <i>→ %s</i>" % E(a_)) if a_ else "") for _s, t_, d_, a_ in rows_))
-    data = {"ps": ps, "target": fp["target"], "ev": [[e["start"], e["end"], e["min_fps"],
+    data = {"ps": ps, "bin": bin_, "target": fp["target"], "ev": [[e["start"], e["end"], e["min_fps"],
                                                       "mín %d FPS, %s" % (e["min_fps"], CAUSE_TXT.get(e["cause"], e["cause"]))] for e in ev],
             "out": [[a, b, OUT_REASON_TXT.get(r, r)] for a, b, r in (fp.get("out_ranges") or [])]}
+    if lo_ is not None:
+        data.update(lo=lo_, hi=hi_)
     out = HTML_TEMPLATE
     icon_html = ""
     try:
@@ -9067,7 +9132,7 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
     for k, v in (("__LIGHTS__", lights_html(status_lights(fp, findings))), ("__TITLE__", E("Informe de rendimiento — %s" % game)), ("__SUBTITLE__", E(sub)), ("__TILES__", tiles),
                  ("__RECS__", "".join("<li>%s</li>" % E(r) for r in recs)), ("__TARGET__", str(fp["target"])),
                  ("__EVENTS__", events), ("__SPIKES__", spikes), ("__MEMORY__", mem_html), ("__COMPARE__", cmp_html), ("__VERDICT__", E(verdict)),
-                 ("__FINDINGS__", fnd), ("__SYSTEM__", E(" · ".join(x for x in sysl if x))), ("__TABLE__", table),
+                 ("__FINDINGS__", fnd), ("__SYSTEM__", E(" · ".join(x for x in sysl if x))), ("__TABLE__", table), ("__TABLE_TITLE__", table_title),
                  ("__VERSION__", "v" + VERSION), ("__DATA__", json.dumps(data).replace("</", "<\\/"))):
         out = out.replace(k, v)
     return out
