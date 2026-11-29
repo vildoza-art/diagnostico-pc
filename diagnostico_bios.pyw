@@ -14,6 +14,7 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.46.2 La etiqueta "modo juego" de la última partida (panel y ventana) lleva un joystick chiquito.
   1.46.1 Informes más justos (revisado con una partida de BF6): huecos de la conexión a menos de 2 s entre sí son
          UN corte (antes 4), con cuánto duró; si fue uno solo, avisa que puede ser morir/reaparecer o un cambio de
          escena. Las conexiones chicas del juego (unos 10 paquetes/s: chat de voz, datos aparte) ya no se califican
@@ -301,7 +302,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.46.1"
+VERSION = "1.46.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -10324,8 +10325,9 @@ def build_ui():
             parts += [ic_, nm_, wh_]
             if sm.get("game_mode"):
                 gm_ = tk.Label(r_, text="" if compact else "modo juego", bg=PILL_GM[0], fg=PILL_GM[1],
-                               image=I("device-gamepad-2", 12, PILL_GM[1]) if compact else "", font=(base_font, 8, "bold"),
-                               padx=px(6))
+                               image=I("device-gamepad-2", 12, PILL_GM[1]) if compact else
+                               I("device-gamepad-2", 12, PILL_GM[1], gap=4), compound="left",
+                               font=(base_font, 8, "bold"), padx=px(6))
                 gm_.grid(row=0, column=3, padx=(px(6), px(6)))
             before_ = (" (antes %.0f)" % prev_["low1_fps"]) if prev_ and prev_.get("low1_fps") and not compact else ""
             fps_ = tk.Label(r_, text=("%.0f FPS" % sm["avg_fps"]) if compact else
@@ -14176,7 +14178,8 @@ def build_ui():
         gpl = None
         if sm_.get("game_mode"):                     # en la esquina, igual que en la ventana principal
             pm_c = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
-            gpl = tk.Label(gt, text="modo juego", bg=pm_c[0], fg=pm_c[1], font=(base_font, 7, "bold"), padx=px(6))
+            gpl = tk.Label(gt, text="modo juego", bg=pm_c[0], fg=pm_c[1], font=(base_font, 7, "bold"), padx=px(6),
+                           image=I("device-gamepad-2", 11, pm_c[1], gap=3), compound="left")
             gpl.pack(side="right")
             parts_.append(gpl)
         when_ = session_when_text(sd_)
