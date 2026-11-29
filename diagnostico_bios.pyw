@@ -13,6 +13,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.43.0 Último juego también de Epic, EA, Battle.net y otras apps: para los juegos que ya mediste alguna vez, se mira
+         en la carpeta Prefetch de Windows cuándo se abrió su .exe (solo nombres y fechas, al abrir el panel, en un
+         hilo aparte; necesita administrador). Si lo abriste después de tu última medición, aparece en el panel con
+         su ícono y cómo anduvo la última vez que lo mediste. Mientras medís no se muestra (se ve lo de siempre).
   1.42.1 Arreglo: el panel no mostraba la última partida si Steam no tenía un juego más nuevo (la fila se dibujaba
          antes de que el panel existiera). Conexión de la partida: pktmon anota cada paquete varias veces (una por
          capa de la placa de red); ahora cuenta una sola llegada, así el ritmo y la variación son los reales. Los
@@ -276,7 +280,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.42.1"
+VERSION = "1.43.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2887,18 +2891,68 @@ def udp_owners():
     return out
 
 
-def process_running(names):
-    """True si alguno de esos programas (nombre.exe) está abierto."""
+def running_names():
+    """Nombres (nombre.exe en minúsculas) de los programas abiertos ahora. Conjunto vacío fuera de Windows."""
     if not IS_WINDOWS:
-        return False
+        return set()
     import ctypes
     from ctypes import wintypes
     arr = (wintypes.DWORD * 4096)()
     got = wintypes.DWORD(0)
     if not ctypes.WinDLL("kernel32").K32EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(got)):
-        return False
+        return set()
+    return set(pid_names(list(arr)[:got.value // 4]).values())
+
+
+def process_running(names):
+    """True si alguno de esos programas (nombre.exe) está abierto."""
     want = {n.lower() for n in names}
-    return any(n in want for n in pid_names(list(arr)[:got.value // 4]).values())
+    return bool(want & running_names())
+
+
+def prefetch_last_runs(exes, folder=None):
+    """{nombre.exe: hora unix de la última vez que se abrió}, de la carpeta Prefetch de Windows (anota cada .exe que
+    se abre, sea de Steam, Epic, EA o lo que sea). Solo busca los .exe pedidos; mira nombres y fechas, no lee los
+    archivos. Necesita administrador: sin permiso devuelve {}. Los nombres de Prefetch cortan el .exe en 29 letras."""
+    if folder is None:
+        if not IS_WINDOWS:
+            return {}
+        folder = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Prefetch")
+    want = {}
+    for e_ in exes:
+        if e_:
+            want.setdefault(e_.upper()[:29], e_.lower())
+    out = {}
+    if not want:
+        return out
+    try:
+        it = os.scandir(folder)
+    except OSError:
+        return out
+    with it:
+        for en in it:
+            n_ = en.name
+            if len(n_) < 14 or n_[-12] != "-" or not n_.upper().endswith(".PF"):
+                continue
+            k_ = want.get(n_[:-12].upper())
+            if not k_:
+                continue
+            try:
+                mt = en.stat().st_mtime
+            except OSError:
+                continue
+            if mt > out.get(k_, 0):
+                out[k_] = mt
+    return out
+
+
+def session_end_ts(sdir, sm):
+    """Hora unix en que terminó una medición (inicio por el nombre de la carpeta + duración). 0 si no se sabe."""
+    try:
+        t_ = datetime.datetime.strptime(os.path.basename(sdir or "")[:15], "%Y%m%d_%H%M%S").timestamp()
+    except Exception:
+        return 0
+    return t_ + float((sm or {}).get("duration") or 0)
 
 
 def pid_names(pids):
@@ -9888,16 +9942,18 @@ def build_ui():
 
     def main_steam_line():
         try:
-            sd_, _sm = latest_session()
-            top = steam_top_newer(sd_)
+            sd_, sm0_ = latest_session()
+            top = steam_top_newer(sd_, sm0_)
         except Exception:
             top = None
         if not top:
             steam_lbl.grid_remove()
             return
-        steam_lbl.configure(image=I("device-gamepad-2", 14, ICO_MUT, gap=6), text="%s: %s · %s en total en Steam (esa partida no se midió)" % (
+        hrs_ = (" · %s en total en Steam" % (human_dur(top["mins"] * 60) if top.get("mins") else "sin horas")
+                if top.get("src") == "steam" else "")
+        steam_lbl.configure(image=I("device-gamepad-2", 14, ICO_MUT, gap=6), text="%s: %s%s (%s)" % (
             "Jugando ahora" if top.get("running") else "Último juego abierto " + ago_text(top["last"]),
-            steam_name(top), human_dur(top["mins"] * 60) if top.get("mins") else "sin horas"))
+            steam_name(top), hrs_, "sin medir" if top.get("running") else "esa partida no se midió"))
         steam_lbl.grid(row=4, column=0, sticky="w", padx=px(2), pady=(px(3), 0))
     last_list = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)
     last_list.grid(row=2, column=0, sticky="ew")
@@ -13496,7 +13552,7 @@ def build_ui():
         w_.after_idle(go)
 
     # ---- último juego (panel y ventana): lo medido + lo que anota Steam (leído en un hilo, solo al abrir)
-    STEAM_UI = {"st": None, "match": None, "busy": False}
+    STEAM_UI = {"st": None, "match": None, "pf": None, "busy": False}
 
     def steam_refresh_async():
         """Lee Steam en un hilo (no traba la interfaz) y avisa por la cola. Si ya está leyendo, no repite."""
@@ -13505,40 +13561,59 @@ def build_ui():
         STEAM_UI["busy"] = True
 
         def work():
-            info = {"st": [], "match": None}
+            info = {"st": [], "match": None, "pf": []}
             try:
+                sess = recent_sessions(60, scan=200)
+                known = {}                                  # juego medido -> su última medición
+                for d_, sm_ in sess:
+                    known.setdefault(sm_.get("game"), (d_, sm_))
                 info["st"] = steam_recent(3)
                 top = info["st"][0] if info["st"] else None
                 if top:
-                    for d_, sm_ in recent_sessions(60, scan=200):
+                    for d_, sm_ in sess:
                         if steam_matches_session(top, sm_.get("game")):
                             info["match"] = (d_, sm_)
                             break
+                # juegos de otras apps (Epic, EA, Battle.net...): solo los que ya mediste alguna vez
+                others = [g_ for g_ in known if g_ and not any(steam_matches_session(a_, g_) for a_ in info["st"])]
+                runs = prefetch_last_runs(others)
+                live = running_names() if runs else set()
+                for g_ in others:
+                    if g_.lower() in runs:
+                        info["pf"].append({"name": game_label(g_), "exe": g_, "last": runs[g_.lower()], "mins": 0,
+                                           "running": g_.lower() in live, "src": "pf", "match": known[g_]})
+                info["pf"].sort(key=lambda a_: -a_["last"])
+                info["pf"] = info["pf"][:3]
             except Exception:
-                log_event("WARN", "No se pudo leer el último juego de Steam", sys.exc_info())
+                log_event("WARN", "No se pudo leer el último juego jugado", sys.exc_info())
             q.put(("steam_info", info))
         threading.Thread(target=work, name="steam_ultimo", daemon=True).start()
         ensure_poll()
 
     def steam_info_done(info):
         STEAM_UI["busy"] = False
-        changed = (info.get("st"), info.get("match")) != (STEAM_UI["st"], STEAM_UI["match"])
-        STEAM_UI.update(st=info.get("st"), match=info.get("match"))
+        changed = ((info.get("st"), info.get("match"), info.get("pf")) !=
+                   (STEAM_UI["st"], STEAM_UI["match"], STEAM_UI["pf"]))
+        STEAM_UI.update(st=info.get("st"), match=info.get("match"), pf=info.get("pf"))
         if changed:
             fly_last_render()
             main_steam_line()
 
-    def steam_top_newer(sd_):
-        """El juego de Steam más reciente, si es más nuevo que la última partida medida (o no hay medidas)."""
+    def steam_top_newer(sd_, sm_=None):
+        """El último juego abierto (Steam, o uno ya medido de otra app según Prefetch), si se abrió después de que
+        terminó la última medición o está abierto ahora. None si lo último que jugaste es lo medido."""
+        cands = []
         st_ = STEAM_UI.get("st") or []
-        if not st_:
+        if st_:
+            cands.append(dict(st_[0], src="steam", match=STEAM_UI.get("match")))
+        cands += STEAM_UI.get("pf") or []
+        if not cands or S.get("pm") is not None:         # midiendo ahora: se muestra lo de siempre
             return None
-        top = st_[0]
-        try:
-            t_ = datetime.datetime.strptime(os.path.basename(sd_ or "")[:15], "%Y%m%d_%H%M%S").timestamp()
-        except Exception:
-            t_ = 0
-        return top if (top.get("running") or top["last"] > t_ + 120) else None
+        end_ = session_end_ts(sd_, sm_) if sd_ else 0
+        ok_ = [c_ for c_ in cands if c_.get("running") or c_["last"] > end_ + 30]
+        if not ok_:
+            return None
+        return max(ok_, key=lambda c_: (bool(c_.get("running")), c_["last"]))
 
     def steam_name(a_):
         return re.sub(r"[™®©]", "", a_.get("name") or "").strip()
@@ -13559,10 +13634,9 @@ def build_ui():
             sd_, sm_ = latest_session()
         except Exception:
             sd_, sm_ = None, None
-        top = steam_top_newer(sd_)
+        top = steam_top_newer(sd_, sm_)
         if top is not None:
-            mt = STEAM_UI.get("match")
-            fly_last_steam(lf, top, mt)
+            fly_last_steam(lf, top, top.get("match"))
         elif sm_:
             fly_last_measured(lf, sd_, sm_)
         fly_relayout()
@@ -13608,9 +13682,10 @@ def build_ui():
         pills = []
         if top.get("running"):
             pills.append(_pill(gt, "jugando ahora", "now"))
-        g2 = tk.Label(gc, text="%s · %s en total (Steam)" % (
-            "Abierto ahora" if top.get("running") else "Última vez " + ago_text(top["last"]),
-            human_dur(top["mins"] * 60) if top.get("mins") else "sin horas"),
+        when_ = "Abierto ahora" if top.get("running") else "Última vez " + ago_text(top["last"])
+        if top.get("src") == "steam":
+            when_ += " · %s en total (Steam)" % (human_dur(top["mins"] * 60) if top.get("mins") else "sin horas")
+        g2 = tk.Label(gc, text=when_,
             bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
         g2.pack(fill="x")
         parts_ = [row_, gl_, ch_, gc, gt, g1, g2]
@@ -13618,7 +13693,7 @@ def build_ui():
             color, word = session_grade(msm_)
             g3f = tk.Frame(gc, bg=FC["surf"])
             g3f.pack(fill="x")
-            g3 = tk.Label(g3f, text="Última medición %s · %.0f FPS · " % (session_when_text(md_), msm_["avg_fps"]),
+            g3 = tk.Label(g3f, text="Medido %s · %.0f FPS · " % (session_when_text(md_), msm_["avg_fps"]),
                           bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
             g3.pack(side="left")
             g4 = tk.Label(g3f, text=word, bg=FC["surf"], font=(base_font, 8, "bold"),

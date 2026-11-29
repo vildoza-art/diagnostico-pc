@@ -35,6 +35,8 @@ Ventana principal: arriba, chips con el estado (sensores, administrador, modo ju
 su informe. Después de un chequeo o de medir un juego aparece arriba un resumen: el veredicto, los avisos y "Ver
 informe completo". Si mediste
 el mismo juego con y sin modo juego, abajo dice si se notó la diferencia. Lo técnico está en "Detalles técnicos".
+Último juego aunque no lo midas: los de Steam siempre (cuándo lo abriste y las horas totales). Los de Epic, EA, Battle.net u otras apps aparecen si ya los mediste alguna vez: Windows anota en la carpeta Prefetch cuándo se abrió
+cada .exe (hace falta abrir el programa como administrador).
 
 Avisos al abrir: si el monitor está en menos Hz de los que soporta (por ejemplo 60 en un monitor de 165), "Pasar a
 165 Hz" lo cambia y pregunta si se ve bien; si no tocás nada en 15 s, vuelve solo a como estaba. Si el driver de la
