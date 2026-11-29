@@ -14,6 +14,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.46.1 Informes más justos (revisado con una partida de BF6): huecos de la conexión a menos de 2 s entre sí son
+         UN corte (antes 4), con cuánto duró; si fue uno solo, avisa que puede ser morir/reaparecer o un cambio de
+         escena. Las conexiones chicas del juego (unos 10 paquetes/s: chat de voz, datos aparte) ya no se califican
+         como "Regular". "Qué hacer" ya no dice "caídas del procesador" por 1 o 2 caídas de un segundo, ni dice que
+         los gráficos no ayudan cuando la GPU es la que limita el resto del tiempo.
   1.46.0 "Reportar un problema" (abajo a la derecha en la ventana): la persona cuenta qué pasó y ve el reporte entero
          antes de mandarlo (versión, Windows, equipo y los últimos errores de error_log.txt), sin su nombre de
          usuario, el de la PC, IPs ni mails. Se manda abriendo GitHub con el reporte ya escrito, o copiándolo para
@@ -296,7 +301,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.46.0"
+VERSION = "1.46.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -2888,6 +2893,8 @@ MN_SKIP_PROCS = {"svchost.exe", "system", "chrome.exe", "msedge.exe", "brave.exe
                  "python.exe", "searchhost.exe", "onedrive.exe", "msmpeng.exe", "amdrsserv.exe"}
 MN_GAP_MS = 250.0              # un hueco de 250 ms sin paquetes en medio de la partida se siente como un corte
 MN_PAUSE_S = 5.0               # más de 5 s sin paquetes: pausa (menú, entre rounds), no se cuenta como corte
+MN_GAP_JOIN_S = 2.0            # huecos a menos de 2 s entre sí se cuentan como un solo corte (más largo)
+MN_SIDE_RATE = 20.0            # menos de 20 paquetes/s junto a otra conexión rápida: es una conexión aparte
 MN_DUP_MS = 1.0                # pktmon anota el mismo paquete en varias capas de la placa de red (a ~0.1 ms): se
                                # cuenta una sola llegada; así el ritmo y la variación son los reales del juego
 _RE_HMS = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})\.(\d{1,9})")
@@ -3462,6 +3469,9 @@ def match_net_grade(p_):
     elif p_["gaps_min"] >= 0.5:
         lvl = max(lvl, 1)
         why.append("algunos cortes (%.1f por minuto)" % p_["gaps_min"])
+    elif max(p_.get("gap_max", 0), p_.get("gap_long", 0)) >= 1000:
+        lvl = max(lvl, 1)
+        why.append("un corte largo (%.1f s)" % (max(p_.get("gap_max", 0), p_.get("gap_long", 0)) / 1000.0))
     if p_["jit_p95"] >= 40:
         lvl = max(lvl, 1)
         why.append("paquetes que llegan desparejos (±%.0f ms)" % p_["jit_p95"])
@@ -3483,10 +3493,23 @@ def match_net_in_play(p_, out_ranges=None):
         out.update(range(int(a) - 1, int(b) + 2))
     inp = [g for g in at if int(g[0]) not in out]
     p_["gaps_out"] = len(at) - len(inp)
-    p_["gaps"] = len(inp)
-    p_["gap_max"] = max((g[1] for g in inp), default=0.0)
-    p_["gaps_min"] = len(inp) / max((p_.get("play_s") or 0) / 60.0, 0.5)
-    p_["gap_times"] = [g[0] for g in inp]
+    # huecos seguidos (a menos de 2 s uno de otro) son UN corte que duró más, no varios cortes
+    eps = []
+    for t_, ms in inp:
+        if eps and t_ - eps[-1]["last"] < MN_GAP_JOIN_S:
+            e_ = eps[-1]
+            e_["last"] = t_
+            e_["dur"] = (t_ - e_["t"]) * 1000.0 + ms
+            e_["worst"] = max(e_["worst"], ms)
+            e_["n"] += 1
+        else:
+            eps.append({"t": t_, "last": t_, "dur": ms, "worst": ms, "n": 1})
+    p_["gaps"] = len(eps)
+    p_["gap_max"] = max((e_["worst"] for e_ in eps), default=0.0)
+    p_["gap_long"] = max((e_["dur"] for e_ in eps if e_["n"] > 1), default=0.0)
+    p_["gaps_min"] = len(eps) / max((p_.get("play_s") or 0) / 60.0, 0.5)
+    p_["gap_times"] = [e_["t"] for e_ in eps]
+    p_["gap_eps"] = eps
     return p_
 
 
@@ -3508,10 +3531,23 @@ def match_net_lines(mn, inet=None, out_ranges=None):
             msg = "Packet Monitor respondió en un formato que el programa todavía no reconoce (se guardó una muestra)"
         F.append((INFO, "Conexión de la partida", msg + ".", ""))
         return F
-    for i, p_ in enumerate(peers[:3]):
+    main_rate = max((x.get("rate") or 0) for x in peers)
+    main_n = sum(1 for x in peers[:3] if not ((x.get("rate") or 0) < MN_SIDE_RATE and main_rate >= 2 * MN_SIDE_RATE))
+    k_ = 0
+    for p_ in peers[:3]:
+        g = p_.get("geo") or {}
+        if (p_.get("rate") or 0) < MN_SIDE_RATE and main_rate >= 2 * MN_SIDE_RATE:
+            # chat de voz, estadísticas, etc.: manda poco y a los saltos a propósito; calificarlo confunde
+            where = ", ".join(x for x in (g.get("city"), g.get("country")) if x)
+            F.append((INFO, "Otra conexión del juego",
+                      "%s:%d%s — unos %.0f paquetes por segundo, aparte de la partida (suele ser el chat de voz o datos "
+                      "del juego). No se califica: esas conexiones mandan poco y a los saltos a propósito." % (
+                          p_["ip"], p_["port"], (" en " + where) if where else "", p_.get("rate") or 0), ""))
+            continue
+        k_ += 1
+        i = k_ - 1
         p_ = match_net_in_play(p_, out_ranges)
         lvl, word, why = match_net_grade(p_)
-        g = p_.get("geo") or {}
         who = "servidor o relay" if g.get("server") else ("rival (conexión directa)" if g else "rival o servidor")
         where = ", ".join(x for x in (g.get("city"), g.get("country")) if x)
         isp = g.get("isp") or ""
@@ -3520,12 +3556,15 @@ def match_net_lines(mn, inet=None, out_ranges=None):
                     ("no responde pings (muchos servidores de juegos los bloquean)" if g.get("server")
                      else "su router no responde pings (normal en muchas casas)"))
         if p_["gaps"]:
-            cut_txt = "%d corte(s) de más de %.0f ms %s (el peor %.0f ms), %.1f por minuto" % (
+            cut_txt = "%d corte(s) de más de %.0f ms %s (el peor %s), %.1f por minuto" % (
                 p_["gaps"], MN_GAP_MS, "en plena partida" if "gap_at" in p_ else "(pueden incluir cargas o menús)",
-                p_["gap_max"], p_["gaps_min"])
-            if p_.get("gap_times"):
-                cut_txt += " (%s%s)" % (", ".join(_hms(t_) for t_ in p_["gap_times"][:8]),
-                                        " y más" if len(p_["gap_times"]) > 8 else "")
+                ("%.1f s" % (p_["gap_max"] / 1000.0)) if p_["gap_max"] >= 1000 else "%.0f ms" % p_["gap_max"],
+                p_["gaps_min"])
+            if p_.get("gap_eps"):
+                cut_txt += " (%s%s)" % (", ".join(
+                    _hms(e_["t"]) + ((": %.1f s con paquetes muy espaciados, cada ~%.1f s" % (
+                        e_["dur"] / 1000.0, e_["dur"] / 1000.0 / e_["n"])) if e_["n"] > 1 else "")
+                    for e_ in p_["gap_eps"][:8]), " y más" if len(p_["gap_eps"]) > 8 else "")
         else:
             cut_txt = "sin cortes de más de %.0f ms en plena partida" % MN_GAP_MS
         if p_.get("gaps_out"):
@@ -3543,8 +3582,12 @@ def match_net_lines(mn, inet=None, out_ranges=None):
                 act = "Tu línea anduvo bien: la demora es la distancia o la ruta hasta ese rival/servidor."
             else:
                 act = "Tu línea anduvo bien: los cortes vienen de la conexión del otro lado o de la ruta."
+                if p_["gaps"] == 1 and p_.get("gap_eps"):
+                    act = ("Fue un solo corte, a las %s: si a esa hora moriste, reapareciste o cambió la escena, es "
+                           "normal (el servidor manda menos datos ahí). Si se repite en plena acción, viene del otro "
+                           "lado o de la ruta; tu línea anduvo bien." % _hms(p_["gap_eps"][0]["t"]))
         F.append(({"ok": OK, "warn": WARN, "bad": WARN}[lvl],
-                  "Conexión de la partida%s: %s" % ((" %d" % (i + 1)) if len(peers) > 1 else "", word), det, act))
+                  "Conexión de la partida%s: %s" % ((" %d" % (i + 1)) if main_n > 1 else "", word), det, act))
     return F
 
 
@@ -5856,14 +5899,23 @@ def fps_recommendations(fp, sysinfo=None):
         ev = []
     ev_cpu = sum(1 for e in ev if e["cause"] in ("cpu", "nogpu"))
     ev_gpu = sum(1 for e in ev if e["cause"] == "gpu")
+    # una o dos caídas de un segundo no alcanzan para pedir cambios de ajustes (es una anécdota, no un patrón)
+    cpu_secs = sum((e.get("end") or 0) - (e.get("start") or 0) + 1 for e in ev if e["cause"] in ("cpu", "nogpu"))
+    cpu_pattern = ev_cpu >= 3 or cpu_secs >= 5
+    gpu_mostly = sh.get("gpu", 0) > cpu_like
     tgt = fp.get("target", 165)
     vend = gpu_vendor(sysinfo)
     vrr = VRR_TXT.get(vend, "FreeSync / G-SYNC (VRR)")
     ups = UPSCALE_TXT.get(vend, "escalado (FSR, DLSS o XeSS según tu placa) en calidad")
-    if ev and ev_cpu >= max(1, 0.6 * len(ev)):
-        R.append("Las caídas son mayormente del procesador: bajá en el juego los ajustes que cargan el CPU "
-                 "(efectos, física/destrucción, detalle y distancia de objetos, cantidad de multitudes) y medí de nuevo. "
-                 "Bajar la resolución o los gráficos de la GPU casi no ayuda en esas caídas.")
+    if ev and ev_cpu >= max(1, 0.6 * len(ev)) and cpu_pattern:
+        if gpu_mostly:
+            R.append("Las caídas fueron mayormente del procesador, aunque el resto del tiempo limita la GPU: para esas "
+                     "caídas ayudan los ajustes del juego que cargan el CPU (efectos, física/destrucción, detalle y "
+                     "distancia de objetos, multitudes); para subir los FPS en general, los gráficos.")
+        else:
+            R.append("Las caídas son mayormente del procesador: bajá en el juego los ajustes que cargan el CPU "
+                     "(efectos, física/destrucción, detalle y distancia de objetos, cantidad de multitudes) y medí de "
+                     "nuevo. Bajar la resolución o los gráficos de la GPU casi no ayuda en esas caídas.")
         R.append("Cerrá programas de fondo pesados y los overlays que no uses (grabación, navegadores con video).")
         pi = platform_info(sysinfo)
         if pi["laptop"]:
@@ -5882,7 +5934,8 @@ def fps_recommendations(fp, sysinfo=None):
     if sh.get("gpu", 0) >= 60 and fp.get("below_target_pct", 0) > 30 and not (hz and fp.get("avg_fps", 0) > hz):
         R.append("La GPU limita la mayor parte del tiempo y no llegás al objetivo: los ajustes gráficos y el escalado son "
                  "la palanca principal, no el BIOS.")
-    if (cpu_like >= 40 or (cpu_like >= 30 and cpu_like >= sh.get("gpu", 0))) and bajo >= 10 and not (ev and ev_cpu >= max(1, 0.6 * len(ev))):
+    if (cpu_like >= 40 or (cpu_like >= 30 and cpu_like >= sh.get("gpu", 0))) and bajo >= 10 and not (
+            ev and ev_cpu >= max(1, 0.6 * len(ev)) and cpu_pattern):
         R.append("Una parte importante de los cuadros está limitada por el CPU; los ajustes del juego que cargan el procesador "
                  "influyen más que los gráficos.")
     if sh.get("tope", 0) >= 20 and hz and abs(tgt - hz) <= 3 and fp.get("avg_fps", 0) >= 0.95 * hz:
