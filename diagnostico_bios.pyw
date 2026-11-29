@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.48.2 Arreglo: el panel mostraba RDR2 como "sin medir" aunque lo habías medido, porque el .exe (RDR2.exe) no se
+         llama como el juego en Steam (Red Dead Redemption 2). Ahora se reconoce por los .exe de la carpeta del juego,
+         y si lo último que jugaste en Steam es la partida medida, el panel muestra la medición (con modo juego y su
+         informe).
   1.48.1 La versión del driver de video se muestra como la conoce la gente: en AMD "Adrenalin 26.11.2" (además del
          número interno de Windows 32.0.32029.2010) y en NVIDIA "566.36". El aviso de "driver viejo" en AMD usa la
          fecha de la versión de Adrenalin, porque a veces el driver nuevo trae una fecha vieja.
@@ -319,7 +323,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.48.1"
+VERSION = "1.48.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -6305,6 +6309,32 @@ def steam_app_info(libs, appid):
     return None, None
 
 
+def steam_app_exes(libs, inst):
+    """Nombres de los .exe (en minúsculas) de la carpeta del juego y de sus subcarpetas directas. Sirve para
+    reconocer un juego medido aunque el .exe no se llame como el juego (Red Dead Redemption 2 → RDR2.exe)."""
+    out = []
+    if not inst:
+        return out
+    for lib in libs:
+        base = os.path.join(lib, "common", inst)
+        if not os.path.isdir(base):
+            continue
+        try:
+            for en in os.scandir(base):
+                if en.is_file() and en.name.lower().endswith(".exe"):
+                    out.append(en.name.lower())
+                elif en.is_dir():
+                    try:
+                        out += [x.name.lower() for x in os.scandir(en.path)
+                                if x.is_file() and x.name.lower().endswith(".exe")]
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        break
+    return out[:40]
+
+
 def steam_recent(n=5):
     """Los últimos juegos de Steam abiertos: [{"appid", "name", "dir", "last", "mins", "running"}], el más nuevo
     primero. Lee localconfig.vdf solo si cambió desde la última vez (se guarda en memoria). [] sin Steam."""
@@ -6342,7 +6372,8 @@ def steam_recent(n=5):
             name, inst = steam_app_info(libs, appid)
             if not name or STEAM_NOT_GAMES.search(name):
                 continue
-            res.append({"appid": appid, "name": name, "dir": inst or "", "last": v_["last"], "mins": v_.get("mins") or 0})
+            res.append({"appid": appid, "name": name, "dir": inst or "", "last": v_["last"], "mins": v_.get("mins") or 0,
+                        "exes": steam_app_exes(libs, inst)})
             if len(res) >= n:
                 break
         _STEAM_CACHE.clear()
@@ -6356,6 +6387,8 @@ def _norm_game(s_):
 
 def steam_matches_session(app, game_exe):
     """¿Este juego de Steam es el mismo que el .exe medido? (por nombre o carpeta). Lógica pura."""
+    if game_exe and game_exe.lower() in (app.get("exes") or ()):
+        return True
     g = _norm_game(game_label(game_exe))
     if len(g) < 3:
         return False
@@ -14259,7 +14292,10 @@ def build_ui():
         cands = []
         st_ = STEAM_UI.get("st") or []
         if st_:
-            cands.append(dict(st_[0], src="steam", match=STEAM_UI.get("match")))
+            m0 = STEAM_UI.get("match")
+            if m0 and sd_ and os.path.normcase(m0[0]) == os.path.normcase(sd_):
+                return None               # lo último de Steam es justo la partida medida: se muestra la medición
+            cands.append(dict(st_[0], src="steam", match=m0))
         cands += STEAM_UI.get("pf") or []
         if not cands or S.get("pm") is not None:         # midiendo ahora: se muestra lo de siempre
             return None
