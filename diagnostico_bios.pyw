@@ -14,6 +14,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.48.0 Revisado con una partida de RDR2 de 4 horas: si la memoria de video arrancó con margen y se fue llenando con
+         las horas, el informe lo dice (con cuánto empezó y terminó) y recomienda reiniciar el juego cada 1-2 horas o
+         bajar texturas un nivel. Un tramo largo de trabas seguidas se muestra con su horario de inicio a fin y cuánto
+         duró. Las capturas de cuadros de sesiones viejas se comprimen solas al terminar una medición (ocupan unas 10
+         veces menos; la última queda sin comprimir para poder reanalizarla).
   1.47.2 Arreglo (encontrado con el primer reporte por mail): el aviso de versión nueva intentaba actualizar el panel
          ya cerrado y anotaba un error en error_log.txt. Los reportes ahora llevan solo avisos y errores, no las
          notas de "inicio del programa".
@@ -311,7 +316,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.47.2"
+VERSION = "1.48.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1019,6 +1024,14 @@ def report_mailto_url(subject, body, limit=REPORT_MAILTO_MAX):
     return _fit_url(lambda b_: "mailto:%s?subject=%s&body=%s" % (REPORT_EMAIL, quote(subject[:120], safe=""),
                                                                  quote(b_, safe="")), body, limit,
                     "\n\n(Reporte recortado: el completo quedó copiado, pegalo acá abajo con Ctrl+V.)\n")
+
+
+def ep_when(e_):
+    """Hora de una traba; si fue un tramo largo de trabas seguidas, "desde–hasta (N min)"."""
+    d_ = (e_.get("end") or e_["start"]) - e_["start"]
+    if d_ >= 60:
+        return "%s–%s (%s con trabas seguidas)" % (_hms(e_["start"]), _hms(e_["end"]), fmt_dur(d_))
+    return _hms(e_["start"])
 
 
 def _thread_excepthook(args):
@@ -5380,7 +5393,8 @@ def analyze_system_play(fp, meta):
     vr = [r[6] for r in rows if r[6] is not None]
     vtot = meta.get("vram_total_mb")
     if vr:
-        sp.update(vram_max_mb=max(vr), vram_avg_mb=sum(vr) / len(vr), vram_total_mb=vtot)
+        sp.update(vram_max_mb=max(vr), vram_avg_mb=sum(vr) / len(vr), vram_total_mb=vtot,
+                  vram_start_mb=max(vr[:600]), vram_minutes=len(vr) / 60.0)   # primeros ~10 min
         if vtot:
             sp["vram_pct_max"] = 100.0 * max(vr) / vtot
     gm = [g for g in (meta.get("game_mem") or []) if (g[1] or "").lower() == game.lower()]
@@ -5826,9 +5840,19 @@ def sysplay_findings(fp):
     if sp.get("vram_max_mb"):
         if sp.get("vram_total_mb"):
             sev = WARN if sp["vram_pct_max"] >= 95 else OK
-            F.append((sev, "Memoria de video durante el juego", "Usada hasta %.1f de %.1f GB (%.0f %%)." % (
-                gb(sp["vram_max_mb"]), gb(sp["vram_total_mb"]), sp["vram_pct_max"]),
-                "Se llenó: bajá la calidad de texturas o la resolución." if sev == WARN else ""))
+            vs_ = sp.get("vram_start_mb")
+            grew = (sev == WARN and vs_ and vs_ < 0.75 * sp["vram_total_mb"] and (sp.get("vram_minutes") or 0) >= 60)
+            if grew:          # arrancó con margen y se fue llenando con las horas
+                F.append((sev, "Memoria de video durante el juego",
+                          "Se fue llenando con las horas: empezó en %.1f GB y llegó a %.1f de %.1f GB (%.0f %%) en %s." % (
+                              gb(vs_), gb(sp["vram_max_mb"]), gb(sp["vram_total_mb"]), sp["vram_pct_max"],
+                              fmt_dur(sp["vram_minutes"] * 60)),
+                          "En sesiones largas, cerrá y abrí el juego cada 1 o 2 horas (eso la vacía). Bajar la calidad de "
+                          "texturas un nivel deja margen para que no se llene."))
+            else:
+                F.append((sev, "Memoria de video durante el juego", "Usada hasta %.1f de %.1f GB (%.0f %%)." % (
+                    gb(sp["vram_max_mb"]), gb(sp["vram_total_mb"]), sp["vram_pct_max"]),
+                    "Se llenó: bajá la calidad de texturas o la resolución." if sev == WARN else ""))
         else:
             F.append((INFO, "Memoria de video durante el juego", "Usada hasta %.1f GB." % gb(sp["vram_max_mb"]), ""))
     if sp.get("pgr_lowram_p95") is not None and sp["pgr_lowram_p95"] >= PAGING_HIGH:
@@ -6078,7 +6102,13 @@ def fps_recommendations(fp, sysinfo=None):
     if (spl.get("ram_pct_max") or 0) >= 90 or cc.get("ram") or (spl.get("pgr_lowram_p95") or 0) >= PAGING_HIGH:
         R.append("La RAM llegó al %.0f %%: cerrá navegador, Discord y otros programas mientras jugás." % (spl.get("ram_pct_max") or 0))
     if (spl.get("vram_pct_max") or 0) >= 95:
-        R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
+        vs_, vt_ = spl.get("vram_start_mb"), spl.get("vram_total_mb")
+        if vs_ and vt_ and vs_ < 0.75 * vt_ and (spl.get("vram_minutes") or 0) >= 60:
+            R.append("La memoria de video se fue llenando con las horas (empezó en %.0f %% y llegó al %.0f %%), y cuando "
+                     "se llenó aparecieron trabas: en sesiones largas cerrá y abrí el juego cada 1 o 2 horas, o bajá las "
+                     "texturas un nivel para dejar margen." % (100.0 * vs_ / vt_, spl["vram_pct_max"]))
+        else:
+            R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
     if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not (
             rate_after >= 1.0 and spike_summary(fp)[1] == "juego"):
         R.append("Las trabas que se notan pasaron con el disco y la memoria tranquilos: no es el SSD ni la RAM; suele ser "
@@ -8532,6 +8562,60 @@ def gm_compare_text(c):
             "(%d con / %d sin)." % (verdict, a["trabas10"], b["trabas10"], a["low1"], b["low1"], a["n"], b["n"]))
 
 
+def compress_old_captures(keep_dir=None, root=None):
+    """Comprime (gzip) los cuadros_*.csv de las sesiones viejas: ocupan mucho (una partida de 4 horas, unos 400 MB) y
+    solo hacen falta para reanalizar la última. Queda cuadros_*.csv.gz (~10 veces más chico), que se puede abrir o
+    mandar. Escribe a .tmp, verifica y recién ahí borra el original. Devuelve (archivos, bytes ahorrados)."""
+    import gzip
+    root = root or session_root()
+    n_, saved = 0, 0
+    if not root or not os.path.isdir(root):
+        return n_, saved
+    keep = os.path.normcase(os.path.abspath(keep_dir)) if keep_dir else None
+    for d in os.listdir(root):
+        sd = os.path.join(root, d)
+        if not os.path.isdir(sd) or (keep and os.path.normcase(os.path.abspath(sd)) == keep):
+            continue
+        for f in os.listdir(sd):
+            src = os.path.join(sd, f)
+            if f.endswith(".csv.gz.tmp"):                    # quedó a medias (se cerró el programa): se descarta
+                try:
+                    os.remove(src)
+                except OSError:
+                    pass
+                continue
+            if not (f.startswith("cuadros_") and f.endswith(".csv")):
+                continue
+            dst = src + ".gz"
+            tmp = dst + ".tmp"
+            try:
+                size = os.path.getsize(src)
+                with open(src, "rb") as fi, gzip.open(tmp, "wb", compresslevel=5) as fo:
+                    shutil.copyfileobj(fi, fo, 1 << 20)
+                with gzip.open(tmp, "rb") as fz:                 # verificación: se lee entero y mide lo mismo
+                    total = 0
+                    while True:
+                        b_ = fz.read(1 << 20)
+                        if not b_:
+                            break
+                        total += len(b_)
+                if total != size:
+                    raise IOError("la copia comprimida no coincide (%d de %d bytes)" % (total, size))
+                os.replace(tmp, dst)
+                saved += size - os.path.getsize(dst)
+                os.remove(src)
+                n_ += 1
+            except Exception:
+                log_event("WARN", "No se pudo comprimir una captura vieja", sys.exc_info(), context=src)
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+    if n_:
+        log_event("INFO", "Capturas viejas comprimidas: %d (se liberaron %.0f MB)" % (n_, saved / 1048576.0))
+    return n_, saved
+
+
 def save_session(sdir, fp, extra_files=()):
     """Guarda el resumen de la sesión y mueve a la carpeta los archivos de la captura."""
     summ = {k: fp.get(k) for k in SUMMARY_KEYS}
@@ -8830,7 +8914,7 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
                   "<th>Qué pasaba</th></tr>%s</table>"
                   % (('<p>De las que se notan: %s.</p>' % E(sm_h)) if sm_h else "",
                      "".join("<tr><td>%s</td><td>%.0f ms</td><td>%d</td><td>%s</td><td title=\"%s\">%s</td><td>%s</td></tr>" % (
-                      _hms(e_["start"]), e_["worst"], e_["n"], "Sí" if e_["notable"] else "Apenas",
+                      E(ep_when(e_)), e_["worst"], e_["n"], "Sí" if e_["notable"] else "Apenas",
                       E(e_.get("who_txt") or ""), E(WHO_SHORT.get(e_.get("who"), "—")),
                       E(e_.get("ctx_txt") or SPIKE_SHORT.get(e_["cause"], "Traba del juego (datos/sombreadores)")))
                       for e_ in eps[:12])))
@@ -9058,7 +9142,7 @@ def fps_report_lines(fp):
         L.append("  De las que se notan: %s." % sm_)
     for e_ in sorted(eps, key=lambda e_: e_["start"])[:40]:
         L.append("  %s | peor %.0f ms | %d cuadro(s) lento(s) | %s | %s%s" % (
-            _hms(e_["start"]), e_["worst"], e_["n"], "se nota" if e_["notable"] else "apenas",
+            ep_when(e_), e_["worst"], e_["n"], "se nota" if e_["notable"] else "apenas",
             e_.get("ctx_txt") or SPIKE_TXT.get(e_["cause"], SPIKE_DEFAULT),
             (" | " + e_["who_txt"]) if e_.get("who_txt") else ""))
     if len(eps) > 40:
@@ -12860,6 +12944,8 @@ def build_ui():
                             S["session_dir"] = sdir
                             S["fps"]["_icon"] = ensure_game_icon(game, (pm.game_paths or {}).get(game), sdir)
                             q.put(("log", "Sesión guardada en: %s" % sdir))
+                            threading.Thread(target=compress_old_captures, args=(sdir,), name="comprimir_capturas",
+                                             daemon=True).start()
                         except Exception:
                             log_event("ERROR", "No se pudo guardar la carpeta de la sesión", sys.exc_info())
                 except Exception as e:
