@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.45.0 Cabecera nueva (ventana y panel): "Diagnóstico" en blanco y, debajo y chiquito en celeste, "PC" y "JUEGOS";
+         en la ventana sigue abajo "RENDIMIENTO · ESTABILIDAD · SENSORES". Menos colores en el título.
   1.44.2 Probar la red: tocar de nuevo la fila "Red" mientras prueba cancela el test (corta las descargas de prueba y
          deja el resultado anterior).
   1.44.1 Probar la red: un solo ping perdido en una fase (1 de 40) ya no baja la nota a "Regular": es un paquete suelto
@@ -287,7 +289,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.44.2"
+VERSION = "1.45.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -9661,6 +9663,26 @@ def build_ui():
     root.columnconfigure(0, weight=1)
     root.rowconfigure(6, weight=1)
 
+    def title_block(parent, bg_, big, small):
+        """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC' bajo 'Diag' y 'JUEGOS' desde la 'n'."""
+        import tkinter.font as tkfont
+        box = tk.Frame(parent, bg=bg_)
+        tk.Label(box, text="Diagnóstico", bg=bg_, fg="#ffffff", font=(base_font, big, "bold"), bd=0, padx=0,
+                 pady=0).pack(anchor="w")
+        cyan = DARK["neon"] if DK else "#9fe3ff"
+        sf = (base_font, small, "bold")
+        try:
+            gap = (tkfont.Font(root=root, family=base_font, size=big, weight="bold").measure("Diag") -
+                   tkfont.Font(root=root, family=base_font, size=small, weight="bold").measure("PC"))
+        except Exception:
+            gap = px(20)
+        sub = tk.Frame(box, bg=bg_)
+        sub.pack(anchor="w")
+        tk.Label(sub, text="PC", bg=bg_, fg=cyan, font=sf, bd=0, padx=0, pady=0).pack(side="left")
+        tk.Label(sub, text="JUEGOS", bg=bg_, fg=cyan, font=sf, bd=0, padx=0, pady=0).pack(side="left",
+                                                                                         padx=(max(px(6), gap), 0))
+        return box
+
     head = ttk.Frame(root, style="Head.TFrame", padding=(px(14), px(10)))
     head.grid(row=0, column=0, sticky="ew", pady=(px(0), px(8)))
     head.columnconfigure(1, weight=1)
@@ -9668,13 +9690,10 @@ def build_ui():
     logo_img = LOGO.get("i96" if UI_SCALE >= 1.5 else "i48")
     if logo_img:
         tk.Label(head, image=logo_img, bg=hb_, bd=0).grid(row=0, column=0, rowspan=3, sticky="nw", padx=(px(0), px(12)))
-    tfr = tk.Frame(head, bg=hb_)
+    tfr = title_block(head, hb_, 17, 8)
     tfr.grid(row=0, column=1, sticky="w")
-    tk.Label(tfr, text="Diagnóstico", bg=hb_, fg="#ffffff", font=(base_font, 17, "bold"), bd=0).pack(side="left")
-    tk.Label(tfr, text=" de PC y juegos", bg=hb_, fg=DARK["neon"] if DK else "#9fe3ff",
-             font=(base_font, 17, "bold"), bd=0).pack(side="left")
     tk.Label(head, text="RENDIMIENTO  ·  ESTABILIDAD  ·  SENSORES", bg=hb_, fg="#5fb8c8" if DK else UI_ACCENT_SUB,
-             font=(base_font, 8, "bold"), bd=0).grid(row=1, column=1, sticky="w")
+             font=(base_font, 8, "bold"), bd=0).grid(row=1, column=1, sticky="w", pady=(px(4), 0))
     ver_lbl = tk.Label(head, text="v" + VERSION, bg=hb_, fg=DARK["muted"] if DK else UI_ACCENT_SUB, font=(base_font, 9),
                        padx=px(8), pady=px(1), highlightthickness=1, cursor="hand2",
                        highlightbackground=DARK["border"] if DK else "#5a7fb3")
@@ -13423,9 +13442,7 @@ def build_ui():
         hd.pack(fill="x")
         if LOGO.get("i32"):
             tk.Label(hd, image=LOGO["i32"], bg=FC["head"], bd=0).pack(side="left", padx=(px(0), px(9)))
-        tk.Label(hd, text="Diagnóstico", bg=FC["head"], fg="#ffffff", font=(base_font, 11, "bold")).pack(side="left")
-        tk.Label(hd, text=" de PC y juegos", bg=FC["head"], fg=DARK["neon"] if DK else "#9fe3ff",
-                 font=(base_font, 11, "bold")).pack(side="left")
+        title_block(hd, FC["head"], 11, 7).pack(side="left")
         x_ = tk.Label(hd, bg=FC["head"], image=I("x", 16, "#c9d1e0"), cursor="hand2")
         x_.pack(side="right")
         x_.bind("<Button-1>", fly_close)
