@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.39.2 Flechita de "Medir un juego" más grande y marcada, con su propia zona separada por una línea (como la de
+         Refrescar PC); el panel es un poco más ancho para que el texto entre completo y quede alineado con los demás.
   1.39.1 La flechita de "Medir un juego" en el panel de la bandeja se veía y desaparecía: ahora es una parte fija del
          botón. En el menú de opciones, los interruptores se deslizan suave en vez de redibujar todo el menú.
   1.39.0 Conexión de la partida: con quién (rival o servidor) se conecta el juego, en qué país y proveedor, el ping, los
@@ -254,7 +256,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.39.1"
+VERSION = "1.39.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -6378,12 +6380,26 @@ def _icon_weights(n_src, n_dst):
 
 
 ICON_ROTATED = {"chevron-down": "chevron-right"}       # mismo dibujo girado 90° (sin sumar otra máscara)
+ICON_BOLD = {"chevron-down-bold": "chevron-down"}      # mismo dibujo con el trazo más grueso
 
 
 def icon_alpha(name, size):
     """Transparencia del ícono (bytes size×size, 0-255), reducida desde la máscara de 64×64. Lógica pura."""
     key = (name, size)
     if key in _ICON_ALPHA:
+        return _ICON_ALPHA[key]
+    if name in ICON_BOLD:
+        a = icon_alpha(ICON_BOLD[name], size)
+        out = bytearray(size * size)
+        for y in range(size):
+            for x in range(size):
+                m_ = a[y * size + x]
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    X, Y = x + dx, y + dy
+                    if 0 <= X < size and 0 <= Y < size:
+                        m_ = max(m_, int(a[Y * size + X] * 0.85))
+                out[y * size + x] = m_
+        _ICON_ALPHA[key] = bytes(out)
         return _ICON_ALPHA[key]
     if name in ICON_ROTATED:
         a = icon_alpha(ICON_ROTATED[name], size)
@@ -9334,7 +9350,7 @@ def build_ui():
                 # flechita a la derecha (como en Refrescar PC): abre las opciones; el resto de la tarjeta, la acción
                 mf = tk.Frame(s, bg=CARD_BG, cursor="hand2")
                 tk.Frame(mf, bg=CARD_LINE, width=1).pack(side="left", fill="y", pady=px(8))
-                ml = tk.Label(mf, bg=CARD_BG, image=I("chevron-down", 16, CARD_MUT), padx=px(9), cursor="hand2")
+                ml = tk.Label(mf, bg=CARD_BG, image=I("chevron-down-bold", 18, CARD_FG), padx=px(10), cursor="hand2")
                 ml.pack(side="left", fill="y")
                 s._more, s._more_parts, s._more_fn = mf, (mf, ml), more
                 for w__ in s._more_parts:
@@ -12862,7 +12878,7 @@ def build_ui():
             win.attributes("-topmost", True)
         except Exception:
             pass
-        W_ = px(340)
+        W_ = px(368)
         body = tk.Frame(win, bg=FC["bg"])
         body.pack(fill="both", expand=True, padx=1, pady=1)
         hd = tk.Frame(body, bg=FC["head"], padx=px(12), pady=px(9))
@@ -12960,10 +12976,14 @@ def build_ui():
                 b__ = fly_btn(gfr, t_, c_fn, ic_, keep=keep_)
                 b__.configure(highlightthickness=0)
                 b__.pack(side="left", fill="both", expand=True)
-                ar_ = tk.Label(gfr, bg=FC["surf"], image=I("chevron-down", 14, FC["mut"]), cursor="hand2",
-                               padx=px(7))
-                ar_.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
-                fly_hover([ar_], FC["surf"], FC["hover"])
+                ar_ = tk.Frame(gfr, bg=FC["surf"], cursor="hand2")          # zona propia: línea + flecha
+                tk.Frame(ar_, bg=FC["line"], width=1).pack(side="left", fill="y", pady=px(6))
+                arl = tk.Label(ar_, bg=FC["surf"], image=I("chevron-down-bold", 16, FC["fg"]), cursor="hand2",
+                               width=px(26))
+                arl.pack(side="left", fill="y")
+                for w__ in (ar_, arl):
+                    w__.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
+                fly_hover([ar_, arl], FC["surf"], FC["hover"])
                 FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, ar_, None
                 gfr.grid(row=0, column=0, sticky="ew", padx=(0, px(4)), pady=(0, 0))
                 fly_game_refresh()
@@ -13289,7 +13309,7 @@ def build_ui():
             if ar_ is not None and FLY.get("game_more_on") != show_:      # solo si cambió (nada de redibujar seguido)
                 FLY["game_more_on"] = show_
                 if show_:
-                    ar_.pack(side="right", fill="y")
+                    ar_.pack(side="right", fill="y", before=gb_)       # primero la flecha: siempre tiene su lugar
                 else:
                     ar_.pack_forget()
             if gb_.cget("text") != gt_:
