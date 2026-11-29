@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/promo.gif" width="300" alt="Video corto: el programa mide una partida y dice qué causó cada traba"></p>
 
-<p align="center"><a href="../../releases/latest"><b>⬇ Descargar gratis (última versión)</b></a> · <a href="docs/promo.mp4">Ver el video con sonido</a></p>
+<p align="center"><a href="../../releases/latest"><b>⬇ Descargar gratis (última versión)</b></a> · <a href="https://vildoza-art.github.io/diagnostico-pc/">Página del programa</a> · <a href="docs/promo.mp4">Video con sonido</a></p>
 
 Programa para Windows 10 y 11 que mide el rendimiento de los juegos (FPS, caídas y tirones, y qué los causa), revisa la estabilidad de la PC (errores de hardware, reinicios, RAM) y trae un PC Manager con limpieza, programas de inicio, "Refrescar PC" y test de red para jugar online.
 
