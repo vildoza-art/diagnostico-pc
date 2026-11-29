@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.44.2 Probar la red: tocar de nuevo la fila "Red" mientras prueba cancela el test (corta las descargas de prueba y
+         deja el resultado anterior).
   1.44.1 Probar la red: un solo ping perdido en una fase (1 de 40) ya no baja la nota a "Regular": es un paquete suelto
          que le pasa a cualquier conexión. Desde 2 perdidos cuenta (2-3 regular, 4 o más malo).
   1.44.0 La fila "Red" del panel muestra por dónde sale tu PC a internet: el ícono de cable de Windows, o el de Wi-Fi
@@ -285,7 +287,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.44.1"
+VERSION = "1.44.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -13883,7 +13885,7 @@ def build_ui():
         FLY["geo"] = (W_, H_, x_, max(0, y_))
 
     # ---- test de red rápido (desde el panel)
-    NET = {"busy": False, "last": None, "prog": None, "note": ""}
+    NET = {"busy": False, "last": None, "prog": None, "note": "", "cancel": None}
 
     NET_SHORT = {"Excelente para jugar": "Excelente", "Bien para jugar": "Bien", "Regular": "Regular",
                  "Mal para jugar online": "Mal", "Sin internet": "Sin internet"}
@@ -13951,9 +13953,14 @@ def build_ui():
                                after=N["link"] if N["link"].winfo_manager() else N["title"])
             if NET["busy"]:
                 N["ic"].configure(image=I(nic_name, 18, FC["acc"]))
-                pill("Probando…", "run")
                 N["ping"].configure(text="")
-                N["sub"].configure(text="30 segundos. Podés cerrar el panel: te aviso al terminar.", fg=FC["mut"])
+                if NET.get("cancel") is not None and NET["cancel"].is_set():
+                    pill("Cancelando…", "run")
+                    N["sub"].configure(text="Cortando las descargas de prueba…", fg=FC["mut"])
+                else:
+                    pill("Probando…", "run")
+                    N["sub"].configure(text="30 s · tocá de nuevo para cancelar (o cerrá el panel: te aviso al "
+                                            "terminar)", fg=FC["mut"])
             elif NET["note"]:
                 N["ic"].configure(image=I(nic_name, 18, LVL_COL["warn"]))
                 pill("", "warn")
@@ -14001,20 +14008,27 @@ def build_ui():
             log_event("WARN", "No se pudo actualizar el aviso de versión nueva", sys.exc_info())
 
     def net_start():
-        if NET["busy"]:
+        if NET["busy"]:                              # tocar de nuevo mientras prueba: cancela
+            c_ = NET.get("cancel")
+            if c_ is not None and not c_.is_set():
+                c_.set()
+                net_row_update()
             return
         if S["pm"] is not None:
             NET["note"] = "Terminá la medición del juego antes de probar la red."
             net_row_update()
             return
-        NET.update(busy=True, note="", prog=(0, 3 * NETTEST_PHASE_S, "ping sin carga"))
+        cev = threading.Event()
+        NET.update(busy=True, note="", prog=(0, 3 * NETTEST_PHASE_S, "ping sin carga"), cancel=cev)
         net_row_update()
         say("» Probando la red (30 s: sin carga, descargando y subiendo)...")
 
         def work():
             try:
-                r = net_quick_test(None, lambda d, n, lb: q.put(("net_prog", d, n, lb)))
+                r = net_quick_test(cev, lambda d, n, lb: q.put(("net_prog", d, n, lb)))
                 q.put(("net_done", r))
+            except Cancelled:
+                q.put(("net_done", "cancel"))
             except Exception:
                 log_event("ERROR", "Falló el test de red", sys.exc_info())
                 q.put(("net_done", None))
@@ -14024,7 +14038,10 @@ def build_ui():
     def net_done(r):
         NET["busy"] = False
         NET["prog"] = None
-        if r is None:
+        NET["cancel"] = None
+        if r == "cancel":                            # queda lo que había antes (el último resultado, si hubo)
+            say("Test de red cancelado.")
+        elif r is None:
             NET["note"] = "No se pudo hacer el test de red (detalle en error_log.txt)."
             say(NET["note"])
             tray_notify(NET["note"])
