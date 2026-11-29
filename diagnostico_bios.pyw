@@ -13,6 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.40.1 "Medir un juego": la flechita ya no parece apretada (mismo fondo que la tarjeta) y al pasar el mouse se ilumina
+         solo la parte que vas a tocar: la acción o la flechita (que además toma color).
   1.40.0 Cabecera más sobria: los componentes y los estados van todos en el mismo tono, con un ícono chico; el color
          queda solo para lo que pide atención (en ámbar). La flechita de "Medir un juego" en la ventana principal tiene
          otro tono y una línea entera, así se ve como un botón aparte. Si HWiNFO está abierto pero sin "memoria
@@ -261,7 +263,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.40.0"
+VERSION = "1.40.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -9377,60 +9379,80 @@ def build_ui():
             s._d.grid(row=1, column=1, sticky="new", padx=(0, px(10)), pady=(px(1), px(10)))
             s.columnconfigure(1, weight=1)
             s.rowconfigure(1, weight=1)
-            s._parts = (s, s._ic, s._t, s._d)
+            s._parts = (s, s._ic, s._t, s._d)          # zona de la acción
+            s._more_parts = ()                          # zona de la flechita (si hay)
+            s._hov = None                               # qué zona está iluminada: "main", "more" o None
             for w__ in s._parts:
-                w__.bind("<Enter>", s._enter, add="+")
-                w__.bind("<Leave>", s._leave, add="+")
+                w__.bind("<Enter>", s._track, add="+")
+                w__.bind("<Leave>", s._track, add="+")
                 w__.bind("<ButtonRelease-1>", s._click, add="+")
             s.bind("<Return>", lambda e: s.invoke())
             s.bind("<space>", lambda e: s.invoke())
             if more:
                 # flechita a la derecha (como en Refrescar PC): abre las opciones; el resto de la tarjeta, la acción
-                mf = tk.Frame(s, bg=CARD_SPLIT, cursor="hand2")       # botón aparte: otro tono y una línea entera
-                tk.Frame(mf, bg=CARD_LINE, width=1).pack(side="left", fill="y")
-                ml = tk.Label(mf, bg=CARD_SPLIT, image=I("chevron-down-bold", 18, CARD_FG), padx=px(10), cursor="hand2")
+                # botón aparte separado por una línea entera; se ilumina solo cuando el mouse está encima de él
+                mf = tk.Frame(s, bg=CARD_BG, cursor="hand2")
+                sep = tk.Frame(mf, bg=CARD_LINE, width=1)
+                sep.pack(side="left", fill="y")
+                ml = tk.Label(mf, bg=CARD_BG, image=I("chevron-down-bold", 18, CARD_MUT), padx=px(10), cursor="hand2")
                 ml.pack(side="left", fill="y")
-                s._more, s._more_parts, s._more_fn = mf, (mf, ml), more
+                s._more, s._more_parts, s._more_fn, s._more_lbl = mf, (mf, ml, sep), more, ml
                 for w__ in s._more_parts:
                     w__.bind("<ButtonRelease-1>", lambda e: s._more_click(), add="+")
-                    w__.bind("<Enter>", s._enter, add="+")
-                    w__.bind("<Leave>", s._leave, add="+")
-                s._parts = s._parts + (mf, ml)
+                    w__.bind("<Enter>", s._track, add="+")
+                    w__.bind("<Leave>", s._track, add="+")
             s._paint()
 
         def _more_click(s):
             if s._more is not None and s._more.winfo_ismapped():
                 s._more_fn(s._more)
 
-        def _inside(s):
+        def _zone(s):
+            """Dónde está el mouse: 'main' (la acción), 'more' (la flechita) o None (afuera)."""
             try:
                 w__ = s.winfo_containing(*s.winfo_pointerxy())
             except Exception:
-                return False
-            return w__ in s._parts
+                return None
+            if w__ in s._more_parts:
+                return "more"
+            if w__ in s._parts:
+                return "main"
+            return None
 
-        def _enter(s, _e=None):
-            if s._state != "normal" or s._over:
-                return
-            s._over = True
-            s.tk.call(s._w, "configure", "-highlightbackground", s._color)
-            for w__ in s._parts:
-                anim_bg(w__, CARD_HOVER)
+        def _inside(s):
+            return s._zone() == "main"
 
-        def _leave(s, _e=None):
-            if not s._over or s._inside():
+        def _track(s, _e=None):
+            """Ilumina solo la parte que está debajo del mouse (la acción o la flechita), con un fundido corto."""
+            z = s._zone() if s._state == "normal" else None
+            if z == s._hov:
                 return
-            s._over = False
-            s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
-            for w__ in s._parts:
-                anim_bg(w__, CARD_SPLIT if (s._more is not None and w__ in s._more_parts) else CARD_BG, 200)
+            old, s._hov = s._hov, z
+            s._over = z is not None
+            s.tk.call(s._w, "configure", "-highlightbackground", s._color if z else CARD_LINE)
+            if old == "main":
+                for w__ in s._parts:
+                    anim_bg(w__, CARD_BG, 160)
+            elif old == "more":
+                for w__ in s._more_parts[:2]:
+                    anim_bg(w__, CARD_BG, 160)
+                s._more_lbl.configure(image=I("chevron-down-bold", 18, CARD_MUT))
+            if z == "main":
+                for w__ in s._parts:
+                    anim_bg(w__, CARD_HOVER)
+            elif z == "more":
+                for w__ in s._more_parts[:2]:
+                    anim_bg(w__, CARD_HOVER)
+                s._more_lbl.configure(image=I("chevron-down-bold", 18, s._color))   # la flecha toma el color
+
+        _enter = _leave = _track
 
         def _click(s, _e=None):
             try:
                 w__ = s.winfo_containing(*s.winfo_pointerxy())
             except Exception:
                 w__ = None
-            if s._more is not None and w__ in s._more_parts:
+            if w__ in s._more_parts:
                 return                             # la flecha tiene su propia acción
             if s._inside():
                 s.invoke()
@@ -9446,10 +9468,10 @@ def build_ui():
                     s._more.grid(row=0, column=2, rowspan=2, sticky="ns")
                 else:
                     s._more.grid_remove()
-            if not on and s._over:
-                s._over = False
+            if not on and s._hov:
+                s._over, s._hov = False, None
                 s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
-                for w__ in s._parts:
+                for w__ in s._parts + s._more_parts[:2]:
                     w__.configure(bg=CARD_BG)
 
         def invoke(s):
