@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.48.1 La versión del driver de video se muestra como la conoce la gente: en AMD "Adrenalin 26.11.2" (además del
+         número interno de Windows 32.0.32029.2010) y en NVIDIA "566.36". El aviso de "driver viejo" en AMD usa la
+         fecha de la versión de Adrenalin, porque a veces el driver nuevo trae una fecha vieja.
   1.48.0 Revisado con una partida de RDR2 de 4 horas: si la memoria de video arrancó con margen y se fue llenando con
          las horas, el informe lo dice (con cuánto empezó y terminó) y recomienda reiniciar el juego cada 1-2 horas o
          bajar texturas un nivel. Un tramo largo de trabas seguidas se muestra con su horario de inicio a fin y cuánto
@@ -316,7 +319,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.48.0"
+VERSION = "1.48.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -8377,7 +8380,11 @@ def gpu_drivers():
                     continue
                 try:
                     with winreg.OpenKey(k, sub) as k2:
-                        g = {"name": str(winreg.QueryValueEx(k2, "DriverDesc")[0]), "date": None, "version": ""}
+                        g = {"name": str(winreg.QueryValueEx(k2, "DriverDesc")[0]), "date": None, "version": "", "sw": ""}
+                        try:                            # versión "de marketing" de AMD (la que muestra Adrenalin)
+                            g["sw"] = str(winreg.QueryValueEx(k2, "RadeonSoftwareVersion")[0]).strip()
+                        except OSError:
+                            pass
                         for nm_ in ("DriverDate", "DriverVersion"):
                             try:
                                 v_ = str(winreg.QueryValueEx(k2, nm_)[0])
@@ -8399,6 +8406,31 @@ def gpu_drivers():
     return out
 
 
+def driver_friendly(name, version, sw=""):
+    """La versión del driver como la conoce la gente: AMD → "Adrenalin 26.11.2" (Windows la guarda como
+    32.0.32029.2010), NVIDIA → "566.36" (Windows: 32.0.15.6636). Si no se sabe, el número de Windows. Lógica pura."""
+    n_ = (name or "").lower()
+    if sw and re.match(r"^\d{2}\.\d{1,2}(\.\d+)*$", sw):
+        return "Adrenalin %s" % sw
+    if "nvidia" in n_ or "geforce" in n_ or "rtx" in n_:
+        p_ = (version or "").split(".")
+        if len(p_) == 4 and all(x.isdigit() for x in p_):
+            d_ = (p_[2] + p_[3].zfill(4))[-5:]
+            return "%s.%s" % (d_[:3], d_[3:])
+    return version or ""
+
+
+def _sw_date(sw):
+    """Fecha aproximada de un driver de AMD por su versión de Adrenalin (26.11.2 → noviembre de 2026)."""
+    m_ = re.match(r"^(\d{2})\.(\d{1,2})", sw or "")
+    if not m_:
+        return None
+    try:
+        return datetime.date(2000 + int(m_.group(1)), int(m_.group(2)), 15)
+    except ValueError:
+        return None
+
+
 def gpu_driver_check(drivers=None, today=None):
     """None si está todo bien; si no {"kind": "basic"|"old", "name", "date", "version", "days", "url"}."""
     ds = gpu_drivers() if drivers is None else drivers
@@ -8409,7 +8441,10 @@ def gpu_driver_check(drivers=None, today=None):
         if any(re.search(r"Basic Display|Básico", g["name"], re.I) for g in ds):
             return {"kind": "basic", "name": ds[0]["name"], "date": None, "version": "", "days": None, "url": None}
         return None                                # solo la integrada: Windows Update la mantiene
-    g = real[0]
+    g = dict(real[0])
+    swd = _sw_date(g.get("sw"))
+    if swd and (not g["date"] or swd > g["date"]):   # AMD a veces deja una fecha vieja en el driver nuevo
+        g["date"] = swd
     if not g["date"]:
         return None
     days = ((today or datetime.date.today()) - g["date"]).days
@@ -9664,8 +9699,14 @@ def build_report(sysinfo, events, mon, ctx):
             L.append("RAM %s: %s %s | %.0f GB | velocidad %s | configurada %s | voltaje %s mV" % (
                 r.get("DeviceLocator", ""), (r.get("Manufacturer") or "").strip(), (r.get("PartNumber") or "").strip(),
                 (_num(r.get("Capacity")) or 0) / 2 ** 30, r.get("Speed"), r.get("ConfiguredClockSpeed"), r.get("ConfiguredVoltage")))
+        try:
+            sw_by = {d_["name"]: d_.get("sw") for d_ in gpu_drivers()}
+        except Exception:
+            sw_by = {}
         for g in sysinfo.get("gpu", []):
-            L.append("GPU: %s (driver %s)" % (g.get("Name", "?"), g.get("DriverVersion", "?")))
+            nm_, dv_ = g.get("Name", "?"), g.get("DriverVersion", "?")
+            fv_ = driver_friendly(nm_, dv_, sw_by.get(nm_, ""))
+            L.append("GPU: %s (driver %s)" % (nm_, ("%s · Windows %s" % (fv_, dv_)) if fv_ and fv_ != dv_ else dv_))
         for d_ in (sysinfo or {}).get("disks") or []:
             L.append("DISCO %s: %s | %s %s | %.0f GB | salud %s" % (
                 d_.get("Id"), d_.get("Name"), d_.get("Media"), d_.get("Bus"), (d_.get("Size") or 0) / 1e9, d_.get("Health")))
@@ -10877,9 +10918,11 @@ def build_ui():
                 btns.append(("Abrir página oficial", lambda: open_target(drv["url"])))
             btns.append(("No avisar más", lambda: (ST.__setitem__("drv_skip", drv["version"]),
                                                    save_settings(current_settings()), alert_close("drv"))))
-            alert_row("drv", "El driver de video (%s) es de %s, hace %d meses. Uno nuevo suele corregir tirones y "
+            fv_ = driver_friendly(drv["name"], drv["version"], drv.get("sw"))
+            alert_row("drv", "El driver de video (%s%s) es de %s, hace %d meses. Uno nuevo suele corregir tirones y "
                       "cuelgues en juegos recientes (en notebooks, mejor el de la página de la marca de la notebook)."
-                      % (_short_gpu(drv["name"]), drv["date"].strftime("%m/%Y"), months), btns)
+                      % (_short_gpu(drv["name"]), (", " + fv_) if fv_ else "", drv["date"].strftime("%m/%Y"), months),
+                      btns)
 
     def sensors_help():
         """Explica por qué no hay temperatura del CPU y deja probar de nuevo sin reiniciar el programa."""
