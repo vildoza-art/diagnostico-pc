@@ -13,6 +13,7 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.45.2 Cabecera: "PC" y "JUEGOS" llevan una pantallita y un joystick chiquitos, en el mismo celeste.
   1.45.1 Cabecera: debajo de "Diagnóstico" dice "PC - JUEGOS" en celeste, empezando después de la g.
   1.45.0 Cabecera nueva (ventana y panel): "Diagnóstico" en blanco y, debajo y chiquito en celeste, "PC - JUEGOS";
          en la ventana sigue abajo "RENDIMIENTO · ESTABILIDAD · SENSORES". Menos colores en el título.
@@ -290,7 +291,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.45.1"
+VERSION = "1.45.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -9665,7 +9666,7 @@ def build_ui():
     root.rowconfigure(6, weight=1)
 
     def title_block(parent, bg_, big, small):
-        """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC - JUEGOS' desde la 'n' (después de la g)."""
+        """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC' y 'JUEGOS' con su ícono, desde la 'n'."""
         import tkinter.font as tkfont
         box = tk.Frame(parent, bg=bg_)
         tk.Label(box, text="Diagnóstico", bg=bg_, fg="#ffffff", font=(base_font, big, "bold"), bd=0, padx=0,
@@ -9676,8 +9677,12 @@ def build_ui():
             gap = tkfont.Font(root=root, family=base_font, size=big, weight="bold").measure("Diag")
         except Exception:
             gap = px(20)
-        tk.Label(box, text="PC - JUEGOS", bg=bg_, fg=cyan, font=sf, bd=0, padx=0, pady=0).pack(
-            anchor="w", padx=(max(px(6), gap), 0))
+        sub = tk.Frame(box, bg=bg_)
+        sub.pack(anchor="w", padx=(max(px(6), gap), 0))
+        isz = px(13 if big > 12 else 11)
+        for i_, (t_, ic_) in enumerate((("PC", "device-desktop"), ("JUEGOS", "device-gamepad-2"))):
+            tk.Label(sub, text=t_, image=icon(ic_, isz, cyan, pad=px(3)), compound="left", bg=bg_, fg=cyan, font=sf,
+                     bd=0, padx=0, pady=0).pack(side="left", padx=(px(10) if i_ else 0, 0))
         return box
 
     head = ttk.Frame(root, style="Head.TFrame", padding=(px(14), px(10)))
