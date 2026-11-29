@@ -13,6 +13,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.42.0 Último juego aunque no se haya medido: lee lo que anota Steam (cuándo abriste cada juego y las horas totales).
+         En el panel, si el último juego de Steam es más nuevo que la última medición, aparece ese juego ("jugando
+         ahora" si está abierto, horas en Steam y, si alguna vez lo mediste, cómo anduvo); en la ventana principal, una
+         línea abajo de "Últimas partidas". Se lee en un hilo aparte solo al abrir el panel o la ventana, y el archivo de
+         Steam se vuelve a leer solo si cambió.
   1.41.0 Panel de la bandeja: la última partida se ve como en la ventana principal (ícono, "modo juego" en la esquina si
          estaba prendido, cuándo fue, cuánto jugaste, FPS, 1 % bajo y cómo anduvo, más el total jugado de ese juego);
          un clic abre su informe. Los tiempos jugados se muestran en minutos y horas ("32 min", "1 h 05 min").
@@ -266,7 +271,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.41.0"
+VERSION = "1.42.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -5797,6 +5802,179 @@ def game_label(game):
     return g.upper() if len(g) <= 4 else g
 
 
+# ---- Último juego de Steam (aunque no se haya medido): Steam anota en tu PC cuándo abriste cada juego y cuántas horas
+# lo jugaste. Se lee SOLO al abrir el panel o la ventana, en un hilo aparte, y se vuelve a leer únicamente si Steam
+# cambió el archivo (después de jugar). No toca Steam ni la cuenta: solo lectura.
+_RE_VDF_TOK = re.compile(r'"((?:[^"\\]|\\.)*)"|([{}])')
+STEAM_NOT_GAMES = re.compile(r"proton|redistributable|steamworks|steamvr|wallpaper engine|steam linux runtime|"
+                             r"directx|vc\+\+|soundtrack|dedicated server|sdk|benchmark", re.I)
+_STEAM_CACHE = {}
+
+
+def vdf_apps(text):
+    """{appid: {"last": unix, "mins": minutos}} de la sección apps de localconfig.vdf. Lógica pura: no arma todo el
+    árbol, solo recorre las fichas y guarda lo que hace falta."""
+    path, key, out = [], None, {}
+    for m_ in _RE_VDF_TOK.finditer(text):
+        s_, br = m_.group(1), m_.group(2)
+        if br == "{":
+            path.append(key if key is not None else "")
+            key = None
+        elif br == "}":
+            if path:
+                path.pop()
+            key = None
+        elif key is None:
+            key = s_
+        else:                                   # par clave/valor
+            if len(path) >= 2 and path[-2].lower() == "apps" and path[-1].isdigit():
+                k_ = key.lower()
+                if k_ in ("lastplayed", "playtime"):
+                    try:
+                        out.setdefault(path[-1], {})["last" if k_ == "lastplayed" else "mins"] = int(s_)
+                    except ValueError:
+                        pass
+            key = None
+    return out
+
+
+def vdf_value(text, name):
+    m_ = re.search(r'"%s"\s+"((?:[^"\\]|\\.)*)"' % re.escape(name), text, re.I)
+    return m_.group(1).replace("\\\\", "\\") if m_ else None
+
+
+def steam_root():
+    if not IS_WINDOWS:
+        return None
+    try:
+        import winreg
+        for hive, sub, val in ((winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+                               (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")):
+            try:
+                with winreg.OpenKey(hive, sub) as k:
+                    p_ = os.path.normpath(str(winreg.QueryValueEx(k, val)[0]))
+                    if os.path.isdir(p_):
+                        return p_
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def steam_running_appid():
+    """El juego de Steam abierto ahora (appid como texto) o None."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            v_ = int(winreg.QueryValueEx(k, "RunningAppID")[0])
+        return str(v_) if v_ else None
+    except Exception:
+        return None
+
+
+def steam_libraries(root):
+    libs = [os.path.join(root, "steamapps")]
+    try:
+        with open(os.path.join(root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+            for p_ in re.findall(r'"path"\s+"((?:[^"\\]|\\.)*)"', f.read()):
+                d_ = os.path.join(os.path.normpath(p_.replace("\\\\", "\\")), "steamapps")
+                if os.path.isdir(d_) and d_ not in libs:
+                    libs.append(d_)
+    except OSError:
+        pass
+    return libs
+
+
+def steam_app_info(libs, appid):
+    """(nombre, carpeta) del juego desde su appmanifest; (None, None) si no está instalado."""
+    for lib in libs:
+        p_ = os.path.join(lib, "appmanifest_%s.acf" % appid)
+        try:
+            with open(p_, encoding="utf-8", errors="replace") as f:
+                t_ = f.read(20000)
+            return vdf_value(t_, "name"), vdf_value(t_, "installdir")
+        except OSError:
+            continue
+    return None, None
+
+
+def steam_recent(n=5):
+    """Los últimos juegos de Steam abiertos: [{"appid", "name", "dir", "last", "mins", "running"}], el más nuevo
+    primero. Lee localconfig.vdf solo si cambió desde la última vez (se guarda en memoria). [] sin Steam."""
+    root = steam_root()
+    if not root:
+        return []
+    best = None
+    try:
+        ud = os.path.join(root, "userdata")
+        for acc in os.listdir(ud):
+            p_ = os.path.join(ud, acc, "config", "localconfig.vdf")
+            if os.path.isfile(p_):
+                mt = os.path.getmtime(p_)
+                if best is None or mt > best[1]:
+                    best = (p_, mt)
+    except OSError:
+        return []
+    if not best:
+        return []
+    key = (best[0], best[1], n)
+    run_id = steam_running_appid()
+    if _STEAM_CACHE.get("key") == key:
+        res = _STEAM_CACHE["res"]
+    else:
+        try:
+            with open(best[0], encoding="utf-8", errors="replace") as f:
+                apps = vdf_apps(f.read())
+        except OSError:
+            return []
+        libs = steam_libraries(root)
+        res = []
+        for appid, v_ in sorted(apps.items(), key=lambda kv: -(kv[1].get("last") or 0)):
+            if not v_.get("last"):
+                continue
+            name, inst = steam_app_info(libs, appid)
+            if not name or STEAM_NOT_GAMES.search(name):
+                continue
+            res.append({"appid": appid, "name": name, "dir": inst or "", "last": v_["last"], "mins": v_.get("mins") or 0})
+            if len(res) >= n:
+                break
+        _STEAM_CACHE.clear()
+        _STEAM_CACHE.update(key=key, res=res)
+    return [dict(x, running=(x["appid"] == run_id)) for x in res]
+
+
+def _norm_game(s_):
+    return re.sub(r"[^a-z0-9]", "", (s_ or "").lower())
+
+
+def steam_matches_session(app, game_exe):
+    """¿Este juego de Steam es el mismo que el .exe medido? (por nombre o carpeta). Lógica pura."""
+    g = _norm_game(game_label(game_exe))
+    if len(g) < 3:
+        return False
+    return g in _norm_game(app.get("name")) or g in _norm_game(app.get("dir"))
+
+
+def ago_text(ts, now=None):
+    """'hace 5 min', 'hace 3 h', 'ayer', 'el 24/11' desde una hora unix. Lógica pura."""
+    now = now or time.time()
+    d_ = now - ts
+    if d_ < 0:
+        d_ = 0
+    if d_ < 3600:
+        return "hace %d min" % max(1, d_ // 60)
+    t_ = datetime.datetime.fromtimestamp(ts)
+    n_ = datetime.datetime.fromtimestamp(now)
+    if t_.date() == n_.date():
+        return "hace %d h" % (d_ // 3600)
+    if (n_.date() - t_.date()).days == 1:
+        return "ayer"
+    return "el %s" % t_.strftime("%d/%m")
+
+
 def latest_session():
     """(carpeta, resumen) de la última partida medida con al menos 1 minuto jugado, o (None, None)."""
     root = session_root()
@@ -7895,6 +8073,8 @@ def human_dur(secs):
     m_ = secs // 60
     if m_ < 60:
         return "%d min" % m_
+    if m_ >= 600:                                  # 10 h o más: los minutos ya no importan
+        return "{:,} h".format(m_ // 60).replace(",", ".")
     return "%d h %02d min" % (m_ // 60, m_ % 60)
 
 
@@ -9655,6 +9835,21 @@ def build_ui():
     res_fr = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)   # último informe
     ttk.Label(last_fr, text="Últimas partidas", font=(base_font, 11, "bold")).grid(row=1, column=0, sticky="w",
                                                                                     padx=px(2), pady=(0, px(4)))
+    steam_lbl = ttk.Label(last_fr, text="", style="Desc.TLabel", compound="left")   # último juego según Steam
+
+    def main_steam_line():
+        try:
+            sd_, _sm = latest_session()
+            top = steam_top_newer(sd_)
+        except Exception:
+            top = None
+        if not top:
+            steam_lbl.grid_remove()
+            return
+        steam_lbl.configure(image=I("device-gamepad-2", 14, ICO_MUT, gap=6), text="%s: %s · %s en total en Steam (esa partida no se midió)" % (
+            "Jugando ahora" if top.get("running") else "Último juego abierto " + ago_text(top["last"]),
+            steam_name(top), human_dur(top["mins"] * 60) if top.get("mins") else "sin horas"))
+        steam_lbl.grid(row=4, column=0, sticky="w", padx=px(2), pady=(px(3), 0))
     last_list = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)
     last_list.grid(row=2, column=0, sticky="ew")
     last_list.columnconfigure(0, weight=1)
@@ -9807,6 +10002,7 @@ def build_ui():
     def open_last():
         open_report(LAST["dir"])
     root.after(300, refresh_last)
+    root.after(1500, lambda: steam_refresh_async())
 
     REP = {"path": None, "html": None}
     SEV_UI = {"CRÍTICO": ("bad", "alert-triangle"), "AVISO": ("warn", "alert-triangle"), "OK": ("ok", "circle-check"),
@@ -12484,6 +12680,8 @@ def build_ui():
                     gm_done(m[1], m[2])
                 elif kind == "netonly_start":
                     netonly_started(m[1], m[2])
+                elif kind == "steam_info":
+                    steam_info_done(m[1])
                 elif kind == "alerts":
                     show_alerts(m[1], m[2])
                 elif kind == "hz_done":
@@ -12612,6 +12810,7 @@ def build_ui():
                     btn_mon.configure(text="Solo sensores (sin FPS)", state="normal")
                     say("Sesión de juego analizada. Generando el informe...")
                     refresh_last()
+                    steam_refresh_async()
                     S["report_after_idle"] = True
                     S["open_html_after"] = True
                 elif kind == "ramtest_start":
@@ -12707,7 +12906,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"] or NO["mn"] is not None
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
@@ -13176,69 +13375,11 @@ def build_ui():
         fly_hover(nparts, FC["surf"], FC["hover"])
         FLY["net"] = {"ic": nic, "pill": npill, "ping": nping, "sub": nsub, "title": nti, "after": nti}
         net_row_update()
-        try:
-            sd_, sm_ = latest_session()
-        except Exception:
-            sd_, sm_ = None, None
-        if sm_:
-            color, word = session_grade(sm_)
-            gcol_ = LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), FC["fg"])
-            tot_ = game_totals(sm_["game"], sd_)
-            lf = tk.Frame(body, bg=FC["bg"], padx=px(12))
-            lf.pack(fill="x")
-            row_ = tk.Frame(lf, bg=FC["surf"], padx=px(10), pady=px(8))
-            row_.pack(fill="x")
-            gimg = None
-            try:                                         # el ícono del propio juego, si se guardó en la sesión
-                gp = os.path.join(sd_, "icono.png") if sd_ else None
-                if gp and os.path.isfile(gp):
-                    gimg = tk.PhotoImage(file=gp)
-                    k_ = max(1, int(round(max(gimg.width(), gimg.height()) / float(px(30)))))
-                    if k_ > 1:
-                        gimg = gimg.subsample(k_, k_)
-                    FLY["game_img"] = gimg
-            except Exception:
-                gimg = None
-            gl_ = tk.Label(row_, bg=FC["surf"], image=gimg or I("device-gamepad-2", 22, FC["mut"]))
-            gl_.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(2), 0))
-            has_rep = bool(sd_) and os.path.isfile(os.path.join(sd_, "informe.html"))
-            ch_ = tk.Label(row_, bg=FC["surf"], image=I("chevron-right", 14, FC["mut"] if has_rep else FC["surf"]))
-            ch_.pack(side="right", padx=(px(6), 0))
-            gc = tk.Frame(row_, bg=FC["surf"])
-            gc.pack(side="left", fill="x", expand=True)
-            gt = tk.Frame(gc, bg=FC["surf"])
-            gt.pack(fill="x")
-            g1 = tk.Label(gt, text=game_label(sm_["game"]), bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"),
-                          anchor="w")
-            g1.pack(side="left")
-            parts_ = [row_, gl_, ch_, gc, gt, g1]
-            gpl = None
-            if sm_.get("game_mode"):                     # en la esquina, igual que en la ventana principal
-                pm_c = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
-                gpl = tk.Label(gt, text="modo juego", bg=pm_c[0], fg=pm_c[1], font=(base_font, 7, "bold"), padx=px(6))
-                gpl.pack(side="right")
-                parts_.append(gpl)
-            when_ = session_when_text(sd_)
-            g2 = tk.Label(gc, text="Última partida%s · %s jugados" % ((" " + when_) if when_ else "",
-                                                                     human_dur(sm_.get("play_duration") or 0)),
-                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
-            g2.pack(fill="x")
-            g3f = tk.Frame(gc, bg=FC["surf"])
-            g3f.pack(fill="x")
-            g3 = tk.Label(g3f, text="%.0f FPS · 1 %% bajo %.0f · " % (sm_["avg_fps"], sm_.get("low1_fps") or 0),
-                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
-            g3.pack(side="left")
-            g4 = tk.Label(g3f, text=word, bg=FC["surf"], fg=gcol_, font=(base_font, 8, "bold"))
-            g4.pack(side="left")
-            parts_ += [g2, g3f, g3, g4]
-            if tot_ and tot_["n"] > 1:
-                g5 = tk.Label(gc, text="En total: %s en %d partidas" % (human_dur(tot_["secs"]), tot_["n"]),
-                              bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
-                g5.pack(fill="x")
-                parts_.append(g5)
-            if has_rep:                                  # un clic: su informe (como en la ventana principal)
-                fly_click(parts_, lambda d_=sd_: fly_do(lambda: open_report(d_)))
-                fly_hover([w__ for w__ in parts_ if w__ is not gpl], FC["surf"], FC["hover"])
+        lfc = tk.Frame(body, bg=FC["bg"], padx=px(12))
+        lfc.pack(fill="x")
+        FLY["last_fr"] = lfc
+        fly_last_render()
+        steam_refresh_async()                     # Steam en un hilo: si hay un juego más nuevo, la fila se actualiza
         ft = tk.Frame(body, bg=FC["bg"], padx=px(12), pady=px(10))
         ft.pack(fill="x")
         fv = tk.Label(ft, text="v" + VERSION, bg=FC["bg"], fg=FC["mut"], cursor="hand2", font=(base_font, 8))
@@ -13295,11 +13436,220 @@ def build_ui():
         def go():
             FLY["relayout"] = False
             try:
-                if FLY.get("win") is not None and time.time() - FLY.get("opened_at", 0) > 0.25:
+                if FLY.get("win") is None:
+                    return
+                if time.time() - FLY.get("opened_at", 0) > 0.25:
                     fly_place()
+                else:                                   # todavía se está abriendo: se reacomoda apenas termine
+                    FLY["win"].after(300, fly_relayout)
             except Exception:
                 pass
         w_.after_idle(go)
+
+    # ---- último juego (panel y ventana): lo medido + lo que anota Steam (leído en un hilo, solo al abrir)
+    STEAM_UI = {"st": None, "match": None, "busy": False}
+
+    def steam_refresh_async():
+        """Lee Steam en un hilo (no traba la interfaz) y avisa por la cola. Si ya está leyendo, no repite."""
+        if STEAM_UI["busy"]:
+            return
+        STEAM_UI["busy"] = True
+
+        def work():
+            info = {"st": [], "match": None}
+            try:
+                info["st"] = steam_recent(3)
+                top = info["st"][0] if info["st"] else None
+                if top:
+                    for d_, sm_ in recent_sessions(60, scan=200):
+                        if steam_matches_session(top, sm_.get("game")):
+                            info["match"] = (d_, sm_)
+                            break
+            except Exception:
+                log_event("WARN", "No se pudo leer el último juego de Steam", sys.exc_info())
+            q.put(("steam_info", info))
+        threading.Thread(target=work, name="steam_ultimo", daemon=True).start()
+        ensure_poll()
+
+    def steam_info_done(info):
+        STEAM_UI["busy"] = False
+        changed = (info.get("st"), info.get("match")) != (STEAM_UI["st"], STEAM_UI["match"])
+        STEAM_UI.update(st=info.get("st"), match=info.get("match"))
+        if changed:
+            fly_last_render()
+            main_steam_line()
+
+    def steam_top_newer(sd_):
+        """El juego de Steam más reciente, si es más nuevo que la última partida medida (o no hay medidas)."""
+        st_ = STEAM_UI.get("st") or []
+        if not st_:
+            return None
+        top = st_[0]
+        try:
+            t_ = datetime.datetime.strptime(os.path.basename(sd_ or "")[:15], "%Y%m%d_%H%M%S").timestamp()
+        except Exception:
+            t_ = 0
+        return top if (top.get("running") or top["last"] > t_ + 120) else None
+
+    def steam_name(a_):
+        return re.sub(r"[™®©]", "", a_.get("name") or "").strip()
+
+    def fly_last_render():
+        lf = FLY.get("last_fr")
+        if lf is None or FLY.get("win") is None:
+            return
+        try:
+            if not lf.winfo_exists():
+                return
+        except Exception:
+            return
+        for w__ in lf.winfo_children():
+            w__.destroy()
+        FLY["imgs"] = []
+        try:
+            sd_, sm_ = latest_session()
+        except Exception:
+            sd_, sm_ = None, None
+        top = steam_top_newer(sd_)
+        if top is not None:
+            mt = STEAM_UI.get("match")
+            fly_last_steam(lf, top, mt)
+        elif sm_:
+            fly_last_measured(lf, sd_, sm_)
+        fly_relayout()
+
+    def _game_img(sd_, size_pt=30):
+        try:
+            gp = os.path.join(sd_, "icono.png") if sd_ else None
+            if gp and os.path.isfile(gp):
+                im_ = tk.PhotoImage(file=gp)
+                k_ = max(1, int(round(max(im_.width(), im_.height()) / float(px(size_pt)))))
+                if k_ > 1:
+                    im_ = im_.subsample(k_, k_)
+                FLY.setdefault("imgs", []).append(im_)
+                return im_
+        except Exception:
+            pass
+        return None
+
+    def _pill(parent, text, kind):
+        c_ = {"gm": ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0"),
+              "now": ("#0f3a24", "#7dffb5") if DK else ("#dff5e7", "#1f7a45")}[kind]
+        l_ = tk.Label(parent, text=text, bg=c_[0], fg=c_[1], font=(base_font, 7, "bold"), padx=px(6))
+        l_.pack(side="right", padx=(px(4), 0))
+        return l_
+
+    def fly_last_steam(lf, top, mt):
+        """Fila del último juego según Steam (aunque no se haya medido)."""
+        row_ = tk.Frame(lf, bg=FC["surf"], padx=px(10), pady=px(8))
+        row_.pack(fill="x")
+        md_, msm_ = mt if mt else (None, None)
+        img = _game_img(md_)
+        gl_ = tk.Label(row_, bg=FC["surf"], image=img or I("device-gamepad-2", 22, FC["mut"]))
+        gl_.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(2), 0))
+        has_rep = bool(md_) and os.path.isfile(os.path.join(md_, "informe.html"))
+        ch_ = tk.Label(row_, bg=FC["surf"], image=I("chevron-right", 14, FC["mut"] if has_rep else FC["surf"]))
+        ch_.pack(side="right", padx=(px(6), 0))
+        gc = tk.Frame(row_, bg=FC["surf"])
+        gc.pack(side="left", fill="x", expand=True)
+        gt = tk.Frame(gc, bg=FC["surf"])
+        gt.pack(fill="x")
+        g1 = tk.Label(gt, text=steam_name(top), bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"), anchor="w")
+        g1.pack(side="left")
+        pills = []
+        if top.get("running"):
+            pills.append(_pill(gt, "jugando ahora", "now"))
+        g2 = tk.Label(gc, text="%s · %s en total (Steam)" % (
+            "Abierto ahora" if top.get("running") else "Última vez " + ago_text(top["last"]),
+            human_dur(top["mins"] * 60) if top.get("mins") else "sin horas"),
+            bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
+        g2.pack(fill="x")
+        parts_ = [row_, gl_, ch_, gc, gt, g1, g2]
+        if msm_:
+            color, word = session_grade(msm_)
+            g3f = tk.Frame(gc, bg=FC["surf"])
+            g3f.pack(fill="x")
+            g3 = tk.Label(g3f, text="Última medición %s · %.0f FPS · " % (session_when_text(md_), msm_["avg_fps"]),
+                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
+            g3.pack(side="left")
+            g4 = tk.Label(g3f, text=word, bg=FC["surf"], font=(base_font, 8, "bold"),
+                          fg=LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), FC["fg"]))
+            g4.pack(side="left")
+            parts_ += [g3f, g3, g4]
+        else:
+            g3 = tk.Label(gc, text="Sin medir · usá 'Medir un juego' la próxima vez", bg=FC["surf"], fg=FC["mut"],
+                          font=(base_font, 8), anchor="w")
+            g3.pack(fill="x")
+            parts_.append(g3)
+        if has_rep:
+            fly_click(parts_, lambda d_=md_: fly_do(lambda: open_report(d_)))
+            fly_hover([w__ for w__ in parts_ if w__ not in pills], FC["surf"], FC["hover"])
+
+    def fly_last_measured(lf, sd_, sm_):
+        """Fila de la última partida medida."""
+        color, word = session_grade(sm_)
+        gcol_ = LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), FC["fg"])
+        tot_ = game_totals(sm_["game"], sd_)
+        st_ = next((a_ for a_ in (STEAM_UI.get("st") or []) if steam_matches_session(a_, sm_["game"])), None)
+        row_ = tk.Frame(lf, bg=FC["surf"], padx=px(10), pady=px(8))
+        row_.pack(fill="x")
+        gimg = None
+        try:                                         # el ícono del propio juego, si se guardó en la sesión
+            gp = os.path.join(sd_, "icono.png") if sd_ else None
+            if gp and os.path.isfile(gp):
+                gimg = tk.PhotoImage(file=gp)
+                k_ = max(1, int(round(max(gimg.width(), gimg.height()) / float(px(30)))))
+                if k_ > 1:
+                    gimg = gimg.subsample(k_, k_)
+                FLY.setdefault("imgs", []).append(gimg)
+        except Exception:
+            gimg = None
+        gl_ = tk.Label(row_, bg=FC["surf"], image=gimg or I("device-gamepad-2", 22, FC["mut"]))
+        gl_.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(2), 0))
+        has_rep = bool(sd_) and os.path.isfile(os.path.join(sd_, "informe.html"))
+        ch_ = tk.Label(row_, bg=FC["surf"], image=I("chevron-right", 14, FC["mut"] if has_rep else FC["surf"]))
+        ch_.pack(side="right", padx=(px(6), 0))
+        gc = tk.Frame(row_, bg=FC["surf"])
+        gc.pack(side="left", fill="x", expand=True)
+        gt = tk.Frame(gc, bg=FC["surf"])
+        gt.pack(fill="x")
+        g1 = tk.Label(gt, text=game_label(sm_["game"]), bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"),
+                      anchor="w")
+        g1.pack(side="left")
+        parts_ = [row_, gl_, ch_, gc, gt, g1]
+        gpl = None
+        if sm_.get("game_mode"):                     # en la esquina, igual que en la ventana principal
+            pm_c = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
+            gpl = tk.Label(gt, text="modo juego", bg=pm_c[0], fg=pm_c[1], font=(base_font, 7, "bold"), padx=px(6))
+            gpl.pack(side="right")
+            parts_.append(gpl)
+        when_ = session_when_text(sd_)
+        g2 = tk.Label(gc, text="Última partida%s · %s jugados" % ((" " + when_) if when_ else "",
+                                                                 human_dur(sm_.get("play_duration") or 0)),
+                      bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
+        g2.pack(fill="x")
+        g3f = tk.Frame(gc, bg=FC["surf"])
+        g3f.pack(fill="x")
+        g3 = tk.Label(g3f, text="%.0f FPS · 1 %% bajo %.0f · " % (sm_["avg_fps"], sm_.get("low1_fps") or 0),
+                      bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
+        g3.pack(side="left")
+        g4 = tk.Label(g3f, text=word, bg=FC["surf"], fg=gcol_, font=(base_font, 8, "bold"))
+        g4.pack(side="left")
+        parts_ += [g2, g3f, g3, g4]
+        if st_ and st_.get("mins"):
+            g5 = tk.Label(gc, text="En total: %s en Steam · %d partida(s) medidas" % (
+                human_dur(st_["mins"] * 60), (tot_ or {}).get("n", 1)),
+                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
+            g5.pack(fill="x")
+            parts_.append(g5)
+        elif tot_ and tot_["n"] > 1:
+            g5 = tk.Label(gc, text="En total: %s en %d partidas" % (human_dur(tot_["secs"]), tot_["n"]),
+                          bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w")
+            g5.pack(fill="x")
+            parts_.append(g5)
+        if has_rep:                                  # un clic: su informe (como en la ventana principal)
+            fly_click(parts_, lambda d_=sd_: fly_do(lambda: open_report(d_)))
+            fly_hover([w__ for w__ in parts_ if w__ is not gpl], FC["surf"], FC["hover"])
 
     def fly_place():
         """Tamaño justo para el contenido, pegado a la barra de tareas (crece hacia arriba si aparece el estado)."""
