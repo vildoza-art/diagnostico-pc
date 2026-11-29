@@ -13,7 +13,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
-  1.45.0 Cabecera nueva (ventana y panel): "Diagnóstico" en blanco y, debajo y chiquito en celeste, "PC" y "JUEGOS";
+  1.45.1 Cabecera: debajo de "Diagnóstico" dice "PC - JUEGOS" en celeste, empezando después de la g.
+  1.45.0 Cabecera nueva (ventana y panel): "Diagnóstico" en blanco y, debajo y chiquito en celeste, "PC - JUEGOS";
          en la ventana sigue abajo "RENDIMIENTO · ESTABILIDAD · SENSORES". Menos colores en el título.
   1.44.2 Probar la red: tocar de nuevo la fila "Red" mientras prueba cancela el test (corta las descargas de prueba y
          deja el resultado anterior).
@@ -289,7 +290,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.45.0"
+VERSION = "1.45.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -9664,7 +9665,7 @@ def build_ui():
     root.rowconfigure(6, weight=1)
 
     def title_block(parent, bg_, big, small):
-        """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC' bajo 'Diag' y 'JUEGOS' desde la 'n'."""
+        """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC - JUEGOS' desde la 'n' (después de la g)."""
         import tkinter.font as tkfont
         box = tk.Frame(parent, bg=bg_)
         tk.Label(box, text="Diagnóstico", bg=bg_, fg="#ffffff", font=(base_font, big, "bold"), bd=0, padx=0,
@@ -9672,15 +9673,11 @@ def build_ui():
         cyan = DARK["neon"] if DK else "#9fe3ff"
         sf = (base_font, small, "bold")
         try:
-            gap = (tkfont.Font(root=root, family=base_font, size=big, weight="bold").measure("Diag") -
-                   tkfont.Font(root=root, family=base_font, size=small, weight="bold").measure("PC"))
+            gap = tkfont.Font(root=root, family=base_font, size=big, weight="bold").measure("Diag")
         except Exception:
             gap = px(20)
-        sub = tk.Frame(box, bg=bg_)
-        sub.pack(anchor="w")
-        tk.Label(sub, text="PC", bg=bg_, fg=cyan, font=sf, bd=0, padx=0, pady=0).pack(side="left")
-        tk.Label(sub, text="JUEGOS", bg=bg_, fg=cyan, font=sf, bd=0, padx=0, pady=0).pack(side="left",
-                                                                                         padx=(max(px(6), gap), 0))
+        tk.Label(box, text="PC - JUEGOS", bg=bg_, fg=cyan, font=sf, bd=0, padx=0, pady=0).pack(
+            anchor="w", padx=(max(px(6), gap), 0))
         return box
 
     head = ttk.Frame(root, style="Head.TFrame", padding=(px(14), px(10)))
