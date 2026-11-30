@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.54.0 Diseño nuevo de la ventana principal: tarjetas redondeadas con su color, línea de color arriba, brillo al pasar
+         el mouse y luces difusas de fondo (cian, violeta y rosa) que se ven a través de las tarjetas. Todo se dibuja
+         como imágenes una vez (y al cambiar el ancho de la ventana); quieto no gasta nada.
   1.53.4 "Sin reiniciar hace": aclara que con el inicio rápido de Windows apagar y prender no pone el contador en
          cero (solo "Reiniciar"), para que no parezca un error.
   1.53.3 Ping a San Pablo: 20 conexiones en vez de 10 y aviso solo si lo normal se aleja del mejor caso o hay picos
@@ -361,7 +364,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.53.4"
+VERSION = "1.54.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -7804,6 +7807,117 @@ def mix_color(c1, c2, e):
     return "#%02x%02x%02x" % tuple(int(x + (y - x) * e) for x, y in zip(a, b))
 
 
+# ---- diseño de la ventana principal: tarjetas redondeadas y luces de color de fondo. Se dibujan como imágenes con
+# transparencia UNA vez (y al cambiar el tamaño de la ventana); quietas no gastan nada.
+def _rgb(c):
+    return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def card_rgba(w, h, r, m, top, bot, border, line=None, line_h=0, glow=None, glow_a=0.0, face_a=1.0, bw=1.0):
+    """Tarjeta redondeada (ancho w, alto h, radio r) con borde, degradé vertical, línea de color arriba y brillo
+    exterior opcional en un margen m. Devuelve (W, H, bytes RGBA) con W = w + 2m. Solo se calcula píxel por píxel
+    cerca de las esquinas; los tramos rectos se copian (rápido sin numpy ni Pillow). Lógica pura."""
+    W, H = w + 2 * m, h + 2 * m
+    T, B, BO = _rgb(top), _rgb(bot), _rgb(border)
+    LI = _rgb(line) if line else None
+    GL = _rgb(glow) if glow else None
+    x0, x1, y0, y1 = m + r, m + w - r, m + r, m + h - r          # zona donde la distancia es "recta"
+
+    def px_(d, face):
+        ins = min(1.0, max(0.0, 0.5 - d))                       # cuánto del píxel cae adentro
+        fill = min(1.0, max(0.0, 0.5 - (d + bw)))               # adentro del borde
+        bor = ins - fill
+        if d > 0 and GL and m:
+            g = glow_a * (1.0 - min(1.0, d / float(m))) ** 2 * (1.0 - ins)
+        else:
+            g = 0.0
+        a_f, a_b = fill * face_a, bor
+        a = a_f + a_b + g
+        if a <= 0.0:
+            return b"\0\0\0\0"
+        col = [0.0, 0.0, 0.0]
+        for i in range(3):
+            col[i] = (face[i] * a_f + BO[i] * a_b + (GL[i] if GL else 0) * g) / a
+        return bytes((int(col[0]), int(col[1]), int(col[2]), min(255, int(a * 255 + 0.5))))
+
+    rows = []
+    for Y in range(H):
+        cy = Y + 0.5
+        qy = max(0.0, y0 - cy, cy - y1)
+        t_ = min(1.0, max(0.0, (cy - m) / float(max(1, h))))
+        face = tuple(T[i] + (B[i] - T[i]) * t_ for i in range(3))
+        if LI and m <= Y < m + line_h:
+            face = LI
+        left = []
+        for X in range(0, x0):
+            cx = X + 0.5
+            qx = max(0.0, x0 - cx)
+            left.append(px_(math.hypot(qx, qy) - r, face))
+        mid = px_(qy - r, face) * max(0, x1 - x0)
+        right = []
+        for X in range(x1, W):
+            cx = X + 0.5
+            qx = max(0.0, cx - x1)
+            right.append(px_(math.hypot(qx, qy) - r, face))
+        rows.append(b"".join(left) + mid + b"".join(right))
+    return W, H, b"".join(rows)
+
+
+def glow_rgba(w, h, color, alpha):
+    """Luz difusa elíptica de un color (centro opaco hasta 'alpha', se apaga hacia los bordes). (w, h, RGBA)."""
+    c = bytes(_rgb(color))
+    cx, cy = w / 2.0, h / 2.0
+    xs = [((x + 0.5 - cx) / cx) ** 2 for x in range(w)]
+    lut = [c + bytes((int(alpha * 255 * (1.0 - t) ** 2.2),)) if t < 1.0 else b"\0\0\0\0" for t in
+           (i / 255.0 for i in range(256))]
+    rows = []
+    for y in range(h):
+        ty = ((y + 0.5 - cy) / cy) ** 2
+        rows.append(b"".join(lut[min(255, int((ty + v) * 255))] for v in xs))
+    return w, h, b"".join(rows)
+
+
+def deck_bg_rgba(w, h, glows, fade):
+    """Fondo de luces del lienzo (w×h, se dibuja chico y se amplía): cada luz (cx, cy, rx, ry, color, alpha) en
+    proporciones del tamaño; todo se apaga al llegar a los bordes (fade = ancho del borde en píxeles) para que no
+    quede un corte recto. (w, h, RGBA). Lógica pura."""
+    G = [(cx * w, cy * h, max(1.0, rx * w), max(1.0, ry * h), _rgb(c), a) for cx, cy, rx, ry, c, a in glows]
+    fade = max(1.0, float(fade))
+    out = bytearray(w * h * 4)
+    for y in range(h):
+        ey = min(1.0, (y + 0.5) / fade, (h - y - 0.5) / fade)
+        for x in range(w):
+            e = min(ey, (x + 0.5) / fade, (w - x - 0.5) / fade)
+            if e <= 0:
+                continue
+            e = e * e * (3 - 2 * e)
+            pr = pg = pb = pa = 0.0
+            for cx, cy, rx, ry, (r_, g_, b_), a_ in G:
+                t = ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2
+                if t >= 1.0:
+                    continue
+                k = a_ * (1.0 - t) ** 2.2
+                pr += r_ * k
+                pg += g_ * k
+                pb += b_ * k
+                pa += k
+            if pa <= 0:
+                continue
+            al = min(1.0, pa) * e
+            i = (y * w + x) * 4
+            out[i], out[i + 1], out[i + 2], out[i + 3] = int(pr / pa), int(pg / pa), int(pb / pa), int(al * 255)
+    return w, h, bytes(out)
+
+
+def photo_rgba(w, h, rgba, zoom=1):
+    """tk.PhotoImage desde RGBA (pasando por PNG en memoria). zoom > 1: se amplía (para luces difusas)."""
+    import tkinter as tk
+    im = tk.PhotoImage(data=base64.b64encode(_png_rgba(w, h, rgba)).decode("ascii"))
+    if zoom > 1:
+        im = im.zoom(zoom, zoom)
+    return im
+
+
 def anim_bg(widget, to, dur_ms=140):
     """Fundido corto del color de fondo (para el brillo de los botones al pasar el mouse)."""
     try:
@@ -11016,9 +11130,15 @@ def build_ui():
     adm_lbl.grid(row=0, column=0, sticky="w")
 
     # las acciones principales (tarjetas)
-    main = ttk.Frame(root)
-    main.grid(row=3, column=0, sticky="ew", padx=px(8), pady=px(4))
+    try:
+        DECK_BG = ttk.Style().lookup("TFrame", "background") or root.cget("bg")
+        root.winfo_rgb(DECK_BG)
+    except Exception:
+        DECK_BG = root.cget("bg")
+    deck = tk.Canvas(root, bg=DECK_BG, highlightthickness=0, bd=0, height=px(200))
+    deck.grid(row=3, column=0, sticky="ew", padx=px(12), pady=(px(6), px(2)))
     cards = []
+    root._deck_cards = cards
 
     ICO = DARK["neon"] if DK else UI_ACCENT              # color de los íconos de los botones
     LVL_COL_MAIN = ({"ok": "#39ff88", "warn": "#ffb000", "bad": "#ff5c5c"} if DK else
@@ -11043,119 +11163,148 @@ def build_ui():
     CARD_MUT = DARK["muted"] if DK else "#5f5e5a"
     CARD_SPLIT = mix_color(CARD_BG, CARD_FG, 0.05)       # fondo de la flechita de opciones (se distingue del resto)
 
-    class ActionCard(tk.Frame):
-        """Tarjeta de acción (ícono de color, título y descripción adentro). Se usa como un botón:
-        configure(text=..., state=...), cget('text'), invoke()."""
+    # ---- tarjetas de acción dibujadas en un lienzo: redondeadas, con su color, y luces difusas de fondo. Las
+    # imágenes se arman al abrir y al cambiar el ancho de la ventana (y se guardan); quietas no gastan nada.
+    from tkinter import font as tkfont
+    F_TITLE = tkfont.Font(root=root, family=base_font, size=11, weight="bold")
+    F_DESC = tkfont.Font(root=root, family=base_font, size=9)
+    DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#ffffff", "#f6f8fb", "#d5dae2"))
+    DECK = {"imgs": {}, "glow": [], "w": 0, "hover": None, "zone": None}
+    GLOWS = ((("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40)) if DK else
+             (("#00b8d0", 0.22), ("#7a3cf0", 0.18), ("#ff2f8a", 0.12)))
 
-        def __init__(s, parent, text, desc, cmd, color, more=None):
-            tk.Frame.__init__(s, parent, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE,
-                              highlightcolor=color, takefocus=1, cursor="hand2")
-            s._text, s._cmd, s._color, s._state, s._over = text, cmd, color, "normal", False
-            s._base_text, s._more = text, None
-            s._ic = tk.Label(s, bg=CARD_BG, bd=0)
-            s._ic.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(px(12), px(10)), pady=(px(11), px(10)))
-            s._t = tk.Label(s, text=text, bg=CARD_BG, fg=CARD_FG, font=(base_font, 11, "bold"), anchor="w",
-                            justify="left")
-            s._t.grid(row=0, column=1, sticky="ew", padx=(0, px(10)), pady=(px(9), 0))
-            s._d = tk.Label(s, text=desc, bg=CARD_BG, fg=CARD_MUT, font=(base_font, 9), anchor="nw", justify="left",
-                            wraplength=px(200))
-            s._d.grid(row=1, column=1, sticky="new", padx=(0, px(10)), pady=(px(1), px(10)))
-            s.columnconfigure(1, weight=1)
-            s.rowconfigure(1, weight=1)
-            s._parts = (s, s._ic, s._t, s._d)          # zona de la acción
-            s._more_parts = ()                          # zona de la flechita (si hay)
-            s._hov = None                               # qué zona está iluminada: "main", "more" o None
-            for w__ in s._parts:
-                w__.bind("<Enter>", s._track, add="+")
-                w__.bind("<Leave>", s._track, add="+")
-                w__.bind("<ButtonRelease-1>", s._click, add="+")
-            s.bind("<Return>", lambda e: s.invoke())
-            s.bind("<space>", lambda e: s.invoke())
-            if more:
-                # flechita a la derecha (como en Refrescar PC): abre las opciones; el resto de la tarjeta, la acción
-                # botón aparte separado por una línea entera; se ilumina solo cuando el mouse está encima de él
-                mf = tk.Frame(s, bg=CARD_BG, cursor="hand2")
-                sep = tk.Frame(mf, bg=CARD_LINE, width=1)
-                sep.pack(side="left", fill="y")
-                ml = tk.Label(mf, bg=CARD_BG, image=I("chevron-down-bold", 18, CARD_MUT), padx=px(10), cursor="hand2")
-                ml.pack(side="left", fill="y")
-                s._more, s._more_parts, s._more_fn, s._more_lbl = mf, (mf, ml, sep), more, ml
-                for w__ in s._more_parts:
-                    w__.bind("<ButtonRelease-1>", lambda e: s._more_click(), add="+")
-                    w__.bind("<Enter>", s._track, add="+")
-                    w__.bind("<Leave>", s._track, add="+")
-            s._paint()
-
-        def _more_click(s):
-            if s._more is not None and s._more.winfo_ismapped():
-                s._more_fn(s._more)
-
-        def _zone(s):
-            """Dónde está el mouse: 'main' (la acción), 'more' (la flechita) o None (afuera)."""
+    def deck_img(key, make):
+        im = DECK["imgs"].get(key)
+        if im is None:
             try:
-                w__ = s.winfo_containing(*s.winfo_pointerxy())
+                im = make()
             except Exception:
-                return None
-            if w__ in s._more_parts:
-                return "more"
-            if w__ in s._parts:
-                return "main"
-            return None
+                log_event("WARN", "No se pudo dibujar una tarjeta", sys.exc_info())
+                im = ""
+            DECK["imgs"][key] = im
+            if len(DECK["imgs"]) > 80:                  # si se cambió mucho el tamaño, se tira lo viejo
+                for k_ in list(DECK["imgs"])[:40]:
+                    DECK["imgs"].pop(k_, None)
+        return im
 
-        def _inside(s):
-            return s._zone() == "main"
+    def face_img(w, h, color, hover, on=True):
+        r_, m_ = px(16), px(12)
+        def make():
+            top, bot, line = DK_FACE
+            if hover:
+                top = mix_color(top, color, 0.06)
+            return photo_rgba(*card_rgba(w, h, r_, m_, top, bot, color if hover else line,
+                                         line=color if on else line, line_h=max(2, px(3)),
+                                         glow=color if hover else None, glow_a=0.45 if DK else 0.30,
+                                         face_a=0.80 if DK else 0.92, bw=max(1.0, px(1.2))))
+        return deck_img(("face", w, h, color, hover, on), make)
 
-        def _track(s, _e=None):
-            """Ilumina solo la parte que está debajo del mouse (la acción o la flechita), con un fundido corto."""
-            z = s._zone() if s._state == "normal" else None
-            if z == s._hov:
+    def icobox_img(color, on=True):
+        sz = px(44)
+        def make():
+            base = DK_FACE[0]
+            tint = mix_color(base, color if on else CARD_MUT, 0.20 if DK else 0.13)
+            return photo_rgba(*card_rgba(sz, sz, px(12), 0, tint, tint, tint, bw=0.0))
+        return deck_img(("ibox", sz, color, on), make)
+
+    class DeckAnchor:
+        """Zona de la flechita de una tarjeta, con lo que necesita un menú para ubicarse (como si fuera un botón)."""
+
+        def __init__(s, card_):
+            s.c = card_
+
+        def winfo_rootx(s):
+            return deck.winfo_rootx() + s.c._box[2] - s.c._more_w
+
+        def winfo_rooty(s):
+            return deck.winfo_rooty() + s.c._box[1]
+
+        def winfo_width(s):
+            return s.c._more_w
+
+        def winfo_height(s):
+            return s.c._box[3] - s.c._box[1]
+
+        def winfo_screenwidth(s):
+            return deck.winfo_screenwidth()
+
+        def winfo_screenheight(s):
+            return deck.winfo_screenheight()
+
+        def winfo_ismapped(s):
+            return deck.winfo_ismapped()
+
+        def winfo_exists(s):
+            return deck.winfo_exists()
+
+    class ActionCard:
+        """Tarjeta de acción en el lienzo. Se usa como un botón: configure(text=..., state=...), cget('text'),
+        invoke(). more: función que abre las opciones (flechita a la derecha)."""
+
+        def __init__(s, text, desc, cmd, color, more=None):
+            s._text, s._desc, s._cmd, s._color, s._state = text, desc, cmd, color, "normal"
+            s._base_text, s._more_fn = text, more
+            s._more = DeckAnchor(s) if more else None
+            s._more_w = px(44) if more else 0
+            s._box = (0, 0, 0, 0)
+            s._tag = "card%d" % id(s)
+            s._items = {}
+
+        def _more_shown(s):
+            return s._more is not None and s._state == "normal" and s._text == s._base_text
+
+        def _paint(s, hover=None):
+            """Redibuja la tarjeta en su lugar (hover: None, 'main' o 'more')."""
+            x0, y0, x1, y1 = s._box
+            if x1 <= x0:
                 return
-            old, s._hov = s._hov, z
-            s._over = z is not None
-            s.tk.call(s._w, "configure", "-highlightbackground", s._color if z else CARD_LINE)
-            if old == "main":
-                for w__ in s._parts:
-                    anim_bg(w__, CARD_BG, 160)
-            elif old == "more":
-                for w__ in s._more_parts[:2]:
-                    anim_bg(w__, CARD_BG, 160)
-                s._more_lbl.configure(image=I("chevron-down-bold", 18, CARD_MUT))
-            if z == "main":
-                for w__ in s._parts:
-                    anim_bg(w__, CARD_HOVER)
-            elif z == "more":
-                for w__ in s._more_parts[:2]:
-                    anim_bg(w__, CARD_HOVER)
-                s._more_lbl.configure(image=I("chevron-down-bold", 18, s._color))   # la flecha toma el color
-
-        _enter = _leave = _track
-
-        def _click(s, _e=None):
-            try:
-                w__ = s.winfo_containing(*s.winfo_pointerxy())
-            except Exception:
-                w__ = None
-            if w__ in s._more_parts:
-                return                             # la flecha tiene su propia acción
-            if s._inside():
-                s.invoke()
-
-        def _paint(s):
             on = s._state == "normal"
+            w_, h_ = x1 - x0, y1 - y0
+            it = s._items
+            m_ = px(12)
+            fimg = face_img(w_, h_, s._color, hover == "main" and on, on)
+            if "face" not in it:
+                it["face"] = deck.create_image(x0 - m_, y0 - m_, anchor="nw", tags=(s._tag,))
+                it["ibox"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,))
+                it["ic"] = deck.create_image(0, 0, anchor="center", tags=(s._tag,))
+                it["t"] = deck.create_text(0, 0, anchor="nw", font=F_TITLE, tags=(s._tag,))
+                it["d"] = deck.create_text(0, 0, anchor="nw", font=F_DESC, tags=(s._tag,))
+                it["sep"] = deck.create_line(0, 0, 0, 0, tags=(s._tag,))
+                it["chev"] = deck.create_image(0, 0, anchor="center", tags=(s._tag,))
+            deck.coords(it["face"], x0 - m_, y0 - m_)
+            deck.itemconfigure(it["face"], image=fimg)
+            pad = px(16)
+            deck.coords(it["ibox"], x0 + pad, y0 + pad)
+            deck.itemconfigure(it["ibox"], image=icobox_img(s._color, on))
             ic_ = BTN_ICON.get(s._text)
-            s._ic.configure(image=I(ic_, 22, s._color if on else CARD_MUT) if ic_ else "")
-            s._t.configure(text=s._text, fg=CARD_FG if on else CARD_MUT)
-            tk.Frame.configure(s, cursor="hand2" if on else "arrow")
-            if s._more is not None:          # la flecha solo con el texto de siempre (no "Terminar...") y habilitada
-                if on and s._text == s._base_text:
-                    s._more.grid(row=0, column=2, rowspan=2, sticky="ns")
-                else:
-                    s._more.grid_remove()
-            if not on and s._hov:
-                s._over, s._hov = False, None
-                s.tk.call(s._w, "configure", "-highlightbackground", CARD_LINE)
-                for w__ in s._parts + s._more_parts[:2]:
-                    w__.configure(bg=CARD_BG)
+            deck.coords(it["ic"], x0 + pad + px(22), y0 + pad + px(22))
+            deck.itemconfigure(it["ic"], image=I(ic_, 22, s._color if on else CARD_MUT) if ic_ else "")
+            tx = x0 + pad + px(44) + px(14)
+            tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0))
+            deck.coords(it["t"], tx, y0 + px(15))
+            deck.itemconfigure(it["t"], text=s._text, width=tw, fill=CARD_FG if on else CARD_MUT)
+            tb = deck.bbox(it["t"]) or (0, 0, 0, y0 + px(36))
+            deck.coords(it["d"], tx, tb[3] + px(3))
+            deck.itemconfigure(it["d"], text=s._desc, width=tw, fill=CARD_MUT)
+            if s._more_shown():
+                xs = x1 - s._more_w
+                deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
+                deck.itemconfigure(it["sep"], fill=DK_FACE[2], state="normal")
+                deck.coords(it["chev"], xs + s._more_w // 2, (y0 + y1) // 2)
+                deck.itemconfigure(it["chev"], state="normal", image=I(
+                    "chevron-down-bold", 18, s._color if hover == "more" else CARD_MUT))
+            else:
+                deck.itemconfigure(it["sep"], state="hidden")
+                deck.itemconfigure(it["chev"], state="hidden")
+
+        def _need_h(s, w_):
+            """Alto que necesita la tarjeta con ese ancho (título y descripción pueden bajar de renglón)."""
+            pad = px(16)
+            tw = max(px(80), w_ - 2 * pad - px(58) - (s._more_w if s._more_shown() else 0))
+            lines = lambda txt, f_: max(1, sum(max(1, -(-f_.measure(p_) // tw)) for p_ in txt.split("\n")))
+            th = lines(s._text, F_TITLE) * F_TITLE.metrics("linespace")
+            dh = lines(s._desc, F_DESC) * F_DESC.metrics("linespace")
+            return max(px(44) + 2 * pad, px(15) + th + px(3) + dh + px(15))
 
         def invoke(s):
             if s._state == "normal" and s._cmd:
@@ -11163,34 +11312,98 @@ def build_ui():
 
         def configure(s, cnf=None, **kw):
             kw = dict(cnf or {}, **kw)
-            changed = False
-            for k_ in ("text", "state", "command", "image", "style", "compound"):
+            for k_ in ("text", "state", "command"):
                 if k_ in kw:
-                    v_ = kw.pop(k_)
+                    v_ = kw[k_]
                     if k_ == "text":
                         s._text = str(v_)
                     elif k_ == "state":
                         s._state = "disabled" if str(v_) == "disabled" else "normal"
-                    elif k_ == "command":
+                    else:
                         s._cmd = v_
-                    changed = True
-            if kw:
-                tk.Frame.configure(s, **kw)
-            if changed:
-                s._paint()
+            if s._state != "normal" and DECK["hover"] is s:
+                DECK["hover"], DECK["zone"] = None, None
+                deck.configure(cursor="")
+            s._paint(DECK["zone"] if DECK["hover"] is s else None)
         config = configure
 
         def cget(s, key):
-            if key == "text":
-                return s._text
-            if key == "state":
-                return s._state
-            return tk.Frame.cget(s, key)
+            return {"text": s._text, "state": s._state}.get(key, "")
         __getitem__ = cget
 
+    def deck_hit(x, y):
+        for c_ in cards:
+            x0, y0, x1, y1 = c_._box
+            if x0 <= x < x1 and y0 <= y < y1:
+                return c_, ("more" if c_._more_shown() and x >= x1 - c_._more_w else "main")
+        return None, None
+
+    def deck_motion(e=None):
+        c_, z_ = deck_hit(e.x, e.y) if e is not None else (None, None)
+        if c_ is not None and c_._state != "normal":
+            c_, z_ = None, None
+        if (c_, z_) == (DECK["hover"], DECK["zone"]):
+            return
+        old = DECK["hover"]
+        DECK["hover"], DECK["zone"] = c_, z_
+        if old is not None and old is not c_:
+            old._paint(None)
+        if c_ is not None:
+            c_._paint(z_)
+        deck.configure(cursor="hand2" if c_ is not None else "")
+
+    def deck_click(e):
+        c_, z_ = deck_hit(e.x, e.y)
+        if c_ is None or c_._state != "normal":
+            return
+        if z_ == "more":
+            c_._more_fn(c_._more)
+        else:
+            c_.invoke()
+
+    deck.bind("<Motion>", deck_motion)
+    deck.bind("<Leave>", lambda e: deck_motion(None))
+    deck.bind("<ButtonRelease-1>", deck_click)
+
+    def deck_glows(W, H):
+        """Luces difusas de fondo (cian arriba a la izquierda, violeta arriba a la derecha, rosa abajo), en una sola
+        imagen chica ampliada; se rehace solo si cambia el tamaño del lienzo."""
+        z = 4
+        key = ("deckbg", W // z, H // z)
+        im = deck_img(key, lambda: photo_rgba(*deck_bg_rgba(
+            max(4, W // z), max(4, H // z),
+            [(0.04, 0.10, 0.36, 1.10, GLOWS[0][0], GLOWS[0][1]), (0.97, 0.05, 0.38, 1.10, GLOWS[1][0], GLOWS[1][1]),
+             (0.55, 1.05, 0.45, 0.90, GLOWS[2][0], GLOWS[2][1])], px(28) / z), zoom=z))
+        if not DECK["glow"]:
+            DECK["glow"].append(deck.create_image(0, 0, anchor="nw", tags=("glow",)))
+        deck.itemconfigure(DECK["glow"][0], image=im)
+        deck.tag_lower("glow")
+
+    def deck_layout(width):
+        """Ubica las tarjetas según el ancho: todas en una fila si entran; si no, 3, 2 o 1 por fila."""
+        n_ = len(cards)
+        if not n_ or width < 50:
+            return
+        cols = n_ if width >= px(1060 + 210 * max(0, n_ - 5)) else (3 if width >= px(640) else (2 if width >= px(420) else 1))
+        gap = px(12)
+        cw = (width - gap * (cols - 1)) // cols
+        rows_ = [cards[i:i + cols] for i in range(0, n_, cols)]
+        y = px(4)
+        for row_ in rows_:
+            rh = max(c_._need_h(cw) for c_ in row_)
+            for j, c_ in enumerate(row_):
+                x = j * (cw + gap)
+                c_._box = (x, y, x + cw, y + rh)
+                c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
+            y += rh + gap
+        H = y - gap + px(14)
+        deck.configure(height=H)
+        deck_glows(width, H)
+        DECK["w"] = width
+
     def card(text, desc, cmd, more=None):
-        c_ = ActionCard(main, text, desc, cmd, card_colors[len(cards) % len(card_colors)], more=more)
-        cards.append((c_, c_._d))
+        c_ = ActionCard(text, desc, cmd, card_colors[len(cards) % len(card_colors)], more=more)
+        cards.append(c_)
         return c_
 
     prog_fr = ttk.Frame(root, padding=(px(12), px(4), px(12), px(4)))
@@ -14373,18 +14586,7 @@ def build_ui():
         if width is None:
             width = (root.winfo_width() if root.winfo_width() > 1 else w) - px(24)
         # tarjetas principales: todas en una fila si entran; si no, 3, 2 o 1 por fila según el ancho
-        n_ = len(cards)
-        cols = n_ if width >= px(1060 + 210 * max(0, n_ - 5)) else (3 if width >= px(640) else (2 if width >= px(420) else 1))
-        for i in range(max(n_, 4)):
-            main.columnconfigure(i, weight=0, uniform="")
-        for i, (fr, lb) in enumerate(cards):
-            fr.grid_forget()
-            fr.grid(row=i // cols, column=i % cols, sticky="nsew", padx=px(4), pady=px(4))
-            wl_ = max(px(110), width // cols - px(70) - (px(44) if getattr(fr, "_more", None) else 0))
-            lb.configure(wraplength=wl_)
-            fr._t.configure(wraplength=wl_)                 # títulos largos bajan de renglón en vez de cortarse
-        for c in range(cols):
-            main.columnconfigure(c, weight=1, uniform="cards")
+        deck_layout(width)
         # aviso de administrador: botón al costado o debajo según el ancho
         if width < px(640):
             btn_adm.grid_configure(row=1, column=0, sticky="w", padx=px(0), pady=(px(6), px(0)))
