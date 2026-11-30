@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.52.0 Chips de CPU, GPU y RAM con vida: al apoyar el mouse se pintan del color de la marca (AMD rojo, NVIDIA verde,
+         Intel azul; RAM azul) y muestran una tarjeta con el detalle (núcleos e hilos, frecuencia, memoria de video,
+         driver y fecha, RAM en uso ahora, módulos y velocidad). Se arma solo al apoyar el mouse: nada corre de fondo.
   1.51.1 Caídas de FPS: la explicación de abajo solo nombra las causas que aparecen en la tabla (antes decía "GPU al
          límite" aunque ninguna caída fuera por la GPU). "Qué hacer" ya no dice "disco tranquilo" si el juego cargaba datos.
   1.51.0 Tramo inestable: si los cuadros lentos no paran por un minuto o más, el informe lo muestra como tramo
@@ -338,7 +341,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.51.1"
+VERSION = "1.52.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -6686,6 +6689,134 @@ def hw_badges():
     return out
 
 
+def _cpu_cores():
+    """Núcleos físicos (GetLogicalProcessorInformation, instantáneo) o None."""
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        n_ = ctypes.c_ulong(0)
+        k32.GetLogicalProcessorInformation(None, ctypes.byref(n_))
+        if not n_.value:
+            return None
+        buf = (ctypes.c_ubyte * n_.value)()
+        if not k32.GetLogicalProcessorInformation(buf, ctypes.byref(n_)):
+            return None
+        sz = 32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24
+        off = ctypes.sizeof(ctypes.c_void_p)
+        cores = sum(1 for i in range(0, n_.value - sz + 1, sz)
+                    if int.from_bytes(bytes(buf[i + off:i + off + 4]), "little") == 0)
+        return cores or None
+    except Exception:
+        return None
+
+
+def hw_details(sysinfo=None):
+    """Lo que muestra la tarjeta al pasar el mouse por los chips de hardware: {"cpu": (título, [(dato, valor)]),
+    "gpu": ..., "ram": ...}. Todo sale del registro y de llamadas instantáneas de Windows (sin PowerShell ni WMI);
+    la velocidad y los módulos de RAM se agregan si ya se hizo un diagnóstico (sysinfo)."""
+    out = {}
+    if not IS_WINDOWS:
+        return out
+    si = sysinfo or {}
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+            name = re.sub(r"\s+", " ", str(winreg.QueryValueEx(k, "ProcessorNameString")[0])).strip()
+            try:
+                mhz = int(winreg.QueryValueEx(k, "~MHz")[0])
+            except OSError:
+                mhz = None
+        rows = []
+        cores, threads = _cpu_cores(), os.cpu_count()
+        c0 = (si.get("cpu") or [{}])[0] if si.get("cpu") else {}
+        cores = cores or c0.get("NumberOfCores")
+        if cores or threads:
+            rows.append(("Núcleos", "%s núcleos / %s hilos" % (cores or "?", threads or "?")))
+        if mhz:
+            rows.append(("Frecuencia base", "%.1f GHz" % (mhz / 1000.0)))
+        out["cpu"] = (name, rows)
+    except Exception:
+        log_event("WARN", "No se pudo leer el detalle del procesador", sys.exc_info())
+    try:
+        import winreg
+        best = None
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+            for i in range(32):
+                try:
+                    sub = winreg.EnumKey(k, i)
+                except OSError:
+                    break
+                if not sub.isdigit():
+                    continue
+                try:
+                    with winreg.OpenKey(k, sub) as k2:
+                        g = {"name": str(winreg.QueryValueEx(k2, "DriverDesc")[0])}
+                        for nm_, key_ in (("version", "DriverVersion"), ("date", "DriverDate"),
+                                          ("sw", "RadeonSoftwareVersion"), ("mem", "HardwareInformation.qwMemorySize")):
+                            try:
+                                g[nm_] = winreg.QueryValueEx(k2, key_)[0]
+                            except OSError:
+                                pass
+                except OSError:
+                    continue
+                virt = re.search(r"Microsoft|Basic|Remote|Virtual|Parsec|Meta", g["name"], re.I)
+                igpu = re.search(r"Radeon(\(TM\))? Graphics$|UHD|Iris|HD Graphics", g["name"], re.I)
+                rank = (0 if virt else (1 if igpu else 2), int(g.get("mem") or 0))
+                if best is None or rank > best[0]:
+                    best = (rank, g)
+        if best:
+            g = best[1]
+            rows = []
+            if g.get("mem"):
+                rows.append(("Memoria de video", "%d GB" % round(int(g["mem"]) / 2 ** 30)))
+            if g.get("version"):
+                rows.append(("Driver", driver_friendly(g["name"], str(g["version"]), str(g.get("sw") or "").strip())))
+            if g.get("date"):
+                try:
+                    m_, d_, y_ = (int(x) for x in str(g["date"]).split("-"))
+                    rows.append(("Fecha del driver", "%02d/%02d/%d" % (d_, m_, y_)))
+                except Exception:
+                    pass
+            out["gpu"] = (re.sub(r"\s+", " ", g["name"]).strip(), rows)
+    except Exception:
+        log_event("WARN", "No se pudo leer el detalle de la placa de video", sys.exc_info())
+    rows = []
+    mods = si.get("ram") or []
+    if mods:
+        caps = [int(m.get("Capacity") or 0) for m in mods]
+        if all(caps):
+            rows.append(("Módulos", "%d × %d GB" % (len(mods), round(caps[0] / 2 ** 30)) if len(set(caps)) == 1
+                         else " + ".join("%d GB" % round(c / 2 ** 30) for c in caps)))
+        sp = mods[0].get("ConfiguredClockSpeed") or mods[0].get("Speed")
+        if sp:
+            rows.append(("Velocidad", "%s MT/s" % sp))
+        pn = (mods[0].get("PartNumber") or "").strip()
+        if pn:
+            rows.append(("Modelo", pn))
+    out["ram"] = ("Memoria RAM", rows)
+    return out
+
+
+def ram_now():
+    """(usada GB, total GB) en este momento, instantáneo; None si no se puede."""
+    try:
+        import ctypes
+
+        class MSX(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
+                (n_, ctypes.c_ulonglong) for n_ in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                                    "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                                    "ullAvailExtendedVirtual")]
+        m = MSX()
+        m.dwLength = ctypes.sizeof(m)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return (m.ullTotalPhys - m.ullAvailPhys) / 2 ** 30, m.ullTotalPhys / 2 ** 30
+    except Exception:
+        pass
+    return None
+
+
 # ----------------------------------------------------------------------------------------------
 # PC MANAGER — etapa 1: "Estado de la PC" (solo lee; no borra ni cambia nada)
 # ----------------------------------------------------------------------------------------------
@@ -10304,10 +10435,91 @@ def build_ui():
         if re.search(r"\b(RX|RTX|GTX|GT|Arc|Radeon|GeForce|Iris|UHD|Vega)\b", t_, re.I):
             return "device-gamepad-2"
         return "cpu"
+    HW_BADGES = hw_badges()
     HW_CHIPS = [tk.Label(bfr, text=t_, bg=CHIP_BG, fg=CHIP_FG, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
-                         compound="left", highlightthickness=1, highlightbackground=CHIP_LINE) for t_, c_ in hw_badges()]
+                         compound="left", highlightthickness=1, highlightbackground=CHIP_LINE) for t_, c_ in HW_BADGES]
+    HW_COL = [c_ for t_, c_ in HW_BADGES]
     for l_ in HW_CHIPS:
         l_.pack(side="left", padx=(px(0), px(6)))     # los íconos se ponen apenas existe I() (más abajo)
+    # Tarjeta al pasar el mouse por un chip de hardware: se arma recién al apoyar el mouse (nada corre de fondo) y el
+    # detalle fijo se lee una sola vez; la RAM en uso se lee en el momento (es instantáneo).
+    HWT = {"win": None, "after": None, "det": None, "det_si": None}
+
+    def hw_kind(t_):
+        return {"stack-2": "ram", "device-gamepad-2": "gpu"}.get(hw_icon(t_), "cpu")
+
+    def hw_tip_hide(e=None):
+        if HWT["after"]:
+            try:
+                root.after_cancel(HWT["after"])
+            except Exception:
+                pass
+            HWT["after"] = None
+        if HWT["win"] is not None:
+            try:
+                HWT["win"].destroy()
+            except Exception:
+                pass
+            HWT["win"] = None
+
+    def hw_tip_show(lbl, col):
+        HWT["after"] = None
+        if not lbl.winfo_exists():
+            return
+        if HWT["det"] is None or (HWT["det_si"] is None and S.get("sysinfo")):
+            HWT["det"], HWT["det_si"] = hw_details(S.get("sysinfo")), S.get("sysinfo")
+        kind = hw_kind(lbl.cget("text"))
+        title, rows = (HWT["det"] or {}).get(kind) or (lbl.cget("text"), [])
+        rows = list(rows)
+        if kind == "ram":
+            rn = ram_now()
+            if rn:
+                rows.insert(0, ("En uso ahora", "%.1f de %.1f GB (%.0f %%)" % (rn[0], rn[1], 100.0 * rn[0] / rn[1])))
+            if not S.get("sysinfo"):
+                rows.append(("Velocidad y módulos", "aparecen después del primer diagnóstico"))
+        bg_ = DARK["surf"] if DK else "#ffffff"
+        fg_ = DARK["fg"] if DK else "#1d1d1b"
+        mut = DARK["muted"] if DK else "#5f5e5a"
+        w_ = tk.Toplevel(root)
+        w_.withdraw()
+        w_.overrideredirect(True)
+        try:
+            w_.attributes("-topmost", True)
+        except Exception:
+            pass
+        w_.configure(bg=col)
+        box = tk.Frame(w_, bg=bg_, padx=px(12), pady=px(9))
+        box.pack(fill="both", expand=True, padx=px(2), pady=px(2))
+        tk.Label(box, text=title, bg=bg_, fg=fg_, font=(base_font, 10, "bold"), justify="left",
+                 image=I(hw_icon(lbl.cget("text")), 15, col if col != "#2d3e55" else (DARK["neon"] if DK else UI_ACCENT),
+                         gap=6), compound="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, px(5)))
+        for i_, (k_, v_) in enumerate(rows):
+            tk.Label(box, text=k_, bg=bg_, fg=mut, font=(base_font, 9)).grid(row=2 + i_, column=0, sticky="w",
+                                                                              padx=(0, px(14)))
+            tk.Label(box, text=v_, bg=bg_, fg=fg_, font=(base_font, 9, "bold")).grid(row=2 + i_, column=1, sticky="w")
+        w_.update_idletasks()
+        x_ = lbl.winfo_rootx()
+        y_ = lbl.winfo_rooty() + lbl.winfo_height() + px(6)
+        x_ = max(0, min(x_, root.winfo_screenwidth() - w_.winfo_reqwidth() - px(8)))
+        w_.geometry("+%d+%d" % (x_, y_))
+        w_.deiconify()
+        HWT["win"] = w_
+
+    def hw_chip_enter(lbl, col):
+        hw_tip_hide()
+        lbl.configure(bg=col, highlightbackground=col, fg="#ffffff",
+                      image=I(hw_icon(lbl.cget("text")), 13, "#ffffff", gap=5))
+        HWT["after"] = root.after(250, lambda: hw_tip_show(lbl, col))
+
+    def hw_chip_leave(lbl):
+        hw_tip_hide()
+        lbl.configure(bg=CHIP_BG, highlightbackground=CHIP_LINE, fg=CHIP_FG,
+                      image=I(hw_icon(lbl.cget("text")), 13, CHIP_IC, gap=5))
+
+    for l_, c_ in zip(HW_CHIPS, HW_COL):
+        hc_ = c_ if c_ != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")      # RAM: azul (no tiene marca)
+        l_.bind("<Enter>", lambda e, l=l_, c=hc_: hw_chip_enter(l, c))
+        l_.bind("<Leave>", lambda e, l=l_: hw_chip_leave(l))
     # chips de estado (sensores, administrador, modo juego): reemplazan la línea de texto de antes
     chips_fr = tk.Frame(bfr_all, bg=hb_)
     chips_fr.grid(row=0, column=1, sticky="w", padx=(px(6), px(0)))
