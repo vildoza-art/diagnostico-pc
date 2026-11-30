@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.53.2 Letras nítidas con monitores a distinta escala (p. ej. monitor 100 % y TV 4K 150 %): el programa dibuja en
+         píxeles reales (por-monitor) en vez de dejar que Windows estire la imagen, y se abre en el monitor donde está
+         el mouse con la escala de ese monitor. Los menús y ventanitas se ubican en la pantalla de la ventana.
   1.53.1 Test de red: si el servidor de prueba no deja descargar o subir, lo dice ("no se pudo medir" y por qué) en vez
          de mostrar un "+1 ms" que no midió nada, y esa parte no cuenta para la nota. Descargas de prueba más chicas
          (25 MB por pedido) para no chocar con el límite del servidor. El motivo queda en error_log.txt.
@@ -353,7 +356,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.53.1"
+VERSION = "1.53.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -7839,6 +7842,74 @@ def pcm_collect_quick():
     return d
 
 
+def set_dpi_awareness():
+    """Que Windows no "estire" la ventana (eso deja las letras borrosas cuando los monitores tienen distinta escala,
+    p. ej. monitor al 100 % y TV 4K al 150 %): el programa dibuja en píxeles reales. Devuelve el modo logrado."""
+    if not IS_WINDOWS:
+        return None
+    import ctypes
+    try:
+        f_ = ctypes.windll.user32.SetProcessDpiAwarenessContext
+        f_.restype = ctypes.c_bool
+        f_.argtypes = [ctypes.c_void_p]
+        if f_(ctypes.c_void_p(-4)):                 # PER_MONITOR_AWARE_V2 (Windows 10 1703 o más nuevo)
+            return "pmv2"
+    except Exception:
+        pass
+    for mode, name in ((2, "pm"), (1, "system")):
+        try:
+            if ctypes.windll.shcore.SetProcessDpiAwareness(mode) == 0:
+                return name
+        except Exception:
+            pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+        return "system"
+    except Exception:
+        return None
+
+
+def monitor_at(x=None, y=None):
+    """Monitor que contiene el punto (o el puntero del mouse): {"rect", "work", "dpi"} en píxeles reales; None si no
+    se puede saber."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        pt = wintypes.POINT()
+        if x is None or y is None:
+            if not u32.GetCursorPos(ctypes.byref(pt)):
+                return None
+        else:
+            pt.x, pt.y = int(x), int(y)
+        u32.MonitorFromPoint.restype = ctypes.c_void_p
+        u32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        hmon = u32.MonitorFromPoint(pt, 2)                      # MONITOR_DEFAULTTONEAREST
+
+        class MI(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+        mi = MI()
+        mi.cbSize = ctypes.sizeof(MI)
+        u32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        if not u32.GetMonitorInfoW(ctypes.c_void_p(hmon), ctypes.byref(mi)):
+            return None
+        dpi = None
+        try:
+            dx, dy = ctypes.c_uint(), ctypes.c_uint()
+            if ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(hmon), 0, ctypes.byref(dx), ctypes.byref(dy)) == 0:
+                dpi = int(dy.value)
+        except Exception:
+            pass
+        r_, w_ = mi.rcMonitor, mi.rcWork
+        return {"rect": (r_.left, r_.top, r_.right, r_.bottom), "work": (w_.left, w_.top, w_.right, w_.bottom),
+                "dpi": dpi}
+    except Exception:
+        return None
+
+
 def work_area(win=None):
     """(izq, arriba, der, abajo) del área de trabajo (la pantalla sin la barra de tareas)."""
     if IS_WINDOWS:
@@ -10574,15 +10645,7 @@ def build_ui():
     import tkinter as tk
     from tkinter import ttk, filedialog
 
-    if IS_WINDOWS:
-        try:
-            import ctypes
-            try:
-                ctypes.windll.shcore.SetProcessDpiAwareness(1)   # escalado 'del sistema'
-            except Exception:
-                ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
+    DPI_MODE = set_dpi_awareness()
 
     if IS_WINDOWS:
         # identidad propia en la barra de tareas: así Windows usa nuestro ícono y no el de Python
@@ -10604,6 +10667,28 @@ def build_ui():
         log_event("WARN", "No se pudo cargar el logo del programa", sys.exc_info())
     # sin iconbitmap(icono.ico): el .ico del instalador trae las imágenes en PNG, Tk no las lee y pisaba el logo
     # con un ícono en blanco en la barra de tareas. iconphoto (arriba) ya lo pone en todas las ventanas.
+    # La escala sale del monitor donde está el mouse al abrir (ahí está mirando el usuario) y la ventana se abre en
+    # ese monitor. Con varios monitores a distinta escala, cada uno se ve nítido (antes Windows estiraba la imagen).
+    START_MON = monitor_at() if DPI_MODE in ("pmv2", "pm") else None
+    if START_MON and START_MON.get("dpi"):
+        try:
+            from tkinter import font as tkfont
+            sys_dpi = float(root.tk.call("tk", "scaling")) * 72.0
+            if abs(sys_dpi - START_MON["dpi"]) > 1:
+                # las letras estándar de Tk vienen en píxeles del monitor principal: pasarlas a puntos para que
+                # sigan la escala del monitor donde se abre la ventana
+                for nm_ in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont",
+                            "TkSmallCaptionFont", "TkIconFont", "TkTooltipFont", "TkFixedFont"):
+                    try:
+                        f_ = tkfont.nametofont(nm_, root=root)
+                        sz_ = int(f_.cget("size"))
+                        if sz_ < 0:
+                            f_.configure(size=max(6, int(round(-sz_ * 72.0 / sys_dpi))))
+                    except Exception:
+                        pass
+                root.tk.call("tk", "scaling", START_MON["dpi"] / 72.0)
+        except Exception:
+            log_event("WARN", "No se pudo ajustar la escala al monitor", sys.exc_info())
     try:
         UI_SCALE = float(root.tk.call("tk", "scaling")) / (96.0 / 72.0)     # 1.0 = 100 %, 1.5 = 150 %...
     except Exception:
@@ -10613,11 +10698,27 @@ def build_ui():
     def px(n):
         """Tamaño en píxeles reales para un tamaño pensado al 100 % de escalado."""
         return int(round(n * UI_SCALE))
-    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    if START_MON:
+        ml_, mt_, mr_, mb_ = START_MON["work"]
+    else:
+        ml_, mt_, mr_, mb_ = 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
+    sw, sh = mr_ - ml_, mb_ - mt_
     w = min(max(int(sw * 0.6), px(820)), max(sw - px(40), 400))
     h = min(max(int(sh * 0.7), px(560)), max(sh - px(80), 300))
-    root.geometry("%dx%d+%d+%d" % (w, h, max((sw - w) // 2, 0), max((sh - h) // 3, 0)))
+    root.geometry("%dx%d+%d+%d" % (w, h, ml_ + max((sw - w) // 2, 0), mt_ + max((sh - h) // 3, 0)))
     root.minsize(min(px(420), sw), min(px(320), sh))
+
+    def scr(widget):
+        """(izq, arriba, der, abajo) del monitor donde está la ventana (para que los menús y ventanitas no se vayan a
+        otra pantalla)."""
+        try:
+            m_ = monitor_at(widget.winfo_rootx() + widget.winfo_width() // 2,
+                            widget.winfo_rooty() + widget.winfo_height() // 2) if START_MON else None
+        except Exception:
+            m_ = None
+        if m_:
+            return m_["work"]
+        return 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
     try:
         ttk.Style().theme_use("vista" if IS_WINDOWS else "clam")
     except Exception:
@@ -10820,7 +10921,8 @@ def build_ui():
         w_.update_idletasks()
         x_ = lbl.winfo_rootx()
         y_ = lbl.winfo_rooty() + lbl.winfo_height() + px(6)
-        x_ = max(0, min(x_, root.winfo_screenwidth() - w_.winfo_reqwidth() - px(8)))
+        l_s, _t, r_s, _b = scr(lbl)
+        x_ = max(l_s, min(x_, r_s - w_.winfo_reqwidth() - px(8)))
         w_.geometry("+%d+%d" % (x_, y_))
         w_.deiconify()
         HWT["win"] = w_
@@ -11848,16 +11950,16 @@ def build_ui():
                 sub_col=None if net_ok else LVL_COL_MAIN["warn"])
         w_.update_idletasks()
         W_, H_ = w_.winfo_reqwidth(), w_.winfo_reqheight()
-        sw, sh = w_.winfo_screenwidth(), w_.winfo_screenheight()
+        l_s, t_s, r_s, b_s = scr(anchor)
         if pos is not None:
             x_, y_ = pos
         else:
             x_ = anchor.winfo_rootx() + anchor.winfo_width() - W_
             y_ = anchor.winfo_rooty() + anchor.winfo_height() + px(4)
-            if y_ + H_ > sh - px(8):
+            if y_ + H_ > b_s - px(8):
                 y_ = anchor.winfo_rooty() - H_ - px(4)         # no entra abajo (por ejemplo, desde el panel): arriba
-        x_ = max(px(4), min(x_, sw - W_ - px(4)))
-        w_.geometry("+%d+%d" % (x_, max(0, y_)))
+        x_ = max(l_s + px(4), min(x_, r_s - W_ - px(4)))
+        w_.geometry("+%d+%d" % (x_, max(t_s, y_)))
         w_.deiconify()
         try:
             round_corners(w_)
@@ -12474,14 +12576,15 @@ def build_ui():
         """Abre (o trae al frente) la ventana de opciones, del tamaño justo y dentro de la pantalla."""
         if adv.state() == "withdrawn":
             gm_settings_refresh()
-            sw, sh = adv.winfo_screenwidth(), adv.winfo_screenheight()
+            l_s, t_s, r_s, b_s = scr(root)
+            sw, sh = r_s - l_s, b_s - t_s
             wd = min(px(820), int(sw * 0.92))
             adv_reflow(wd - px(24))
             adv.update_idletasks()
             ht = min(adv_body.winfo_reqheight() + px(8), sh - px(80))
-            x = min(max(0, root.winfo_x() + px(40)), sw - wd)
-            y = min(max(0, root.winfo_y() + px(40)), sh - ht - px(60))
-            adv.geometry("%dx%d+%d+%d" % (wd, ht, max(0, x), max(0, y)))
+            x = min(max(l_s, root.winfo_x() + px(40)), r_s - wd)
+            y = min(max(t_s, root.winfo_y() + px(40)), b_s - ht - px(60))
+            adv.geometry("%dx%d+%d+%d" % (wd, ht, max(l_s, x), max(t_s, y)))
             if DK and IS_WINDOWS:   # el marco de Windows existe recién al mostrarse: se muestra transparente,
                 show_dark(adv, adv.deiconify)     # se oscurece y después se ve (sin destello claro)
             else:
@@ -13332,13 +13435,14 @@ def build_ui():
             pcm_build()
         win = PCM["win"]
         if win.state() == "withdrawn":
-            sw_, sh_ = win.winfo_screenwidth(), win.winfo_screenheight()
+            l_s, t_s, r_s, b_s = scr(root)
+            sw_, sh_ = r_s - l_s, b_s - t_s
             wd = min(px(760), int(sw_ * 0.92))
             pcm_layout(wd - px(44))
             win.update_idletasks()
             ht = min(win.winfo_reqheight() + px(20), sh_ - px(80))
-            x = min(max(0, root.winfo_x() + px(60)), max(0, sw_ - wd))
-            y = min(max(0, root.winfo_y() + px(60)), max(0, sh_ - ht - px(60)))
+            x = min(max(l_s, root.winfo_x() + px(60)), max(l_s, r_s - wd))
+            y = min(max(t_s, root.winfo_y() + px(60)), max(t_s, b_s - ht - px(60)))
             win.geometry("%dx%d+%d+%d" % (wd, ht, x, y))
             if DK and IS_WINDOWS:
                 show_dark(win, win.deiconify)
