@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.53.3 Ping a San Pablo: 20 conexiones en vez de 10 y aviso solo si lo normal se aleja del mejor caso o hay picos
+         grandes; la variación entre conexiones sola (que incluye la demora del servidor de Amazon) es un dato, no un
+         problema de la red.
   1.53.2 Letras nítidas con monitores a distinta escala (p. ej. monitor 100 % y TV 4K 150 %): el programa dibuja en
          píxeles reales (por-monitor) en vez de dejar que Windows estire la imagen, y se abre en el monitor donde está
          el mouse con la escala de ese monitor. Los menús y ventanitas se ubican en la pantalla de la ventana.
@@ -356,7 +359,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.53.2"
+VERSION = "1.53.3"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -3945,7 +3948,7 @@ def net_summary(res):
 # Los servidores de juego no responden ping. El tiempo de abrir una conexión TCP (ida y vuelta del saludo) con un
 # punto de Amazon en San Pablo mide lo mismo que un ping hasta ese centro de datos (es lo que usa cloudping.info).
 REGION_TARGETS = (("San Pablo, Brasil (Amazon)", "dynamodb.sa-east-1.amazonaws.com", 443),)
-REGION_TRIES = 10
+REGION_TRIES = 20         # más muestras: una conexión TCP varía más que un ping
 DNS_PUBLIC = (("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9"), ("OpenDNS", "208.67.222.222"))
 DNS_NAMES = ("google.com", "youtube.com", "steampowered.com", "epicgames.com", "ea.com", "battle.net", "discord.com",
              "microsoft.com")
@@ -9134,10 +9137,21 @@ def region_finding(name, vals, ref_ms=None):
         NET_INET, ref_ms, max(0.0, st["med"] - ref_ms))) if ref_ms is not None else ""
     det = "%.0f ms normalmente (mejor %.0f, peor %.0f, variación %.1f ms); sin respuesta %d de %d.%s" % (
         st["med"], st["min"], st["max"], st["jitter"], st["lost"], st["sent"], ref)
-    bad = st["lost"] >= 2 or st["jitter"] >= 15 or (st["max"] - st["med"]) >= 60
-    return ((WARN if bad else OK), "Ping a %s" % name, det,
-            "El camino hasta los servidores es inestable: si tu red de casa y el ping a Buenos Aires están bien, es la "
-            "ruta del proveedor. Repetí la prueba en otro horario para ver si cambia." if bad else "")
+    # Se juzga con lo que se siente al jugar: cuánto se aleja lo normal del mejor caso y los picos grandes. El salto
+    # entre una conexión y la siguiente (variación) también incluye lo que tarda el servidor de Amazon en atender,
+    # así que solo cuenta como aviso suave.
+    bad = st["lost"] >= 2 or (st["med"] - st["min"]) >= 25 or (st["p95"] - st["min"]) >= 80
+    soft = not bad and (st["jitter"] >= 15 or (st["p95"] - st["min"]) >= 40)
+    note = ("Es una conexión común: si tu router prioriza el tráfico de juegos (QoS, SQM), la partida puede andar más "
+            "pareja que esto.")
+    if bad:
+        return (WARN, "Ping a %s" % name, det,
+                "El camino hasta allá anduvo inestable: si tu red de casa y el ping sin carga están bien, es la ruta del "
+                "proveedor. Repetí la prueba en otro horario para ver si cambia. " + note)
+    if soft:
+        return (INFO, "Ping a %s" % name, det,
+                "Algo de variación, normal en hora pico; no debería notarse en el juego. " + note)
+    return (OK, "Ping a %s" % name, det, "")
 
 
 def net_full_report(res, region, dns_rank, dns_current, gw):
