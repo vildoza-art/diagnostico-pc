@@ -14,6 +14,14 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.53.0 Nueva tarjeta "Probar la red" en la ventana principal. Un toque (1 minuto): ping sin carga y con la conexión
+         cargada, red de casa, ping a San Pablo (Amazon, donde están los servidores de muchos juegos; se mide el tiempo de
+         abrir una conexión porque no responden ping) y test de DNS (el tuyo, el router, Cloudflare, Google, Quad9 y
+         OpenDNS: nombres comunes, nombres nuevos y sin respuesta; dice si conviene cambiarlo y dónde, sin tocar nada).
+         Flechita: prueba de estabilidad de 5, 15 o 30 min (router e internet cada segundo, minuto a minuto, separa
+         "casa" de "proveedor"; si la cortás después del primer minuto se guarda lo medido). Opciones avanzadas → Modo
+         juego muestra la Integridad de memoria (aislamiento del núcleo) con un botón para abrirla; no la cambia solo.
+         Los consejos del test de red ya no asumen un MikroTik.
   1.52.0 Chips de CPU, GPU y RAM con vida: al apoyar el mouse se pintan del color de la marca (AMD rojo, NVIDIA verde,
          Intel azul; RAM azul) y muestran una tarjeta con el detalle (núcleos e hilos, frecuencia, memoria de video,
          driver y fecha, RAM en uso ahora, módulos y velocidad). Se arma solo al apoyar el mouse: nada corre de fondo.
@@ -333,6 +341,7 @@ import zlib
 import csv
 import hashlib
 import statistics
+import random
 import urllib.request
 import math
 import html as _html
@@ -341,7 +350,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.52.0"
+VERSION = "1.53.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -351,20 +360,21 @@ EXPERT_SHOW, EXPERT_HIDE = "▸ Mostrar opciones de experto (overclock)", "▾ O
 WINDOW_TITLE = "%s  v%s" % (APP_TITLE, VERSION)
 # colores de la interfaz (estilos fijos: no cuestan nada mientras el programa corre)
 UI_ACCENT, UI_ACCENT_SUB = "#1f4e8c", "#c9d8ef"
-CARD_COLORS = ("#2a78d6", "#1f9d55", "#d08a00", "#7a5af5", "#c2417e")
+CARD_COLORS = ("#2a78d6", "#1f9d55", "#0f8b8d", "#d08a00", "#7a5af5", "#c2417e")
 # modo oscuro "gamer": fondo casi negro y acentos neón (se elige en Opciones avanzadas → Apariencia)
 THEMES = ("Oscuro", "Claro")
 DARK = {"bg": "#14161c", "surf": "#1c2030", "surf2": "#262b3d", "fg": "#e6e8ee", "muted": "#8a90a0",
         "border": "#3a4256", "head": "#0e1015", "neon": "#00e5ff", "text_bg": "#0e1015", "text_fg": "#c4cbdb",
         "trough": "#232838", "disabled": "#5a6070", "warn_bg": "#3a2c00", "warn_fg": "#ffcc66"}
-CARD_COLORS_DARK = ("#00e5ff", "#39ff88", "#ffb000", "#b26bff", "#ff4fa3")
+CARD_COLORS_DARK = ("#00e5ff", "#39ff88", "#2ee6c8", "#ffb000", "#b26bff", "#ff4fa3")
 # etiquetas del equipo en modo oscuro: fondo oscuro teñido + texto claro del color de la marca
 BADGE_DARK = {"#c62828": ("#3a0d14", "#ff6b7d"), "#4e8a00": ("#16300a", "#8fe05a"),
               "#0a84d6": ("#0a2740", "#5cc0ff"), "#2d3e55": ("#1c2130", "#aab3c8")}
 BTN_GAME, BTN_GAME_STOP = "Medir un juego", "Terminar y ver resultado"
 BTN_PCM = "PC Manager"
+BTN_NET = "Probar la red"
 BTN_CHECK, BTN_RAM, BTN_RAM_STOP, BTN_HTML = "Chequeo de la PC", "Test de memoria RAM", "Detener test de RAM", "Ver resultados"
-BTN_ICON = {BTN_GAME: "player-play", BTN_GAME_STOP: "player-stop", BTN_PCM: "adjustments", BTN_CHECK: "stethoscope",
+BTN_ICON = {BTN_NET: "wifi", BTN_GAME: "player-play", BTN_GAME_STOP: "player-stop", BTN_PCM: "adjustments", BTN_CHECK: "stethoscope",
             BTN_RAM: "stack-2", BTN_RAM_STOP: "player-stop", BTN_HTML: "report-analytics"}
 
 
@@ -3775,15 +3785,16 @@ def net_grade(idle, down, up):
     if bloat > 30:
         side = "bajada" if (down["med"] or 0) - idle["med"] >= (up["med"] or 0) - idle["med"] else "subida"
         tips.append("El ping sube mucho cuando la conexión está cargada (%s): si alguien descarga o sube algo mientras "
-                    "jugás, vas a notar lag. En el MikroTik, bajá el límite de %s del CAKE (alrededor del 90 %% de lo "
-                    "que mide este test)." % (side, side))
+                    "jugás, vas a notar lag. Si tu router tiene control de tráfico (SQM o CAKE, como un MikroTik), bajá el límite "
+                    "de %s a alrededor del 90 %% de lo que mide este test." % (side, side))
     if loss >= 2:
         if net_loss_real(idle) >= 2:
             tips.append("Se pierden pings aun sin carga (%.0f %%): si es por Wi-Fi, probá con cable; si no, puede ser "
                         "la línea del proveedor." % idle["loss"])
         else:
             tips.append("Se perdieron pings solo con la conexión cargada (%.0f %%): el router descarta paquetes cuando se "
-                        "llena. Si pasa seguido, bajá un poco el límite del CAKE." % loss)
+                        "llena. Si pasa seguido y tu router tiene control de tráfico (SQM o CAKE), bajá un poco el "
+                        "límite." % loss)
     if (idle["jit"] or 0) > 10:
         tips.append("El ping varía bastante aun sin carga (%.0f ms)." % idle["jit"])
     if bloat <= 5 and loss < 1:
@@ -3894,6 +3905,174 @@ def net_summary(res):
     if res.get("err") and not (md or mu):
         parts.append("no se pudo cargar la conexión (%s), así que la prueba con carga no vale" % res["err"][:60])
     return "%s. %s." % (word, "; ".join(parts)), tip
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# RED: ping a San Pablo, test de DNS y prueba larga de estabilidad (todo a pedido; nada queda corriendo)
+# ---------------------------------------------------------------------------------------------------------------
+# Los servidores de juego no responden ping. El tiempo de abrir una conexión TCP (ida y vuelta del saludo) con un
+# punto de Amazon en San Pablo mide lo mismo que un ping hasta ese centro de datos (es lo que usa cloudping.info).
+REGION_TARGETS = (("San Pablo, Brasil (Amazon)", "dynamodb.sa-east-1.amazonaws.com", 443),)
+REGION_TRIES = 10
+DNS_PUBLIC = (("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9"), ("OpenDNS", "208.67.222.222"))
+DNS_NAMES = ("google.com", "youtube.com", "steampowered.com", "epicgames.com", "ea.com", "battle.net", "discord.com",
+             "microsoft.com")
+DNS_UNCACHED = ("google.com", "microsoft.com", "amazon.com", "youtube.com")     # dominios sin DNSSEC (ver dns_bench)
+DNS_TIMEOUT_S = 1.5
+DNS_SAME_MS = 3.0          # diferencias menores no se notan
+
+
+def tcp_rtt(host, port=443, tries=REGION_TRIES, cancel=None, timeout=2.0):
+    """Tiempo (ms) de abrir una conexión TCP, varias veces; -1 = no conectó. Resuelve el nombre una sola vez."""
+    import socket
+    try:
+        ip = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    except OSError:
+        return None, []
+    vals = []
+    for i in range(tries):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
+        t0 = time.perf_counter()
+        try:
+            s_ = socket.create_connection((ip, port), timeout=timeout)
+            vals.append((time.perf_counter() - t0) * 1000.0)
+            s_.close()
+        except OSError:
+            vals.append(-1)
+        time.sleep(0.25)
+    return ip, vals
+
+
+def dns_packet(name, qid):
+    """Consulta DNS tipo A, con recursión pedida."""
+    q_ = b"".join(bytes([len(p)]) + p.encode("ascii") for p in name.strip(".").split(".")) + b"\0"
+    return struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + q_ + struct.pack(">HH", 1, 1)
+
+
+def dns_query(server, name, timeout=DNS_TIMEOUT_S):
+    """(ms, rcode) de una consulta UDP al servidor, o (None, None) si no respondió a tiempo."""
+    import socket
+    qid = random.randint(0, 65535)
+    s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s_.settimeout(timeout)
+        t0 = time.perf_counter()
+        s_.sendto(dns_packet(name, qid), (server, 53))
+        end = t0 + timeout
+        while True:
+            s_.settimeout(max(0.01, end - time.perf_counter()))
+            data, _a = s_.recvfrom(2048)
+            if len(data) >= 12 and struct.unpack(">H", data[:2])[0] == qid:
+                return (time.perf_counter() - t0) * 1000.0, data[3] & 0x0F
+    except OSError:
+        return None, None
+    finally:
+        s_.close()
+
+
+def dns_system_servers():
+    """Los DNS IPv4 que usa Windows en la conexión que sale a internet (la que tiene puerta de enlace)."""
+    if not IS_WINDOWS:
+        return []
+    ok, out = run_ps("$c = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -and "
+                     "$_.NetAdapter.Status -eq 'Up' }; @($c | ForEach-Object { $_.DNSServer } | Where-Object { "
+                     "$_.AddressFamily -eq 2 } | ForEach-Object { $_.ServerAddresses }) | ConvertTo-Json -Compress",
+                     timeout=30)
+    if not ok:
+        return []
+    try:
+        v = as_list(json.loads(out or "[]"))
+    except ValueError:
+        return []
+    seen = []
+    for x in v:
+        if isinstance(x, str) and re.match(r"^\d+\.\d+\.\d+\.\d+$", x) and x not in seen:
+            seen.append(x)
+    return seen
+
+
+def dns_bench(servers, cancel=None, on_progress=None, rounds=3, query=None):
+    """Compara servidores DNS. servers: [(nombre, ip)]. Por servidor: respuesta de nombres comunes (ya guardados en el
+    servidor: lo que pasa casi siempre), de nombres nuevos (el servidor tiene que ir a buscarlos) y cuántas no
+    respondió. Las rondas se intercalan entre servidores para que un pico de la red no castigue a uno solo.
+    Devuelve [{name, ip, cached, uncached, fail_pct, score}] ordenado del mejor al peor."""
+    query = query or dns_query
+    res = {ip: {"name": n, "ip": ip, "c": [], "u": [], "sent": 0, "fail": 0} for n, ip in servers}
+    plan = [("warm", nm) for nm in DNS_NAMES] + [("c", nm) for _r in range(rounds) for nm in DNS_NAMES] + [
+        ("u", "%s.%s" % ("".join(random.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(12)), d_))
+        for d_ in DNS_UNCACHED]
+    total, done = len(plan) * len(res), 0
+    for kind, nm in plan:
+        for ip, r_ in res.items():
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            ms, rc = query(ip, nm)
+            done += 1
+            if on_progress:
+                on_progress(done, total)
+            if kind == "warm":
+                continue
+            r_["sent"] += 1
+            if ms is None or (kind == "c" and rc not in (0, None)):
+                r_["fail"] += 1
+                continue
+            r_[kind].append(ms)
+    out = []
+    for r_ in res.values():
+        c_ = statistics.median(r_["c"]) if r_["c"] else None
+        u_ = statistics.median(r_["u"]) if r_["u"] else None
+        fp_ = 100.0 * r_["fail"] / r_["sent"] if r_["sent"] else 100.0
+        # lo que más pesa es lo de todos los días (nombres comunes); fallar es lo peor (se nota como "no carga")
+        score = (c_ if c_ is not None else 999) * 0.7 + (u_ if u_ is not None else 999) * 0.3 + fp_ * 20
+        out.append({"name": r_["name"], "ip": r_["ip"], "cached": c_, "uncached": u_, "fail_pct": fp_, "score": score})
+    return sorted(out, key=lambda x: x["score"])
+
+
+def dns_verdict(rank, current_ip, gw=None):
+    """(nivel, texto, consejo) comparando el DNS que usás con el mejor medido. Lógica pura."""
+    if not rank:
+        return WARN, "No respondió ningún servidor DNS.", "Revisá la conexión a internet."
+    best = rank[0]
+    cur = next((x for x in rank if x["ip"] == current_ip), None)
+    if cur is None or cur["cached"] is None:
+        return INFO, "El mejor desde tu casa: %s (%s)." % (best["name"], best["ip"]), ""
+    where = ("en tu router (así sigue valiendo para toda la casa y para lo que tengas configurado ahí)"
+             if gw and current_ip == gw else
+             "en Windows: Configuración → Red e Internet → tu conexión → Asignación de servidor DNS → Editar")
+    if cur is best or (cur["fail_pct"] < 5 and best["cached"] is not None and
+                       cur["cached"] - best["cached"] <= max(DNS_SAME_MS, 0.15 * best["cached"]) and
+                       (cur["uncached"] or 999) - (best["uncached"] or 999) <= 25):
+        return OK, "El que usás ahora (%s) está entre los más rápidos: no hace falta cambiarlo." % (
+            cur["name"][0].lower() + cur["name"][1:] if cur["name"].startswith("Tu ") else cur["name"]), ""
+    sev = WARN if cur["fail_pct"] >= 5 or cur["cached"] - (best["cached"] or 0) >= 20 else INFO
+    return sev, ("%s respondió más rápido que el que usás ahora (%s): %.0f ms contra %.0f ms en los nombres de todos "
+                 "los días%s." % (best["name"], cur["name"], best["cached"], cur["cached"],
+                                  (", y el tuyo no respondió el %.0f %% de las veces" % cur["fail_pct"])
+                                  if cur["fail_pct"] >= 5 else "")), (
+        "Si querés cambiarlo, ponelo %s: %s y como segundo %s. Ojo: no cambia el ping dentro del juego; acelera el "
+        "arranque de launchers, el login, la búsqueda de partida y las páginas." % (
+            where, best["ip"], DNS_SECOND.get(best["ip"], best["ip"])))
+
+
+DNS_SECOND = {"1.1.1.1": "1.0.0.1", "8.8.8.8": "8.8.4.4", "9.9.9.9": "149.112.112.112",
+              "208.67.222.222": "208.67.220.220"}
+
+
+def net_minutes(rows):
+    """Resumen por minuto de una prueba de estabilidad: [(inicio, router(med, perdidos, n), internet(med, máx,
+    perdidos, n))]. rows: [hora, ms router, ms internet] con -1 perdido y None no medido. Lógica pura."""
+    by = {}
+    for r in rows:
+        by.setdefault(int(r[0]) // 60 * 60, []).append(r)
+    out = []
+    for k in sorted(by):
+        g = [r[1] for r in by[k] if r[1] is not None]
+        i = [r[2] for r in by[k] if r[2] is not None]
+        gok, iok = [v for v in g if v >= 0], [v for v in i if v >= 0]
+        out.append((k, (statistics.median(gok) if gok else None, len(g) - len(gok), len(g)),
+                    (statistics.median(iok) if iok else None, max(iok) if iok else None, len(i) - len(iok), len(i))))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -8273,6 +8452,21 @@ def game_settings_check():
     return out
 
 
+def hvci_state():
+    """Integridad de memoria (aislamiento del núcleo): True prendida, False apagada, None no se sabe."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity") as k:
+            return bool(winreg.QueryValueEx(k, "Enabled")[0])
+    except OSError:
+        return False             # sin la clave: nunca se prendió
+    except Exception:
+        return None
+
+
 def game_settings_fix(keys):
     """Corrige los ajustes pedidos y guarda cómo estaban (game_settings_undo los vuelve atrás)."""
     import winreg
@@ -8812,6 +9006,102 @@ def recent_sessions(n=6, scan=80):
             if len(out) >= n:
                 break
     return out
+
+
+def _report_text(title, findings, verdict_ok, verdict_bad, extra=(), how=()):
+    """Informe de texto con el mismo formato que los demás (así sale en la tarjeta de resultado)."""
+    worst = max((SEV_ORDER.index(x[0]) for x in findings), default=0)
+    L = ["INFORME DE DIAGNÓSTICO — %s (%s)" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), title), "=" * 70,
+         "VEREDICTO: " + (verdict_bad if worst >= SEV_ORDER.index(WARN) else verdict_ok), "", "HALLAZGOS"]
+    for sv, t_, d_, a_ in findings:
+        L.append("[%s] %s — %s" % (sv, t_, d_))
+        if a_:
+            L.append("      → %s" % a_)
+    L += [""] + list(extra)
+    if how:
+        L += ["", "CÓMO LEERLO"] + ["- " + h_ for h_ in how]
+    L += ["", "HERRAMIENTA: v%s" % VERSION]
+    return "\n".join(L)
+
+
+def region_finding(name, vals, ref_ms=None):
+    """Hallazgo del ping (tiempo de conexión) a la región de los servidores. Lógica pura."""
+    st = _net_stats(vals) if vals else None
+    if not st or st.get("med") is None:
+        return (WARN, "Ping a %s" % name, "No se pudo conectar (%d intento(s))." % (st or {}).get("sent", 0),
+                "Puede ser un corte de internet o un firewall que bloquea conexiones salientes.")
+    ref = (" Hasta el servidor de Cloudflare más cercano (%s) tarda %.0f ms: el viaje hasta allá suma unos %.0f ms." % (
+        NET_INET, ref_ms, max(0.0, st["med"] - ref_ms))) if ref_ms is not None else ""
+    det = "%.0f ms normalmente (mejor %.0f, peor %.0f, variación %.1f ms); sin respuesta %d de %d.%s" % (
+        st["med"], st["min"], st["max"], st["jitter"], st["lost"], st["sent"], ref)
+    bad = st["lost"] >= 2 or st["jitter"] >= 15 or (st["max"] - st["med"]) >= 60
+    return ((WARN if bad else OK), "Ping a %s" % name, det,
+            "El camino hasta los servidores es inestable: si tu red de casa y el ping a Buenos Aires están bien, es la "
+            "ruta del proveedor. Repetí la prueba en otro horario para ver si cambia." if bad else "")
+
+
+def net_full_report(res, region, dns_rank, dns_current, gw):
+    """Informe de la prueba completa de red: carga (bufferbloat), router, San Pablo y DNS."""
+    F = []
+    P_ = res["phases"]
+    word, lvl, tip = res["grade"]
+    txt_, _t = net_summary(res)
+    F.append((OK if lvl == "ok" else (CRIT if lvl == "bad" and P_["idle"]["med"] is None else WARN),
+              "Para jugar online", txt_, tip))
+    gs = res.get("gw_stats")
+    if gs and gs.get("med") is not None:
+        bad_ = (gs.get("loss") or 0) >= NET_LOSS_WARN
+        F.append((WARN if bad_ else OK, "Red de tu casa (PC → router %s)" % (res.get("gw") or "?"),
+                  "Responde en %s; perdidos %.0f %%." % (_ms_txt(gs["med"]), gs.get("loss") or 0),
+                  "Si usás Wi-Fi probá con cable; si ya es cable, cambiá el cable o el puerto del router." if bad_ else ""))
+    for name, vals in region or []:
+        F.append(region_finding(name, vals, P_["idle"]["med"]))
+    extra = []
+    if dns_rank:
+        sev, det, act = dns_verdict(dns_rank, dns_current, gw)
+        F.append((sev, "DNS (traduce nombres de páginas y servidores a direcciones)", det, act))
+        extra = ["DNS MEDIDOS (del más rápido al más lento)"]
+        for x in dns_rank:
+            extra.append("  %-22s %-15s nombres comunes %s · nombres nuevos %s · sin respuesta %.0f %%%s" % (
+                x["name"], x["ip"], ("%.0f ms" % x["cached"]) if x["cached"] is not None else "—",
+                ("%.0f ms" % x["uncached"]) if x["uncached"] is not None else "—", x["fail_pct"],
+                "   ← el que usás" if x["ip"] == dns_current else ""))
+    elif dns_rank is not None:
+        F.append((INFO, "DNS (traduce nombres de páginas y servidores a direcciones)",
+                  "No se pudo medir (ningún servidor respondió).", ""))
+    how = ("Para jugar online: cuánto sube el ping cuando la conexión está cargada (alguien descarga o sube algo). Es lo "
+           "que más se nota en una partida.",
+           "Ping a San Pablo: los servidores de muchos juegos para Sudamérica están ahí. No responden ping, así que se "
+           "mide el tiempo de abrir una conexión con Amazon en esa ciudad (es equivalente).",
+           "DNS: solo se usa al conectarse (launcher, login, buscar partida, páginas). No cambia el ping dentro de la "
+           "partida.")
+    return _report_text("prueba de red", F, "RED BUENA PARA JUGAR.", "LA RED TIENE COSAS PARA MEJORAR (ver avisos).",
+                        extra, how)
+
+
+def net_long_report(meta, planned_s, cut=False):
+    """Informe de la prueba larga: router e internet cada segundo, resumido por minuto."""
+    rows = (meta or {}).get("rows") or []
+    fp_ = {"per_sec": [(int(r[0]), 0) for r in rows]}
+    analyze_net_play(fp_, meta)
+    F = []
+    for sv, t_, d_, a_ in net_findings(fp_):
+        F.append((sv, t_.replace("durante el juego", "durante la prueba"), d_, a_))
+    dur = (rows[-1][0] - rows[0][0]) if len(rows) > 1 else 0
+    F.insert(0, (INFO, "Duración", "%s%s de pings al router y a internet, uno por segundo." % (
+        fmt_dur(dur), (" (cortada antes de los %s)" % fmt_dur(planned_s)) if cut else ""), ""))
+    extra = ["MINUTO A MINUTO (router: mediana y perdidos · internet: mediana, peor y perdidos)"]
+    for k, g, i in net_minutes(rows):
+        flag = "  ← casa" if g[1] else ("  ← proveedor" if i[2] or (i[1] or 0) >= (i[0] or 0) + NET_SPIKE_MS else "")
+        extra.append("  %s  router %s, %d perdido(s) · internet %s (peor %s), %d perdido(s)%s" % (
+            _hms(k), _ms_txt(g[0]) if g[2] else "—", g[1], ("%.0f ms" % i[0]) if i[0] is not None else "—",
+            ("%.0f ms" % i[1]) if i[1] is not None else "—", i[2], flag))
+    how = ("Router: tu red de casa (cable o Wi-Fi). Si acá se pierde algo, el problema está adentro de tu casa.",
+           "Internet: hasta %s. Si el router responde bien y acá se pierde o sube mucho, es el proveedor." % NET_INET,
+           "'← casa' y '← proveedor' marcan los minutos con problemas. El informe tiene fecha y hora: sirve como prueba "
+           "para un reclamo.")
+    return _report_text("estabilidad de la red", F, "RED ESTABLE DURANTE LA PRUEBA.",
+                        "HUBO PROBLEMAS DE ESTABILIDAD (ver avisos y minuto a minuto).", extra, how)
 
 
 def report_summary(text):
@@ -11032,13 +11322,14 @@ def build_ui():
             res_fr.grid_remove()
             return
         REP["path"], REP["html"] = path, S.get("last_html")
-        conn = [x for x in items if x[1].startswith("Conexión de la partida")]     # siempre a la vista
+        conn = [x for x in items if x[1].startswith(("Conexión de la partida", "Para jugar online", "Ping a ", "DNS ",
+                                                       "Internet durante la prueba"))]     # siempre a la vista
         bad = conn + [x for x in items if x[0] in ("CRÍTICO", "AVISO") and x not in conn]
         res_fr.columnconfigure(1, weight=1)
         kind = "bad" if any(x[0] == "CRÍTICO" for x in bad) else (
             "warn" if any(x[0] == "AVISO" for x in bad) else "ok")
         col_ = LVL_COL_MAIN[kind]
-        tk.Label(res_fr, image=I("wifi" if S.get("report_kind") == "red" else
+        tk.Label(res_fr, image=I("wifi" if str(S.get("report_kind")).startswith("red") else
                                  "stethoscope" if not (S.get("fps") or {}).get("per_sec") else "player-play", 20, col_),
                  bg=CARD_BG).grid(row=0, column=0, rowspan=2, sticky="nw", padx=(px(12), px(10)), pady=(px(10), 0))
         when = datetime.datetime.now().strftime("%H:%M")
@@ -11047,6 +11338,10 @@ def build_ui():
         kind_ = S.pop("report_kind", None)
         if kind_ == "red":
             title = "Resultado de la red de la partida · %s" % when
+        elif kind_ == "red_test":
+            title = "Resultado de la prueba de red · %s" % when
+        elif kind_ == "red_long":
+            title = "Resultado de la prueba de estabilidad · %s" % when
         elif fp_.get("per_sec") and fp_.get("game"):
             title = "Resultado de la partida (%s) · %s" % (game_label(fp_["game"]), when)
         top = tk.Frame(res_fr, bg=CARD_BG)
@@ -11422,7 +11717,7 @@ def build_ui():
     # ---- menú de "Medir un juego" (la flechita): qué más se hace al medir, y medir solo la red de la partida
     MM = {"win": None}
 
-    def meas_menu(anchor, topmost=False, pos=None):
+    def meas_menu(anchor, topmost=False, pos=None, kind="game"):
         """Ventanita con las opciones de la medición. Se cierra al tocar afuera o con Esc."""
         if MM["win"] is not None and pos is None:
             meas_menu_close()
@@ -11495,22 +11790,32 @@ def build_ui():
             tween(sw_, "sw", 150, st)
             w_.after(200, lambda: save_settings(current_settings()))
 
-        tk.Label(box, text="Al medir un juego, también:", bg=bg_, fg=mut, font=(base_font, 8),
-                 anchor="w").pack(fill="x", padx=px(8), pady=(px(2), px(2)))
-        row("toggle-right" if gm_auto_var.get() else "toggle-left", "Prender el modo juego",
-            "Pausa actualizaciones y búsqueda, y libera RAM de programas de fondo", lambda sw_: toggle(gm_auto_var, sw_),
-            on=gm_auto_var.get())
-        row("toggle-right" if (meas_net_var.get() and net_ok) else "toggle-left", "Medir la conexión de la partida",
-            "Ping y cortes con el rival o el servidor" if net_ok else "No disponible: %s" % net_why,
-            lambda sw_: toggle(meas_net_var, sw_), on=bool(meas_net_var.get() and net_ok), enabled=net_ok,
-            sub_col=None if net_ok else LVL_COL_MAIN["warn"])
-        tk.Frame(box, bg=line, height=1).pack(fill="x", padx=px(8), pady=px(4))
-        busy_ = S["pm"] is not None or S["busy"] or NO["mn"] is not None
-        row("wifi", "Medir solo la red de la partida",
-            ("Sin FPS: para probar con quién o desde dónde jugás" if not busy_ else "Esperá a que termine lo que está corriendo")
-            if net_ok else "No disponible: %s" % net_why,
-            lambda: (meas_menu_close(), netonly_start()), enabled=net_ok and not busy_,
-            sub_col=None if net_ok else LVL_COL_MAIN["warn"])
+        if kind == "net":
+            busy_n = net_busy_msg()
+            tk.Label(box, text="Prueba de estabilidad: router e internet, un ping por segundo", bg=bg_, fg=mut,
+                     font=(base_font, 8), anchor="w").pack(fill="x", padx=px(8), pady=(px(2), px(2)))
+            for mins_, sub_ in ((5, "Para ver cómo está la conexión ahora"),
+                                (15, "Para cortes o lag que aparecen cada tanto"),
+                                (30, "Para dejarla mientras jugás o en el horario en que anda mal")):
+                row("clock", "%d minutos" % mins_, busy_n or sub_, lambda m=mins_: (meas_menu_close(), on_net_long(m)),
+                    enabled=not busy_n, sub_col=LVL_COL_MAIN["warn"] if busy_n else None)
+        else:
+            tk.Label(box, text="Al medir un juego, también:", bg=bg_, fg=mut, font=(base_font, 8),
+                     anchor="w").pack(fill="x", padx=px(8), pady=(px(2), px(2)))
+            row("toggle-right" if gm_auto_var.get() else "toggle-left", "Prender el modo juego",
+                "Pausa actualizaciones y búsqueda, y libera RAM de programas de fondo", lambda sw_: toggle(gm_auto_var, sw_),
+                on=gm_auto_var.get())
+            row("toggle-right" if (meas_net_var.get() and net_ok) else "toggle-left", "Medir la conexión de la partida",
+                "Ping y cortes con el rival o el servidor" if net_ok else "No disponible: %s" % net_why,
+                lambda sw_: toggle(meas_net_var, sw_), on=bool(meas_net_var.get() and net_ok), enabled=net_ok,
+                sub_col=None if net_ok else LVL_COL_MAIN["warn"])
+            tk.Frame(box, bg=line, height=1).pack(fill="x", padx=px(8), pady=px(4))
+            busy_ = S["pm"] is not None or S["busy"] or NO["mn"] is not None
+            row("wifi", "Medir solo la red de la partida",
+                ("Sin FPS: para probar con quién o desde dónde jugás" if not busy_ else "Esperá a que termine lo que está corriendo")
+                if net_ok else "No disponible: %s" % net_why,
+                lambda: (meas_menu_close(), netonly_start()), enabled=net_ok and not busy_,
+                sub_col=None if net_ok else LVL_COL_MAIN["warn"])
         w_.update_idletasks()
         W_, H_ = w_.winfo_reqwidth(), w_.winfo_reqheight()
         sw, sh = w_.winfo_screenwidth(), w_.winfo_screenheight()
@@ -11702,6 +12007,109 @@ def build_ui():
         except Exception:
             log_event("WARN", "No se pudo guardar el informe de red", sys.exc_info())
         return text, path
+
+    # ---- Probar la red (tarjeta de la ventana principal): prueba completa y prueba larga de estabilidad
+    def net_busy_msg():
+        if S["pm"] is not None or NO["mn"] is not None:
+            return "Terminá la medición antes de probar la red."
+        if S["busy"]:
+            return "Esperá a que termine lo que está corriendo."
+        if NET["busy"]:
+            return "Ya hay un test de red corriendo (desde el panel)."
+        return ""
+
+    def net_save(text, prefix):
+        try:
+            path = os.path.join(data_dir("informes"), "%s_%s.txt" % (prefix, datetime.datetime.now().strftime(
+                "%Y%m%d_%H%M%S")))
+            atomic_write_text(path, text)
+            return path
+        except Exception:
+            log_event("WARN", "No se pudo guardar el informe de red", sys.exc_info())
+            return None
+
+    def on_net_full():
+        m_ = net_busy_msg()
+        if m_:
+            say(m_)
+            return
+
+        def work():
+            S["net_task"] = True
+            try:
+                allow_cancel()
+                ev = S["bg_cancel"]
+                P(det=True, pct=0, title="Probando la red — ping sin carga",
+                  detail="Tarda alrededor de 1 minuto. Mientras tanto no descargues ni mires videos.")
+                r = net_quick_test(ev, lambda d, n, lb: P(pct=62.0 * d / max(n, 1), title="Probando la red — %s" % lb))
+                region = []
+                for name, host, port in REGION_TARGETS:
+                    P(pct=62, title="Probando la red — ping a %s" % name.split(" (")[0])
+                    _ip, vals = tcp_rtt(host, port, cancel=ev)
+                    region.append((name, vals))
+                P(pct=70, title="Probando la red — servidores DNS")
+                cur = dns_system_servers()
+                gw = r.get("gw")
+                known = dict((ip, n_) for n_, ip in DNS_PUBLIC)
+                servers = [(known.get(ip) or ("Tu router" if ip == gw else ip), ip) for ip in cur[:1]]
+                servers += [(n_, ip) for n_, ip in DNS_PUBLIC if ip not in [x[1] for x in servers]]
+                if gw and gw not in [x[1] for x in servers] and dns_query(gw, "google.com")[0] is not None:
+                    servers.append(("Tu router", gw))
+                rank = dns_bench(servers, ev, lambda d, n: P(pct=70 + 30.0 * d / max(n, 1)))
+                text = net_full_report(r, region, rank, cur[0] if cur else None, gw)
+                S["report_kind"] = "red_test"
+                q.put(("report", text, net_save(text, "informe_red_prueba")))
+            finally:
+                S["net_task"] = False
+        bg(work, "Probando la red", done_msg="Prueba de red terminada")
+
+    def on_net_long(minutes):
+        m_ = net_busy_msg()
+        if m_:
+            say(m_)
+            return
+
+        def work():
+            S["net_task"] = True
+            ns_ = None
+            try:
+                allow_cancel()
+                ev = S["bg_cancel"]
+                ns_ = NetSampler()
+                ns_.start()
+                t0, total = time.time(), minutes * 60
+                P(det=True, pct=0, title="Prueba de estabilidad — 00:00 de %s" % fmt_dur(total),
+                  detail="Podés usar la PC o jugar. Si la cortás antes, se guarda lo medido (si pasó al menos 1 minuto).")
+                while not ev.wait(1.0):
+                    el = time.time() - t0
+                    if el >= total:
+                        break
+                    rows = ns_.rows
+                    last = rows[-1] if rows else None
+                    lost = sum(1 for r_ in rows if r_[2] is not None and r_[2] < 0)
+                    lost_g = sum(1 for r_ in rows if r_[1] is not None and r_[1] < 0)
+                    P(pct=100.0 * el / total, title="Prueba de estabilidad — %s de %s" % (fmt_dur(el), fmt_dur(total)),
+                      detail="Router %s · internet %s · perdidos: casa %d, internet %d" % (
+                          (("%.0f ms" % last[1]) if last[1] >= 1 else "<1 ms") if last and last[1] is not None and
+                          last[1] >= 0 else "—",
+                          ("%.0f ms" % last[2]) if last and last[2] is not None and last[2] >= 0 else "—", lost_g, lost))
+                ns_.stop()
+                cut = ev.is_set()
+                if cut:
+                    if time.time() - t0 < 60:
+                        raise Cancelled()
+                    ev.clear()                  # cortada después del minuto: vale lo medido
+                text = net_long_report(ns_.meta(), total, cut)
+                S["report_kind"] = "red_long"
+                q.put(("report", text, net_save(text, "informe_red_estabilidad")))
+            finally:
+                if ns_ is not None:
+                    try:
+                        ns_.stop()
+                    except Exception:
+                        pass
+                S["net_task"] = False
+        bg(work, "Prueba de estabilidad de la red", done_msg="Prueba de estabilidad terminada")
 
     HZ = {"job": None, "busy": False}
 
@@ -13745,6 +14153,8 @@ def build_ui():
                     more=lambda w__: meas_menu(w__))
     # orden: lo que más se usa primero; "Ver resultados" al final
     btn_pcm = card(BTN_PCM, "Estado de la PC, limpieza y programas que arrancan con Windows.", lambda: open_pcm())
+    btn_net = card(BTN_NET, "Ping con la conexión cargada, San Pablo y DNS. Tarda 1 minuto.", on_net_full,
+                   more=lambda w__: meas_menu(w__, kind="net"))
     btn_check = card(BTN_CHECK, "Errores de hardware, reinicios, pantallazos azules y RAM. Tarda un minuto.", on_check)
     btn_ram = card(BTN_RAM, "Prueba la memoria (unos 30 min). Cerrá todo lo demás antes.", on_ramtest)
     btn_html = card(BTN_HTML, "Abre el último informe con gráficos.", on_results)
@@ -13812,7 +14222,7 @@ def build_ui():
             width = (root.winfo_width() if root.winfo_width() > 1 else w) - px(24)
         # tarjetas principales: todas en una fila si entran; si no, 3, 2 o 1 por fila según el ancho
         n_ = len(cards)
-        cols = n_ if width >= px(1060) else (3 if width >= px(640) else (2 if width >= px(420) else 1))
+        cols = n_ if width >= px(1060 + 210 * max(0, n_ - 5)) else (3 if width >= px(640) else (2 if width >= px(420) else 1))
         for i in range(max(n_, 4)):
             main.columnconfigure(i, weight=0, uniform="")
         for i, (fr, lb) in enumerate(cards):
@@ -15049,6 +15459,10 @@ def build_ui():
             NET["note"] = "Terminá la medición del juego antes de probar la red."
             net_row_update()
             return
+        if S.get("net_task"):
+            NET["note"] = "Ya hay una prueba de red corriendo en la ventana principal."
+            net_row_update()
+            return
         cev = threading.Event()
         NET.update(busy=True, note="", prog=(0, 3 * NETTEST_PHASE_S, "ping sin carga"), cancel=cev)
         net_row_update()
@@ -15547,6 +15961,23 @@ def build_ui():
                           foreground=col_).pack(anchor="w")
                 ttk.Label(gm_set_fr, text=desc, foreground=note_fg).pack(anchor="w", padx=(px(20), 0))
             gm_fix_btn.configure(state="normal" if any(not x[2] for x in items) else "disabled")
+            hv = hvci_state()
+            if hv is not None:          # es seguridad: solo se informa y se abre la pantalla de Windows; decide el usuario
+                col_ = LVL_COL_MAIN["ok"] if not hv else note_fg
+                ttk.Label(gm_set_fr, text="Integridad de memoria (aislamiento del núcleo) — %s" % (
+                    "prendida" if hv else "apagada"), image=I("circle-check" if not hv else "alert-triangle", 14,
+                                                               LVL_COL_MAIN["ok"] if not hv else LVL_COL_MAIN["warn"],
+                                                               gap=6), compound="left",
+                          foreground=LVL_COL_MAIN["ok"] if not hv else LVL_COL_MAIN["warn"]).pack(anchor="w", pady=(px(4), 0))
+                ttk.Label(gm_set_fr, wraplength=px(560), justify="left", foreground=note_fg, text=(
+                    "Protege contra controladores maliciosos. Microsoft reconoce que en algunas PC le resta rendimiento "
+                    "a los juegos. Si querés probar: apagala, reiniciá y medí el mismo juego para comparar; si no "
+                    "cambia nada, volvé a prenderla." if hv else
+                    "No le resta rendimiento a los juegos. Si la prendés por seguridad, medí un juego antes y después.")
+                          ).pack(anchor="w", padx=(px(20), 0))
+                ttk.Button(gm_set_fr, text="Abrir Aislamiento del núcleo",
+                           command=lambda: open_target("windowsdefender://coreisolation")).pack(
+                    anchor="w", padx=(px(20), 0), pady=(px(3), 0))
         except Exception:
             log_event("WARN", "No se pudieron revisar los ajustes de juegos", sys.exc_info())
 
