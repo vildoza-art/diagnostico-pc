@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.51.0 Tramo inestable: si los cuadros lentos no paran por un minuto o más, el informe lo muestra como tramo
+         (desde–hasta, 1 de cada N cuadros lento) y cuenta cada tirón que se nota de adentro, en vez de una sola
+         traba con miles de cuadros lentos. Explicado qué son "Peor cuadro" y "Cuadros lentos" en la tabla.
   1.50.0 Trabas: el informe ahora dice CÓMO sacarlas, paso por paso y ordenado por lo que más trabas explica según
          lo medido (memoria de video llena, RAM justa, disco lento, sombreadores del juego, cargas, overlays activos,
          placa de video al límite, tope de FPS, rachas en momentos del juego), con cuántas trabas explica cada paso.
@@ -333,7 +336,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.50.0"
+VERSION = "1.51.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -4850,6 +4853,8 @@ def parse_presentmon_csv(path, qpc0_ms, wall0, wall1=None, game=None, anchor_end
     return frames, per_app, gname, " ".join(notes)
 
 
+TRAMO_MIN_S = 60.0           # cuadros lentos sin parar un minuto o más = tramo inestable (no una sola traba)
+TRAMO_JOIN_S = 0.3           # dentro de un tramo, los cuadros lentos a menos de 0,3 s son el mismo tirón
 SPIKE_NOTABLE_MS = 50.0       # un tirón de 50 ms o más se nota a simple vista; los menores son "saltitos"
 
 
@@ -5257,17 +5262,24 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
     res["spike_rate"] = len(spikes) / max(play_min, 0.5)
     # Episodios: cuadros lentos a menos de 3 s uno del otro son UNA traba (una sola traba larga deja varios cuadros
     # lentos seguidos). "Se nota" = el peor cuadro del episodio dura 50 ms o más; los saltitos menores casi no se ven.
-    eps = []
-    for x in sorted(spikes):
-        if eps and x[0] - eps[-1]["end"] <= 3.0:
-            e_ = eps[-1]
-            e_["end"], e_["n"] = x[0], e_["n"] + 1
-            if x[1] > e_["worst"]:
-                e_["worst"], e_["worst_t"], e_["cause"] = x[1], x[0], x[2]
-                e_["w_cpu"], e_["w_gpu"] = (x[3], x[4]) if len(x) > 4 else (None, None)
-        else:
-            eps.append({"start": x[0], "end": x[0], "n": 1, "worst": x[1], "worst_t": x[0], "cause": x[2],
-                        "w_cpu": x[3] if len(x) > 4 else None, "w_gpu": x[4] if len(x) > 4 else None})
+    # Si los cuadros lentos no paran por un minuto o más, no es "una traba": es un tramo inestable. Se guarda aparte
+    # (cuánto duró y qué parte de los cuadros salió lenta) y adentro cada tirón que se nota cuenta como traba propia.
+    eps, tramos = [], []
+    for e_ in group_spikes(spikes, 3.0):
+        if e_["end"] - e_["start"] < TRAMO_MIN_S:
+            eps.append(e_)
+            continue
+        fr_ = sum(secs[k]["n"] for k in range(int(e_["start"]), int(e_["end"]) + 1) if k in secs)
+        tramos.append({"start": e_["start"], "end": e_["end"], "n": e_["n"], "frames": fr_, "worst": e_["worst"],
+                       "worst_t": e_["worst_t"],
+                       "notable_n": sum(1 for x in spikes if e_["start"] <= x[0] <= e_["end"] and x[1] >= SPIKE_NOTABLE_MS)})
+        for s_ in group_spikes([x for x in spikes if e_["start"] <= x[0] <= e_["end"]], TRAMO_JOIN_S):
+            if s_["worst"] < SPIKE_NOTABLE_MS:
+                continue        # los saltitos de adentro quedan dentro del tramo; no se listan uno por uno
+            s_["in_tramo"] = True
+            eps.append(s_)
+    eps.sort(key=lambda e_: e_["start"])
+    res["spike_tramos"] = tramos
     for e_ in eps:
         e_["notable"] = e_["worst"] >= SPIKE_NOTABLE_MS
         e_["who"], e_["who_txt"] = spike_who(e_)
@@ -5291,6 +5303,30 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
         ev_c[e["cause"]] = ev_c.get(e["cause"], 0) + 1
     res["event_causes"] = ev_c
     return res
+
+
+def group_spikes(spikes, gap_s):
+    """Junta cuadros lentos a menos de gap_s segundos uno del otro en trabas (episodios)."""
+    eps = []
+    for x in sorted(spikes):
+        if eps and x[0] - eps[-1]["end"] <= gap_s:
+            e_ = eps[-1]
+            e_["end"], e_["n"] = x[0], e_["n"] + 1
+            if x[1] > e_["worst"]:
+                e_["worst"], e_["worst_t"], e_["cause"] = x[1], x[0], x[2]
+                e_["w_cpu"], e_["w_gpu"] = (x[3], x[4]) if len(x) > 4 else (None, None)
+        else:
+            eps.append({"start": x[0], "end": x[0], "n": 1, "worst": x[1], "worst_t": x[0], "cause": x[2],
+                        "w_cpu": x[3] if len(x) > 4 else None, "w_gpu": x[4] if len(x) > 4 else None})
+    return eps
+
+
+def tramo_txt(t_):
+    """'17:10:33–17:40:12 (29 min 39 s): 1 de cada 25 cuadros salió lento, 87 tirones que se notan; peor 193 ms'."""
+    share = t_["n"] / t_["frames"] if t_.get("frames") else 0
+    return "%s–%s (%s): %s cuadros salió lento, %d tirones que se notan; el peor, %.0f ms" % (
+        _hms(t_["start"]), _hms(t_["end"]), fmt_dur(t_["end"] - t_["start"]),
+        ("1 de cada %d" % max(1, round(1 / share))) if share > 0 else "algún", t_.get("notable_n", 0), t_["worst"])
 
 
 def spike_who(e_):
@@ -9114,14 +9150,17 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
         sm_h, _m = spike_summary(fp)
         spikes = ("%s<table><tr><th>Hora</th><th>Peor cuadro</th><th>Cuadros lentos</th><th>¿Se nota?</th><th>Quién lo demoró</th>"
                   "<th>Qué pasaba</th></tr>%s</table>"
-                  % (('<p>De las que se notan: %s.</p>' % E(sm_h)) if sm_h else "",
+                  % ((('<p>De las que se notan: %s.</p>' % E(sm_h)) if sm_h else "") + "".join(
+                      '<p><b>Tramo inestable</b> %s. Cada tirón que se nota de adentro está en la tabla.</p>' % E(tramo_txt(t_))
+                      for t_ in fp.get("spike_tramos") or []),
                      "".join("<tr><td>%s</td><td>%.0f ms</td><td>%d</td><td>%s</td><td title=\"%s\">%s</td><td>%s</td></tr>" % (
                       E(ep_when(e_)), e_["worst"], e_["n"], "Sí" if e_["notable"] else "Apenas",
                       E(e_.get("who_txt") or ""), E(WHO_SHORT.get(e_.get("who"), "—")),
                       E(e_.get("ctx_txt") or SPIKE_SHORT.get(e_["cause"], "Traba del juego (datos/sombreadores)")))
                       for e_ in eps[:12])))
         spikes += ('<p class="note">Traba: uno o más cuadros que tardan 2,5 veces más que los anteriores (y más de 20 ms), '
-                   'agrupados si están a menos de 3 s. Se nota si el peor cuadro dura %d ms o más. %s'
+                   'agrupados si están a menos de 3 s. Peor cuadro: cuánto quedó quieta la imagen (a 60 FPS cada cuadro dura 17 ms; '
+                   'a 144, 7 ms). Cuadros lentos: cuántos cuadros lentos tuvo esa traba. Se nota si el peor cuadro dura %d ms o más. %s'
                    '%d en los primeros 2 minutos; después, %.1f por minuto que se notan.</p>') % (
             SPIKE_NOTABLE_MS, "Las 12 peores de %d; la lista completa está en informe.txt. " % len(eps) if len(eps) > 12 else "",
             fp.get("episodes_first2", 0), fp.get("spike_rate_after", 0))
@@ -9292,6 +9331,12 @@ def fps_findings(fp):
                    "otro": "Se demoraron fuera del juego: driver de video al día y cerrá overlays y programas de fondo."}.get(
                       spike_summary(fp)[1], "Si coinciden con cargas del mapa o momentos puntuales suele ser el juego; si "
                                             "son frecuentes y parejos, revisá controladores y programas de fondo.")))
+    for t_ in fp.get("spike_tramos") or []:
+        F.append((WARN, "Tramo inestable",
+                  "%s. Los cuadros lentos no pararon en todo ese rato: la imagen se sintió despareja, no fue un tirón "
+                  "suelto. Cada tirón que se nota de adentro está contado en las trabas." % tramo_txt(t_),
+                  "Si te pasa siempre en la misma zona o misión, es el juego en ese lugar. Un tope de FPS lo hace menos "
+                  "notorio; los pasos están en 'Qué hacer'."))
     if fp.get("pm_lost"):
         F.append((INFO, "Cuadros sin registrar",
                   "PresentMon perdió %d eventos (pasa con muchas apps dibujando a la vez: navegador, Steam, Discord). "
@@ -9369,6 +9414,8 @@ def fps_report_lines(fp):
     sm_, _m = spike_summary(fp)
     if sm_:
         L.append("  De las que se notan: %s." % sm_)
+    for t_ in fp.get("spike_tramos") or []:
+        L.append("  Tramo inestable %s." % tramo_txt(t_))
     for e_ in sorted(eps, key=lambda e_: e_["start"])[:40]:
         L.append("  %s | peor %.0f ms | %d cuadro(s) lento(s) | %s | %s%s" % (
             ep_when(e_), e_["worst"], e_["n"], "se nota" if e_["notable"] else "apenas",
