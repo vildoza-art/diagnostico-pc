@@ -14,6 +14,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.51.1 Caídas de FPS: la explicación de abajo solo nombra las causas que aparecen en la tabla (antes decía "GPU al
+         límite" aunque ninguna caída fuera por la GPU). "Qué hacer" ya no dice "disco tranquilo" si el juego cargaba datos.
   1.51.0 Tramo inestable: si los cuadros lentos no paran por un minuto o más, el informe lo muestra como tramo
          (desde–hasta, 1 de cada N cuadros lento) y cuenta cada tirón que se nota de adentro, en vez de una sola
          traba con miles de cuadros lentos. Explicado qué son "Peor cuadro" y "Cuadros lentos" en la tabla.
@@ -336,7 +338,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.51.0"
+VERSION = "1.51.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -6283,8 +6285,13 @@ def fps_recommendations(fp, sysinfo=None):
             R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
     if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not fixes_ and not (
             rate_after >= 1.0 and spike_summary(fp)[1] == "juego"):
-        R.append("Las trabas que se notan pasaron con el disco y la memoria tranquilos: no es el SSD ni la RAM; suele ser "
-                 "la compilación de sombreadores o el propio juego.")
+        if "nada" not in cc:
+            R.append("Las trabas que se notan pasaron mientras el juego cargaba datos y el disco respondió bien, con RAM de "
+                     "sobra: no es el SSD ni la RAM; es el juego cargando (mapa, personajes, efectos) y suele pasar al "
+                     "entrar a una partida o cambiar de zona.")
+        else:
+            R.append("Las trabas que se notan pasaron con el disco respondiendo bien y la memoria de sobra: no es el SSD ni "
+                     "la RAM; suele ser la compilación de sombreadores o el propio juego.")
     temps = [v[2] for v in (fp.get("sens_sec") or {}).values() if v and v[2] is not None]
     if temps and max(temps) >= 90:
         R.append("El CPU llegó a %.0f °C: revisá el cooler y la ventilación del gabinete." % max(temps))
@@ -9029,6 +9036,10 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',all)
 </script></body></html>"""
 
 
+CAUSE_NOTE = {"cpu": "CPU: el procesador no preparó los cuadros a tiempo (la placa de video esperaba).",
+              "gpu": "GPU: la placa de video estuvo al límite (trabajó casi todo el tiempo de cada cuadro).",
+              "tiron": "Tirón: un cuadro trabado bajó el promedio de ese segundo; el detalle está en Trabas.",
+              "tope": "Tope de FPS: el juego se limitó a sí mismo."}
 CAUSE_SHORT = {"gpu": "GPU", "cpu": "CPU", "nogpu": "No es la GPU", "otro": "Otro", "tope": "Tope de FPS", "tiron": "Tirón", "?": "—"}
 # En un tirón el cuadro largo casi siempre se ve "del lado del CPU": el juego se trabó cargando datos o sombreadores,
 # no es que al procesador le falte potencia. Por eso los tirones usan su propio texto.
@@ -9141,7 +9152,8 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
             ("%.0f %%" % e["gpu_load"]) if e["gpu_load"] is not None else "—", ("%.0f %%" % e["cpu_max"]) if e["cpu_max"] is not None else "—")
             for e in sorted(ev, key=lambda e: e["start"]))
         events = ("<table><tr><th>Hora</th><th>FPS mín.</th><th>FPS prom.</th><th>Causa probable</th><th>GPU</th><th>Hilo CPU</th></tr>%s</table>"
-                  '<p class="note">CPU: el procesador no prepara los cuadros a tiempo. GPU: la placa de video está al límite.</p>') % rows
+                  '%s') % (rows, ('<p class="note">%s</p>' % " ".join(CAUSE_NOTE[k] for k in CAUSE_NOTE if any(
+                      e["cause"] == k for e in ev))) if any(e["cause"] in CAUSE_NOTE for e in ev) else "")
     else:
         events = "<p>No hubo caídas por debajo del 85 % de lo normal.</p>"
     eps = sorted(fp.get("spike_episodes") or [], key=lambda e_: -e_["worst"])
