@@ -14,6 +14,12 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.50.0 Trabas: el informe ahora dice CÓMO sacarlas, paso por paso y ordenado por lo que más trabas explica según
+         lo medido (memoria de video llena, RAM justa, disco lento, sombreadores del juego, cargas, overlays activos,
+         placa de video al límite, tope de FPS, rachas en momentos del juego), con cuántas trabas explica cada paso.
+         El semáforo de "Trabas" se pone en amarillo o rojo también en partidas largas con muchas trabas (antes solo
+         miraba el promedio por minuto: 139 trabas en 4 horas quedaban en verde). Se reconocen los overlays de
+         Rockstar, Ubisoft y Epic.
   1.49.0 Informe visual de partidas largas (más de 25 min): el gráfico de FPS ya no es una tira apretada de miles de
          puntos; cada punto resume unos segundos (línea = promedio, sombreado = del mínimo al máximo, donde se ven las
          caídas) y al pasar el mouse dice el tramo. La tabla de datos pasa a ser por minuto (FPS promedio y mínimo,
@@ -327,7 +333,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.49.0"
+VERSION = "1.50.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -5947,7 +5953,88 @@ OVERLAY_APPS = {"discord.exe": "Discord (overlay o transmisión)", "gameoverlayu
                 "eadesktop.exe": "la app de EA", "obs64.exe": "OBS", "medal.exe": "Medal",
                 "overwolf.exe": "Overwolf", "steamwebhelper.exe": "Steam", "msedgewebview2.exe": "una ventana web",
                 "brave.exe": "el navegador", "chrome.exe": "el navegador", "firefox.exe": "el navegador",
-                "msedge.exe": "el navegador", "claude.exe": "la app de Claude", "pythonw.exe": "este programa"}
+                "msedge.exe": "el navegador", "claude.exe": "la app de Claude", "pythonw.exe": "este programa",
+                "socialclubhelper.exe": "el overlay de Rockstar (Social Club)", "ubisoftconnect.exe": "el overlay de Ubisoft",
+                "epiconlineservicesuihelper.exe": "el overlay de Epic", "battle.net.exe": "Battle.net"}
+OVERLAY_REAL = {"discord.exe", "gameoverlayui.exe", "gamebar.exe", "gamebarftserver.exe", "nvidia share.exe",
+                "nvidia overlay.exe", "radeonsoftware.exe", "amdrsserv.exe", "rtss.exe", "eacefsubprocess.exe",
+                "obs64.exe", "medal.exe", "overwolf.exe", "socialclubhelper.exe", "ubisoftconnect.exe",
+                "epiconlineservicesuihelper.exe"}
+
+
+def spikes_significant(fp):
+    """¿Las trabas que se notan son para preocuparse? Muchas por minuto, o muchas en total aunque la partida sea larga
+    (139 en 4 horas son 0,6 por minuto, pero son 139). Lógica pura."""
+    n_ = (fp or {}).get("notable_episodes") or 0
+    r_ = (fp or {}).get("spike_rate_after") or 0
+    return (n_ >= 3 and r_ >= 1.0) or (n_ >= 10 and r_ >= 0.3)
+
+
+def trabas_fixes(fp, sysinfo=None):
+    """Qué hacer para sacar las trabas, paso por paso, ordenado por cuántas trabas explica cada causa medida.
+    Cada paso dice en cuántas trabas se vio, para que se entienda por qué se recomienda. Lógica pura."""
+    if not fp or fp.get("error"):
+        return []
+    spl = fp.get("sysplay") or {}
+    cc = spl.get("ctx_count") or {}
+    eps = [e_ for e_ in (fp.get("spike_episodes") or []) if e_.get("notable")]
+    who = {}
+    for e_ in eps:
+        if e_.get("who"):
+            who[e_["who"]] = who.get(e_["who"], 0) + 1
+    n_tot = len(eps) or (fp.get("notable_episodes") or 0)
+    out = []
+    if cc.get("vram"):
+        vt_ = spl.get("vram_total_mb")
+        out.append((cc["vram"], "%d de tus trabas pasaron con la memoria de video llena%s. Cómo sacarlas: bajá la "
+                    "calidad de texturas un nivel (es lo que más memoria de video usa) y, en partidas largas, cerrá y "
+                    "abrí el juego cada 1 o 2 horas (eso la vacía)." % (
+                        cc["vram"], (" (%.1f de %.1f GB)" % (spl["vram_max_mb"] / 1024.0, vt_ / 1024.0))
+                        if vt_ and spl.get("vram_max_mb") else "")))
+    if cc.get("ram"):
+        out.append((cc["ram"], "%d trabas pasaron con la RAM justa (Windows mandaba memoria al disco). Cómo sacarlas: "
+                    "cerrá el navegador, Discord y lo que no uses mientras jugás; si te pasa seguido, más RAM ayuda."
+                    % cc["ram"]))
+    if cc.get("disco"):
+        media = game_disk_media(spl.get("disk_letter"), sysinfo)
+        out.append((cc["disco"], "%d trabas pasaron con el disco del juego tardando en leer (hasta %.0f ms). Cómo "
+                    "sacarlas: %sdejá al menos 15 %% libre en ese disco y revisá su salud en el chequeo." % (
+                        cc["disco"], spl.get("lat_max") or 0,
+                        "pasá el juego a un SSD (está en un disco rígido); " if media == "HDD" else "")))
+    if cc.get("nada"):
+        out.append((cc["nada"], "%d trabas pasaron con la placa de video libre y el disco y la memoria tranquilos: es el "
+                    "juego preparando cosas, no una falla de tu PC (casi siempre sombreadores, los efectos que arma la primera vez que los ves). "
+                    "Cómo bajarlas: seguí jugando (quedan guardados y la próxima vez no se traba), no borres la caché de "
+                    "sombreadores del driver, y si el juego deja elegir DirectX 12 o Vulkan, probá el otro. Después de "
+                    "actualizar el driver o el juego, la primera partida se traba más." % cc["nada"]))
+    if cc.get("carga"):
+        out.append((cc["carga"], "%d trabas fueron mientras el juego cargaba datos y el disco respondió bien: es el juego "
+                    "cargando zonas o personajes nuevos. Desde la PC no hay mucho más para hacer; suele mejorar con "
+                    "parches del juego." % cc["carga"]))
+    if who.get("otro"):
+        ov = [a for a, _r in covering_apps(fp, min_rate=0.5) if a.lower() in OVERLAY_REAL]
+        out.append((who["otro"], "%d trabas se demoraron fuera del juego (Windows, el driver o la pantalla). Cómo "
+                    "sacarlas: desactivá los overlays%s y la grabación en segundo plano (AMD Instant Replay, Xbox Game "
+                    "Bar), y tené el driver de video al día." % (
+                        who["otro"], (" que estaban activos: " + ", ".join(
+                            "%s (%s)" % (a, OVERLAY_APPS[a.lower()]) for a in ov[:3])) if ov else "")))
+    if who.get("gpu"):
+        out.append((who["gpu"], "%d trabas fueron de la placa de video al límite. Cómo sacarlas: bajá un poco la calidad "
+                    "gráfica o poné un tope de FPS para que le quede margen." % who["gpu"]))
+    hz = (fp.get("display") or {}).get("hz")
+    if hz and (fp.get("avg_fps") or 0) > hz * 1.1 and (fp.get("share") or {}).get("tope", 0) < 5 and n_tot:
+        out.append((0.4 * n_tot, "Poné un tope de %d FPS (tu pantalla muestra %d): con los cuadros saliendo parejos, las "
+                    "trabas se notan menos y a la placa de video le queda margen para los momentos pesados." % (hz, hz)))
+    pt_ = fp.get("spike_pattern") or {}
+    if pt_.get("kind") == "rachas" and pt_.get("big_n", 0) >= 5:
+        out.append((0.3 * n_tot, "Las trabas llegaron en rachas (la más larga, %d trabas en %s): suelen ser momentos o "
+                    "lugares puntuales del juego. Si te acordás qué hacías ahí y siempre pasa en el mismo lugar, es el "
+                    "juego (y suele corregirse con parches)." % (pt_["big_n"], fmt_dur(pt_.get("big_s") or 0))))
+    elif pt_.get("kind") == "ritmo":
+        out.append((n_tot, "Las trabas se repiten cada %.0f s, como un reloj: eso casi siempre es un programa de fondo. "
+                    "Cerralos de a uno (también probá sin HWiNFO abierto) y medí de nuevo." % pt_["every"]))
+    out.sort(key=lambda x: -x[0])
+    return ["Trabas: " + t_ for _w, t_ in out]
 
 
 def uncapped_swing(fp, hz):
@@ -6112,7 +6199,11 @@ def fps_recommendations(fp, sysinfo=None):
         R.append("La mayoría de las trabas (%d de %d) fueron en los primeros 2 minutos: es típico de la carga inicial y "
                  "de la compilación de sombreadores; suele mejorar en la siguiente partida." % (first2, len(eps)))
     spl = fp.get("sysplay") or {}
-    if rate_after >= 1.0:
+    fixes_ = trabas_fixes(fp, sysinfo) if spikes_significant(fp) else []
+    if any("tope" in r_.lower() for r_ in R):            # el tope de FPS ya se recomendó arriba: no repetirlo
+        fixes_ = [f_ for f_ in fixes_ if "Poné un tope" not in f_]
+    R.extend(fixes_)
+    if rate_after >= 1.0 and not fixes_:
         media = game_disk_media(spl.get("disk_letter"), sysinfo)
         disk_ok = bool(spl.get("lat_p95") is not None and spl["lat_p95"] < DISK_SLOW_MS and media != "HDD")
         if media == "HDD":
@@ -6146,7 +6237,7 @@ def fps_recommendations(fp, sysinfo=None):
                      cc["disco"], spl.get("lat_max") or 0))
     if (spl.get("ram_pct_max") or 0) >= 90 or cc.get("ram") or (spl.get("pgr_lowram_p95") or 0) >= PAGING_HIGH:
         R.append("La RAM llegó al %.0f %%: cerrá navegador, Discord y otros programas mientras jugás." % (spl.get("ram_pct_max") or 0))
-    if (spl.get("vram_pct_max") or 0) >= 95:
+    if (spl.get("vram_pct_max") or 0) >= 95 and not any("memoria de video llena" in f_ for f_ in fixes_):
         vs_, vt_ = spl.get("vram_start_mb"), spl.get("vram_total_mb")
         if vs_ and vt_ and vs_ < 0.75 * vt_ and (spl.get("vram_minutes") or 0) >= 60:
             R.append("La memoria de video se fue llenando con las horas (empezó en %.0f %% y llegó al %.0f %%), y cuando "
@@ -6154,7 +6245,7 @@ def fps_recommendations(fp, sysinfo=None):
                      "texturas un nivel para dejar margen." % (100.0 * vs_ / vt_, spl["vram_pct_max"]))
         else:
             R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
-    if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not (
+    if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not fixes_ and not (
             rate_after >= 1.0 and spike_summary(fp)[1] == "juego"):
         R.append("Las trabas que se notan pasaron con el disco y la memoria tranquilos: no es el SSD ni la RAM; suele ser "
                  "la compilación de sombreadores o el propio juego.")
@@ -8952,10 +9043,9 @@ def status_lights(fp, findings):
             out.append((name, lvl, "; ".join(why) if why else "bien"))
     if fp and not fp.get("error") and fp.get("spike_episodes") is not None:
         rate = fp.get("spike_rate_after", 0) or 0
-        r = 2 if rate >= 3 else (1 if rate >= 1 else 0)
-        if (fp.get("notable_episodes") or 0) < 3:
-            r = 0                        # 1 o 2 trabas en una partida corta no alcanzan para marcarla
-        out.append(("Trabas", r, ("%.1f por minuto que se notan" % rate) if r else "pocas o ninguna"))
+        nn = fp.get("notable_episodes") or 0
+        r = 2 if (rate >= 3 or (nn >= 50 and rate >= 1)) else (1 if spikes_significant(fp) else 0)
+        out.append(("Trabas", r, ("%d que se notan (%.1f por minuto)" % (nn, rate)) if r else "pocas o ninguna"))
     return out
 
 
@@ -9035,6 +9125,11 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
                    '%d en los primeros 2 minutos; después, %.1f por minuto que se notan.</p>') % (
             SPIKE_NOTABLE_MS, "Las 12 peores de %d; la lista completa está en informe.txt. " % len(eps) if len(eps) > 12 else "",
             fp.get("episodes_first2", 0), fp.get("spike_rate_after", 0))
+        if spikes_significant(fp):
+            fx_ = trabas_fixes(fp, sysinfo)
+            if fx_:
+                spikes = ('<p><b>Cómo sacarlas</b> (según lo que pasaba en cada una):</p><ol>%s</ol>' % "".join(
+                    "<li>%s</li>" % E(f_[len("Trabas: "):]) for f_ in fx_)) + spikes
     else:
         spikes = "<p>Sin tirones.</p>"
     cmp_html = ""
@@ -9185,12 +9280,13 @@ def fps_findings(fp):
     eps = fp.get("spike_episodes") or []
     if eps:
         w = max(eps, key=lambda e_: e_["worst"])
-        F.append((WARN if fp.get("spike_rate_after", 0) >= 1.0 else INFO, "Trabas (tirones)",
+        F.append((WARN if spikes_significant(fp) else INFO, "Trabas (tirones)",
                   "%d trabas (%d que se notan, el resto saltitos de menos de %d ms); %d en los primeros 2 minutos; después "
                   "%.1f por minuto que se notan. La peor: %.0f ms a las %s.%s" % (
                       len(eps), fp.get("notable_episodes", 0), SPIKE_NOTABLE_MS, fp.get("episodes_first2", 0),
                       fp.get("spike_rate_after", 0), w["worst"], _hms(w["worst_t"]),
                       (" De las que se notan: %s." % spike_summary(fp)[0]) if spike_summary(fp)[0] else ""),
+                  ("Cómo sacarlas, paso por paso según lo medido: mirá 'Qué hacer'." if spikes_significant(fp) else None) or
                   {"juego": "Vienen del propio juego, no de tu PC: mirá 'Qué hacer'.",
                    "gpu": "La placa de video se atrasó en esos cuadros: bajá un poco la calidad gráfica y medí de nuevo.",
                    "otro": "Se demoraron fuera del juego: driver de video al día y cerrá overlays y programas de fondo."}.get(
