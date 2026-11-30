@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.53.1 Test de red: si el servidor de prueba no deja descargar o subir, lo dice ("no se pudo medir" y por qué) en vez
+         de mostrar un "+1 ms" que no midió nada, y esa parte no cuenta para la nota. Descargas de prueba más chicas
+         (25 MB por pedido) para no chocar con el límite del servidor. El motivo queda en error_log.txt.
   1.53.0 Nueva tarjeta "Probar la red" en la ventana principal. Un toque (1 minuto): ping sin carga y con la conexión
          cargada, red de casa, ping a San Pablo (Amazon, donde están los servidores de muchos juegos; se mide el tiempo de
          abrir una conexión porque no responden ping) y test de DNS (el tuyo, el router, Cloudflare, Google, Quad9 y
@@ -350,7 +353,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.53.0"
+VERSION = "1.53.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -3811,7 +3814,7 @@ def _net_load(kind, stop, box, cap):
     while not stop.is_set():
         try:
             if kind == "down":
-                req = urllib.request.Request(NETTEST_DOWN_URL % (100 * 2 ** 20),
+                req = urllib.request.Request(NETTEST_DOWN_URL % (25 * 2 ** 20),
                                              headers={"User-Agent": "DiagnosticoPC/" + VERSION})
                 with urllib.request.urlopen(req, timeout=8) as r:
                     while not stop.is_set():
@@ -3876,15 +3879,38 @@ def net_quick_test(cancel=None, on_progress=None, phase_s=NETTEST_PHASE_S):
                 res["gw_stats"] = net_stats(gw_p) if gw_p else None
             else:
                 res["mbps"][ph] = box["bytes"] * 8 / dur / 1e6
-                if box["bytes"] == 0 and box["err"]:
-                    res["err"] = box["err"]
+                if box["bytes"] < 1024 * 1024 and not (cancel is not None and cancel.is_set()):
+                    # no se pudo cargar la conexión: ese ping no es "con carga" y no puede contar para la nota
+                    res.setdefault("noload", {})[ph] = box["err"] or "el servidor de prueba no respondió"
+                    res["phases"][ph] = dict(res["phases"][ph], med=None)
+                    res["mbps"].pop(ph, None)
+                    log_event("WARN", "Test de red: no se pudo %s datos de prueba" % (
+                        "descargar" if ph == "down" else "subir"), context=str(box["err"])[:200])
+                    if box["err"]:
+                        res["err"] = box["err"]
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
     finally:
         ns.stop()
     P_ = res["phases"]
     res["grade"] = net_grade(P_["idle"], P_["down"], P_["up"])
+    if res.get("noload") and P_["idle"]["med"] is not None:
+        w_, l_, t_ = res["grade"]
+        res["grade"] = (w_, l_, ((t_ + " ") if t_ else "") + "Ojo: la parte con la conexión cargada no se pudo hacer "
+                        "completa, así que la nota no mide el lag con descargas. Repetí la prueba en unos minutos.")
     return res
+
+
+def _short_err(e):
+    """Error de red en pocas palabras."""
+    e_ = str(e or "")
+    m_ = re.search(r"HTTP Error (\d+)", e_)
+    if m_:
+        return {"429": "demasiadas pruebas seguidas, probá en unos minutos", "403": "acceso rechazado"}.get(
+            m_.group(1), "error %s" % m_.group(1))
+    if "timed out" in e_ or "timeout" in e_.lower():
+        return "no respondió a tiempo"
+    return e_[:60] or "sin respuesta"
 
 
 def net_summary(res):
@@ -3899,11 +3925,14 @@ def net_summary(res):
         return ("+%.0f ms" % max(0.0, x["med"] - i["med"])) if x["med"] is not None else "sin respuesta"
     parts = ["Ping %.0f ms (variación %.0f ms, %.0f %% perdido)" % (i["med"], i["jit"] or 0, i["loss"] or 0)]
     md, mu = res["mbps"].get("down"), res["mbps"].get("up")
+    nl = res.get("noload") or {}
     lost = lambda x: (", %.0f %% perdido" % x["loss"]) if (x["loss"] or 0) >= 1 else ""
-    parts.append("descargando%s: %s%s" % ((" a %.0f Mbps" % md) if md else "", plus(d), lost(d)))
-    parts.append("subiendo%s: %s%s" % ((" a %.0f Mbps" % mu) if mu else "", plus(u), lost(u)))
-    if res.get("err") and not (md or mu):
-        parts.append("no se pudo cargar la conexión (%s), así que la prueba con carga no vale" % res["err"][:60])
+    for ph_, x_, mb_, verb in (("down", d, md, "descargando"), ("up", u, mu, "subiendo")):
+        if ph_ in nl:
+            parts.append("%s: no se pudo medir (el servidor de prueba no dejó %s: %s)" % (
+                verb, "descargar" if ph_ == "down" else "subir", _short_err(nl[ph_])))
+        else:
+            parts.append("%s%s: %s%s" % (verb, (" a %.0f Mbps" % mb_) if mb_ else "", plus(x_), lost(x_)))
     return "%s. %s." % (word, "; ".join(parts)), tip
 
 
@@ -9046,7 +9075,8 @@ def net_full_report(res, region, dns_rank, dns_current, gw):
     P_ = res["phases"]
     word, lvl, tip = res["grade"]
     txt_, _t = net_summary(res)
-    F.append((OK if lvl == "ok" else (CRIT if lvl == "bad" and P_["idle"]["med"] is None else WARN),
+    F.append(((INFO if res.get("noload") else OK) if lvl == "ok" else
+              (CRIT if lvl == "bad" and P_["idle"]["med"] is None else WARN),
               "Para jugar online", txt_, tip))
     gs = res.get("gw_stats")
     if gs and gs.get("med") is not None:
