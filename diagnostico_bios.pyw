@@ -14,6 +14,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.53.4 "Sin reiniciar hace": aclara que con el inicio rápido de Windows apagar y prender no pone el contador en
+         cero (solo "Reiniciar"), para que no parezca un error.
   1.53.3 Ping a San Pablo: 20 conexiones en vez de 10 y aviso solo si lo normal se aleja del mejor caso o hay picos
          grandes; la variación entre conexiones sola (que incluye la demora del servidor de Amazon) es un dato, no un
          problema de la red.
@@ -359,7 +361,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.53.3"
+VERSION = "1.53.4"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -7824,6 +7826,7 @@ def pcm_collect_quick():
         k32 = ctypes.windll.kernel32
         k32.GetTickCount64.restype = ctypes.c_ulonglong
         d["up"] = k32.GetTickCount64() / 1000.0
+        d["fast"] = pcm_fast_startup()        # con inicio rápido, "Apagar" no reinicia el contador
 
         class MSX(ctypes.Structure):
             _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
@@ -7981,7 +7984,8 @@ def pcm_analyze(d, prev=None, own_pid=None, top=6):
     up = d.get("uptime_s")
     if up is not None:
         lvl = "warn" if up >= PCM_UPTIME_WARN_D * 86400 else "ok"
-        tiles.append(("Sin reiniciar hace", _ago(up), "Conviene reiniciar" if lvl == "warn" else "Bien", lvl, None))
+        tiles.append(("Sin reiniciar hace", _ago(up), "Conviene reiniciar" if lvl == "warn" else (
+            "Apagar no cuenta (inicio rápido)" if d.get("fast_startup") and up >= 6 * 3600 else "Bien"), lvl, None))
         if lvl == "warn":
             a = ("Lleva %s sin reiniciar: reiniciá la PC (Inicio → Inicio/apagado → Reiniciar). Es lo que de verdad "
                  "refresca Windows después de muchos días." % _ago(up))
@@ -15064,9 +15068,14 @@ def build_ui():
         if up is not None:
             warn_ = up >= PCM_UPTIME_WARN_D * 86400
             colu = LVL_COL["warn"] if warn_ else FC["mut"]
-            tk.Label(o, text="Sin reiniciar hace %s%s" % (_ago(up), " · conviene reiniciar" if warn_ else ""),
+            tk.Label(o, text="Windows sin reiniciar hace %s%s" % (_ago(up), " · conviene reiniciar" if warn_ else ""),
                      bg=FC["bg"], fg=colu, font=(base_font, 8), anchor="w", image=I("clock", 12, colu, gap=5),
                      compound="left").pack(fill="x", pady=(px(6), px(0)))
+            if d_.get("fast") and up >= 6 * 3600:
+                # con el "inicio rápido" de Windows, apagar y prender no cuenta: solo "Reiniciar" pone el contador a 0
+                tk.Label(o, text="Apagar no lo pone en cero (inicio rápido de Windows): solo 'Reiniciar'.",
+                         bg=FC["bg"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
+                         wraplength=W_ - px(30)).pack(fill="x", padx=(px(17), 0))
         sf = tk.Frame(body, bg=FC["bg"], padx=px(12))
         st_l = tk.Label(sf, text="", bg=FC["bg"], fg=FC["fg"], font=(base_font, 9), anchor="w", justify="left",
                         wraplength=W_ - px(30))
