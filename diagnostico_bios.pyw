@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.0 Panel de la bandeja con el estilo de la ventana principal: tarjetas redondeadas sobre luces de color,
+         RAM y disco con '● Bien' y su ícono, Refrescar PC con borde y brillo, botones con su color, modo juego, red
+         y último juego en tarjetas, pie con pastillas. Modo claro más suave: fondo gris en vez de blanco y luces en
+         tonos apagados que se notan sin encandilar.
   1.56.2 Sin el parpadeo rápido al activar el modo juego o probar la red (la pantalla se refrescaba con la ventana
          a medio dibujar). La placa de video tiene su ícono: con 3 ventiladores (gama alta), 2 (media) o chip
          (integrada), según el modelo.
@@ -384,7 +388,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.56.2"
+VERSION = "1.57.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -394,16 +398,13 @@ EXPERT_SHOW, EXPERT_HIDE = "▸ Mostrar opciones de experto (overclock)", "▾ O
 WINDOW_TITLE = "%s  v%s" % (APP_TITLE, VERSION)
 # colores de la interfaz (estilos fijos: no cuestan nada mientras el programa corre)
 UI_ACCENT, UI_ACCENT_SUB = "#1f4e8c", "#c9d8ef"
+LIGHT_BG = "#e2e6ec"                                    # fondo del modo claro (no blanco: encandila menos)
 CARD_COLORS = ("#2a78d6", "#1f9d55", "#0f8b8d", "#d08a00", "#7a5af5", "#c2417e")
 # modo oscuro "gamer": fondo casi negro y acentos neón (se elige en Opciones avanzadas → Apariencia)
 THEMES = ("Oscuro", "Claro")
 DARK = {"bg": "#14161c", "surf": "#1c2030", "surf2": "#262b3d", "fg": "#e6e8ee", "muted": "#8a90a0",
         "border": "#3a4256", "head": "#0e1015", "neon": "#00e5ff", "text_bg": "#0e1015", "text_fg": "#c4cbdb",
         "trough": "#232838", "disabled": "#5a6070", "warn_bg": "#3a2c00", "warn_fg": "#ffcc66"}
-# tono "suave" (vista previa): texto menos blanco y luces que no se reflejan en las tarjetas
-SOFT = os.environ.get("DIAG_SOFT") == "1"
-if SOFT:
-    DARK["fg"] = "#d3d8e2"
 CARD_COLORS_DARK = ("#00e5ff", "#39ff88", "#2ee6c8", "#ffb000", "#b26bff", "#ff4fa3")
 # etiquetas del equipo en modo oscuro: fondo oscuro teñido + texto claro del color de la marca
 BADGE_DARK = {"#c62828": ("#3a0d14", "#ff6b7d"), "#4e8a00": ("#16300a", "#8fe05a"),
@@ -10950,6 +10951,18 @@ def build_ui():
         except Exception:
             log_event("WARN", "No se pudo aplicar el modo oscuro", sys.exc_info())
             DK = False
+    if not DK:
+        # tema claro: gris suave en vez de blanco puro (encandila menos) y texto gris oscuro
+        try:
+            root.configure(bg=LIGHT_BG)
+            style.configure(".", background=LIGHT_BG)
+            style.configure("TFrame", background=LIGHT_BG)
+            style.configure("TLabel", background=LIGHT_BG)
+            style.configure("TCheckbutton", background=LIGHT_BG)
+            style.configure("TLabelframe", background=LIGHT_BG)
+            style.configure("TLabelframe.Label", background=LIGHT_BG)
+        except Exception:
+            log_event("WARN", "No se pudo aplicar el tono del modo claro", sys.exc_info())
     if DK and IS_WINDOWS:
         try:
             root.attributes("-alpha", 0.0)      # se hace visible recién con la barra ya oscura
@@ -11198,8 +11211,8 @@ def build_ui():
     CARD_BG = DARK["surf"] if DK else "#ffffff"
     CARD_HOVER = DARK["surf2"] if DK else "#eef3fb"
     CARD_LINE = DARK["border"] if DK else "#cfcdc6"
-    CARD_FG = DARK["fg"] if DK else "#1d1d1b"
-    CARD_MUT = DARK["muted"] if DK else "#5f5e5a"
+    CARD_FG = DARK["fg"] if DK else "#232833"
+    CARD_MUT = DARK["muted"] if DK else "#5a6271"
     CARD_SPLIT = mix_color(CARD_BG, CARD_FG, 0.05)       # fondo de la flechita de opciones (se distingue del resto)
 
     # ---- tarjetas de acción dibujadas en un lienzo: redondeadas, con su color, y luces difusas de fondo. Las
@@ -11210,11 +11223,10 @@ def build_ui():
     F_DESCB = tkfont.Font(root=root, family=base_font, size=9, weight="bold")
     # progreso dentro de la tarjeta que lo lanzó (en vez de una barra abajo de la ventana)
     PGC = {"card": None, "next": None, "done": None, "anim": None, "hide": None}
-    DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#ffffff", "#f6f8fb", "#d5dae2"))
+    DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#f4f6f9", "#eceff3", "#c8cfd9"))
     DECK = {"imgs": {}, "use": {}, "gen": 0, "glow": [], "w": 0, "hover": None, "zone": None}
-    GLOWS = (((("#00c2d4", 0.40), ("#7a3cf0", 0.40), ("#ff2f8a", 0.28)) if SOFT else
-              (("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40))) if DK else
-             (("#00b8d0", 0.22), ("#7a3cf0", 0.18), ("#ff2f8a", 0.12)))
+    GLOWS = ((("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40)) if DK else
+             (("#3fa9c4", 0.34), ("#8a72d6", 0.28), ("#d4689a", 0.22)))     # claro: tonos apagados, se ven sin encandilar
 
     def deck_img(key, make):
         im = DECK["imgs"].get(key)
@@ -11247,7 +11259,7 @@ def build_ui():
             return photo_rgba(*card_rgba(w, h, r_, m_, top, bot, color if hover else line,
                                          line=color if on else line, line_h=max(2, px(3)),
                                          glow=color if hover else None, glow_a=0.45 if DK else 0.30,
-                                         face_a=(0.93 if SOFT else 0.80) if DK else 0.92, bw=max(1.0, px(1.2))))
+                                         face_a=0.80 if DK else 0.96, bw=max(1.0, px(1.2))))
         return deck_img(("face", w, h, color, hover, on), make)
 
     def icobox_img(color, on=True):
@@ -11621,7 +11633,7 @@ def build_ui():
     F_ROW = tkfont.Font(root=root, family=base_font, size=9)
     F_PILL = tkfont.Font(root=root, family=base_font, size=8, weight="bold")
     UI_MUT = "#8b97ab" if DK else "#5f6673"
-    PILL_FILL, PILL_LINE = (("#141b27", "#2a3850") if DK else ("#ffffff", "#d5dae2"))
+    PILL_FILL, PILL_LINE = (("#141b27", "#2a3850") if DK else ("#f3f5f8", "#c8cfd9"))
     HEAD = {"status": [], "ver": ("v" + VERSION, None), "hover": None, "tiles": {}, "tiles_t": 0.0}
 
     def pill_img(w, h, fill, line, alpha=1.0):
@@ -11631,7 +11643,7 @@ def build_ui():
     def panel_img(w, h):
         top, bot, line = DK_FACE
         return deck_img(("panel", w, h), lambda: photo_rgba(*card_rgba(
-            w, h, px(14), 0, top, bot, line, face_a=(0.94 if SOFT else 0.82) if DK else 0.94, bw=max(1.0, px(1.0)))))
+            w, h, px(14), 0, top, bot, line, face_a=0.82 if DK else 0.96, bw=max(1.0, px(1.0)))))
 
     def bar_img(w, h, col):
         return deck_img(("bar", w, h, col), lambda: photo_rgba(*card_rgba(w, h, h // 2, 0, col, col, col, bw=0.0)))
@@ -11843,7 +11855,7 @@ def build_ui():
             top, bot, line = DK_FACE
             top = mix_color(top, col, 0.05 if DK else 0.03)
             return photo_rgba(*card_rgba(w, h, px(14), 0, top, bot, mix_color(line, col, 0.25), line=col,
-                                         line_h=max(2, px(3)), face_a=(0.94 if SOFT else 0.82) if DK else 0.94,
+                                         line_h=max(2, px(3)), face_a=0.82 if DK else 0.96,
                                          bw=max(1.0, px(1.0))))
         return deck_img(("tile", w, h, col), make)
 
@@ -15763,18 +15775,65 @@ def build_ui():
     # ---- panel de la bandeja (clic en el ícono): se crea al abrirlo y se destruye al cerrarlo; mientras está
     # cerrado no existe. Lee RAM, disco y tiempo encendida en el momento (llamadas instantáneas de Windows).
     FLY = {"win": None, "closed_at": 0.0}
-    FC = ({"bg": DARK["bg"], "surf": DARK["surf"], "head": DARK["head"], "fg": DARK["fg"], "mut": DARK["muted"],
-           "line": DARK["border"], "acc": DARK["neon"], "acc_fg": "#04222a", "hover": DARK["surf2"], "trough": DARK["trough"],
-           "ico": DARK["neon"], "hero_sq": "#04222a", "hero_ic": DARK["neon"], "hero_sub": "#0b4a57",
+    # panel de la bandeja: mismo estilo que la ventana principal (tarjetas redondeadas sobre luces de color)
+    FC = ({"bg": "#0e1118", "surf": "#172031", "head": DARK["head"], "fg": DARK["fg"], "mut": "#8b97ab",
+           "line": "#2a3850", "acc": DARK["neon"], "acc_fg": "#04222a", "hover": "#1f2b42", "trough": "#26324a",
+           "ico": DARK["neon"], "hero_sq": DARK["neon"], "hero_ic": "#04222a", "hero_sub": "#9fdbe6",
            "acc_hover": "#5cefff"}
           if DK else
-          {"bg": "#f4f3ef", "surf": "#ffffff", "head": UI_ACCENT, "fg": "#1d1d1b", "mut": "#5f5e5a", "line": "#cfcdc6",
-           "acc": UI_ACCENT, "acc_fg": "#ffffff", "hover": "#e8eef8", "trough": "#e6e4dd",
-           "ico": UI_ACCENT, "hero_sq": "#ffffff", "hero_ic": UI_ACCENT, "hero_sub": "#cfe0f5", "acc_hover": "#2c63ad"})
+          {"bg": LIGHT_BG, "surf": "#f4f6f9", "head": UI_ACCENT, "fg": "#232833", "mut": "#5a6271", "line": "#c8cfd9",
+           "acc": "#1f6fb8", "acc_fg": "#ffffff", "hover": "#e7ebf1", "trough": "#d6dce5",
+           "ico": "#1f6fb8", "hero_sq": "#1f6fb8", "hero_ic": "#ffffff", "hero_sub": "#3f5f80", "acc_hover": "#2c63ad"})
+    FC["hero"] = mix_color(FC["surf"], FC["acc"], 0.14 if DK else 0.10)
+    FC["hero_h"] = mix_color(FC["surf"], FC["acc"], 0.22 if DK else 0.16)
+    FIMG = {}                                     # imágenes del panel (se arman una vez y se reusan)
+
+    def fly_img(key, make):
+        im = FIMG.get(key)
+        if im is None:
+            try:
+                im = make()
+            except Exception:
+                log_event("WARN", "No se pudo dibujar una parte del panel", sys.exc_info())
+                im = ""
+            FIMG[key] = im
+            if len(FIMG) > 160:                       # tamaños viejos que ya no se usan (el panel es de ancho fijo)
+                for k_ in [k_ for k_ in FIMG if k_[0] == "card"][:40]:
+                    if k_ not in FLY.get("live", ()):
+                        FIMG.pop(k_, None)
+        return im
+
+    def fly_ibox(name, col, box=None, size=26, ipt=15, pad=0):
+        """Ícono dentro de un cuadradito redondeado teñido de su color (como en la ventana principal)."""
+        box = box or mix_color(FC["surf"], col, 0.22 if DK else 0.16)
+        def make():
+            sz = px(size)
+            w_ = sz + px(pad)
+            _w, _h, base = card_rgba(sz, sz, px(8), 0, box, box, box, bw=0.0)
+            isz = max(10, px(ipt))
+            am = icon_alpha(name, isz)
+            ir, ig, ib_ = (int(col[i:i + 2], 16) for i in (1, 3, 5))
+            out = bytearray(w_ * sz * 4)
+            for y in range(sz):
+                out[y * w_ * 4:(y * w_ + sz) * 4] = base[y * sz * 4:(y + 1) * sz * 4]
+            o_ = (sz - isz) // 2
+            for y in range(isz):
+                for x in range(isz):
+                    a_ = am[y * isz + x] / 255.0
+                    if a_ <= 0:
+                        continue
+                    i = ((y + o_) * w_ + x + o_) * 4
+                    r0, g0, b0 = out[i], out[i + 1], out[i + 2]
+                    out[i] = int(r0 + (ir - r0) * a_)
+                    out[i + 1] = int(g0 + (ig - g0) * a_)
+                    out[i + 2] = int(b0 + (ib_ - b0) * a_)
+            return photo_rgba(w_, sz, bytes(out))
+        return fly_img(("ibox", name, col, box, size, ipt, pad), make)
 
     def fly_close(_e=None):
         w_ = FLY["win"]
         FLY["win"] = None
+        FLY["cv"] = None
         FLY["closed_at"] = time.time()
         if w_ is not None:
             def gone():
@@ -15792,10 +15851,34 @@ def build_ui():
         root.after(10, fn)
 
     def fly_hover(widgets, normal, over):
-        """Brillo suave al pasar el mouse por un grupo de partes que forman un solo botón."""
+        """Al pasar el mouse por un grupo de partes que forman un solo botón: se ilumina toda la tarjeta (fondo y
+        borde a la vez, sin fundido para que no se note el rectángulo de adentro)."""
+        def owner():
+            w__ = widgets[0]
+            while w__ is not None and not hasattr(w__, "_fly"):
+                w__ = getattr(w__, "master", None)
+            return w__
+
+        def set_(on):
+            for x in widgets:
+                try:
+                    x.configure(bg=over if on else normal)
+                except Exception:
+                    pass
+            o_ = owner()
+            if o_ is not None:
+                fly_card_hover(o_, on)
+
+        def leave(_e):
+            try:
+                if FLY.get("win") is not None and FLY["win"].winfo_containing(*FLY["win"].winfo_pointerxy()) in widgets:
+                    return
+            except Exception:
+                pass
+            set_(False)
         for w__ in widgets:
-            w__.bind("<Enter>", lambda e: [anim_bg(x, over) for x in widgets], add="+")
-            w__.bind("<Leave>", lambda e: [anim_bg(x, normal, 200) for x in widgets], add="+")
+            w__.bind("<Enter>", lambda e: set_(True), add="+")
+            w__.bind("<Leave>", leave, add="+")
 
     def fly_click(widgets, fn):
         for w__ in widgets:
@@ -15805,10 +15888,10 @@ def build_ui():
             except Exception:
                 pass
 
-    def fly_btn(parent, text, cmd, ico, keep=False):
-        b_ = tk.Label(parent, text=text, bg=FC["surf"], fg=FC["fg"], font=(base_font, 9), anchor="w",
-                      padx=px(10), pady=px(7), highlightthickness=1, highlightbackground=FC["line"],
-                      image=I(ico, 16, FC["ico"], gap=8), compound="left")
+    def fly_btn(parent, text, cmd, ico, keep=False, col=None):
+        col = col or FC["ico"]
+        b_ = tk.Label(parent, text=text, bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"), anchor="w",
+                      padx=px(4), pady=px(5), image=fly_ibox(ico, col, size=26, ipt=14, pad=8), compound="left")
         fly_click([b_], cmd if keep else (lambda: fly_do(cmd)))
         fly_hover([b_], FC["surf"], FC["hover"])
         return b_
@@ -15816,67 +15899,77 @@ def build_ui():
     def fly_hero(parent, quick, more):
         """Botón grande de Refrescar PC: un toque hace el combo rápido ahí mismo; la flechita de la derecha abre la
         lista para elegir pasos (Bluetooth, sonido, Explorador...)."""
-        bg_ = FC["acc"]
+        bg_ = FC["hero"]
         f = tk.Frame(parent, bg=bg_)
-        main = tk.Frame(f, bg=bg_, padx=px(12), pady=px(9))
+        main = tk.Frame(f, bg=bg_, padx=px(8), pady=px(6))
         main.pack(side="left", fill="both", expand=True)
-        sq = tk.Label(main, bg=FC["hero_sq"], image=I("refresh", 19, FC["hero_ic"]), width=px(32), height=px(32))
+        sq = tk.Label(main, bg=bg_, image=fly_ibox("refresh", FC["hero_ic"], box=FC["hero_sq"], size=34, ipt=19))
         sq.pack(side="left")
         tx = tk.Frame(main, bg=bg_)
         tx.pack(side="left", padx=(px(11), 0), fill="x", expand=True)
-        t1 = tk.Label(tx, text="Refrescar PC", bg=bg_, fg=FC["acc_fg"], font=(base_font, 11, "bold"), anchor="w")
+        t1 = tk.Label(tx, text="Refrescar PC", bg=bg_, fg=FC["fg"], font=(base_font, 11, "bold"), anchor="w")
         t1.pack(fill="x")
         t2 = tk.Label(tx, text=HERO_SUB, bg=bg_, fg=FC["hero_sub"], font=(base_font, 8), anchor="w", justify="left",
                       wraplength=px(225))
         t2.pack(fill="x")
         FLY["hero_sub"] = t2
-        tk.Frame(f, bg=FC["hero_sq"], width=1).pack(side="left", fill="y", pady=px(8))
         more_f = tk.Frame(f, bg=bg_, padx=px(10))
         more_f.pack(side="right", fill="y")
-        ch = tk.Label(more_f, bg=bg_, image=I("chevron-right", 17, FC["acc_fg"]))
+        tk.Frame(f, bg=mix_color(bg_, FC["acc"], 0.45), width=1).pack(side="right", fill="y", pady=px(4))
+        ch = tk.Label(more_f, bg=bg_, image=I("chevron-right", 17, FC["acc"]))
         ch.pack(expand=True)
         mparts = [main, sq, tx, t1, t2]
         fly_click(mparts, quick)
-        fly_hover([main, tx, t1, t2], bg_, FC["acc_hover"])
+        fly_hover([f, main, sq, tx, t1, t2, more_f, ch], bg_, FC["hero_h"])
         fly_click([more_f, ch], lambda: fly_do(more))
-        fly_hover([more_f, ch], bg_, FC["acc_hover"])
         hero_sub_update()
         return f
 
     def fly_tile(parent, label, value, sub, frac, lvl, ico):
+        """Cuadro de estado (RAM, disco): etiqueta, valor grande, '● Bien' en su color, barra fina e ícono."""
         col = LVL_COL.get(lvl, LVL_COL["na"])
-        f = tk.Frame(parent, bg=FC["surf"], padx=px(10), pady=px(8))
-        ll = tk.Label(f, text=label, bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w",
-                      image=I(ico, 13, FC["mut"], gap=5), compound="left")
-        ll.pack(fill="x")
-        vl = tk.Label(f, text=value, bg=FC["surf"], fg=FC["fg"], font=(base_font, 15, "bold"), anchor="w")
+        word = {"ok": "Bien", "warn": "Poco" if ico == "database" else "Alta", "bad": "Muy poco" if ico == "database"
+                else "Muy alta"}.get(lvl, "")
+        f = tk.Frame(parent, bg=FC["surf"], padx=px(8), pady=px(5))
+        top = tk.Frame(f, bg=FC["surf"])
+        top.pack(fill="x")
+        ib = tk.Label(top, bg=FC["surf"], image=fly_ibox(ico, col if lvl != "na" else FC["mut"], size=26, ipt=14))
+        ib.pack(side="right", anchor="n")
+        ll = tk.Label(top, text=label.upper(), bg=FC["surf"], fg=FC["mut"], font=(base_font, 7), anchor="w")
+        ll.pack(fill="x", anchor="n")
+        vl = tk.Label(top, text=value, bg=FC["surf"], fg=FC["fg"], font=(base_font, 15, "bold"), anchor="w")
         vl.pack(fill="x")
         f.after(60, lambda: anim_number(vl, value, 380))
-        warn_ = lvl in ("warn", "bad")
-        sl = tk.Label(f, text=sub, bg=FC["surf"], fg=col if warn_ else FC["mut"], font=(base_font, 8), anchor="w",
-                      image=I("alert-triangle", 12, col, gap=4) if warn_ else "", compound="left")
-        sl.pack(fill="x")
+        sr = tk.Frame(f, bg=FC["surf"])
+        sr.pack(fill="x")
+        wl = tk.Label(sr, text=("● " + word) if word else "", bg=FC["surf"], fg=col, font=(base_font, 8, "bold"))
+        wl.pack(side="left")
+        sl = tk.Label(sr, text=(" · " + sub) if word else sub, bg=FC["surf"], fg=FC["mut"], font=(base_font, 8),
+                      anchor="w", compound="left")
+        sl.pack(side="left", fill="x")
         m_ = tk.Frame(f, bg=FC["trough"], height=max(4, px(5)))
         m_.pack(fill="x", pady=(px(6), px(0)))
         fl = tk.Frame(m_, bg=col)
         fl.place(x=0, y=0, relheight=1, relwidth=0)
         f.after(60, lambda: anim_fill(fl, frac, 480))
-        f._parts = {"label": ll, "value": vl, "sub": sl, "fill": fl, "meter": m_, "pct": frac * 100}
+        f._parts = {"label": ll, "value": vl, "sub": sl, "word": wl, "fill": fl, "meter": m_, "pct": frac * 100,
+                    "top": top, "sr": sr, "ib": ib}
+        f._col = col if lvl != "na" else None
         return f
 
     def fly_ram_tile(tile):
         """El cuadro de RAM del panel se puede tocar: libera la RAM de los programas en segundo plano ahí mismo."""
         P_ = tile._parts
-        parts = [tile, P_["label"], P_["value"], P_["sub"]]
+        parts = [tile, P_["label"], P_["value"], P_["sub"], P_["word"], P_["top"], P_["sr"], P_["ib"]]
         FLY["ram_tile"] = tile
 
         def enter(_e=None):
             if not FLY.get("ram_busy"):
-                P_["label"].configure(text="Tocá para liberar", fg=FC["acc"], image=I("bolt", 13, FC["acc"], gap=5))
+                P_["label"].configure(text="TOCÁ PARA LIBERAR", fg=FC["acc"])
 
         def leave(_e=None):
             if not FLY.get("ram_busy"):
-                P_["label"].configure(text="RAM en uso", fg=FC["mut"], image=I("cpu", 13, FC["mut"], gap=5))
+                P_["label"].configure(text="RAM EN USO", fg=FC["mut"])
         for w__ in parts:
             w__.bind("<Enter>", enter, add="+")
             w__.bind("<Leave>", leave, add="+")
@@ -15889,11 +15982,12 @@ def build_ui():
         t_ = FLY.get("ram_tile")
         if S["pm"] is not None:
             if t_ is not None:
-                t_._parts["sub"].configure(text="No mientras medís un juego", image="")
+                t_._parts["word"].configure(text="")
+                t_._parts["sub"].configure(text="No mientras medís un juego")
             return
         FLY["ram_busy"] = True
         if t_ is not None:
-            t_._parts["label"].configure(text="Liberando…", fg=FC["acc"], image=I("bolt", 13, FC["acc"], gap=5))
+            t_._parts["label"].configure(text="LIBERANDO…", fg=FC["acc"])
 
         def work():
             try:
@@ -15920,8 +16014,9 @@ def build_ui():
                 P_["pct"] = new_p
                 tween(P_["value"], "num", 450, lambda e: P_["value"].configure(text="%.0f %%" % (old_p + (new_p - old_p) * e)))
                 anim_fill(P_["fill"], new_p / 100.0, 500)
-                P_["sub"].configure(text=msg, fg=LVL_COL["ok"], image=I("circle-check", 12, LVL_COL["ok"], gap=4))
-                P_["label"].configure(text="RAM en uso", fg=FC["mut"], image=I("cpu", 13, FC["mut"], gap=5))
+                P_["word"].configure(text="✓ ", fg=LVL_COL["ok"])
+                P_["sub"].configure(text=msg, fg=LVL_COL["ok"])
+                P_["label"].configure(text="RAM EN USO", fg=FC["mut"])
             else:
                 tray_notify(msg)
         except Exception:
@@ -15932,17 +16027,17 @@ def build_ui():
         """El cuadro 'Libre en C:' se puede tocar: borra temporales y cachés que Windows regenera (lo mismo que la
         Limpieza del PC Manager, sin la papelera) y muestra cuánto espacio quedó."""
         P_ = tile._parts
-        parts = [tile, P_["label"], P_["value"], P_["sub"]]
+        parts = [tile, P_["label"], P_["value"], P_["sub"], P_["word"], P_["top"], P_["sr"], P_["ib"]]
         FLY["disk_tile"] = tile
         lab0 = P_["label"].cget("text")
 
         def enter(_e=None):
             if not FLY.get("disk_busy"):
-                P_["label"].configure(text="Tocá para liberar", fg=FC["acc"], image=I("brush", 13, FC["acc"], gap=5))
+                P_["label"].configure(text="TOCÁ PARA LIBERAR", fg=FC["acc"])
 
         def leave(_e=None):
             if not FLY.get("disk_busy"):
-                P_["label"].configure(text=lab0, fg=FC["mut"], image=I("database", 13, FC["mut"], gap=5))
+                P_["label"].configure(text=lab0, fg=FC["mut"])
         for w__ in parts:
             w__.bind("<Enter>", enter, add="+")
             w__.bind("<Leave>", leave, add="+")
@@ -15955,7 +16050,7 @@ def build_ui():
         t_ = FLY.get("disk_tile")
         FLY["disk_busy"] = True
         if t_ is not None:
-            t_._parts["label"].configure(text="Liberando espacio…", fg=FC["acc"], image=I("brush", 13, FC["acc"], gap=5))
+            t_._parts["label"].configure(text="LIBERANDO ESPACIO…", fg=FC["acc"])
         adm_ = is_admin()
 
         def work():
@@ -15991,10 +16086,9 @@ def build_ui():
                 if P_.get("total_gb"):
                     anim_fill(P_["fill"], 1 - new_ / P_["total_gb"], 500)
                 okc = LVL_COL["ok"] if not r.get("error") else LVL_COL["bad"]
-                P_["sub"].configure(text=msg, fg=okc, image=I("circle-check" if not r.get("error") else "circle-x", 12,
-                                                              okc, gap=4))
-                P_["label"].configure(text="Libre en %s" % P_["letter"], fg=FC["mut"], image=I("database", 13, FC["mut"],
-                                                                                              gap=5))
+                P_["word"].configure(text="✓ " if not r.get("error") else "✖ ", fg=okc)
+                P_["sub"].configure(text=msg, fg=okc)
+                P_["label"].configure(text="LIBRE EN %s" % P_["letter"], fg=FC["mut"])
             else:
                 tray_notify(msg)
         except Exception:
@@ -16026,126 +16120,115 @@ def build_ui():
         except Exception:
             pass
         W_ = px(368)
-        body = tk.Frame(win, bg=FC["bg"])
-        body.pack(fill="both", expand=True, padx=1, pady=1)
-        hd = tk.Frame(body, bg=FC["head"], padx=px(12), pady=px(9))
-        hd.pack(fill="x")
-        if LOGO.get("i32"):
-            tk.Label(hd, image=LOGO["i32"], bg=FC["head"], bd=0).pack(side="left", padx=(px(0), px(9)))
-        title_block(hd, FC["head"], 11, 7).pack(side="left")
-        x_ = tk.Label(hd, bg=FC["head"], image=I("x", 16, "#c9d1e0"), cursor="hand2")
-        x_.pack(side="right")
-        x_.bind("<Button-1>", fly_close)
-        if DK:
-            tk.Frame(body, bg=DARK["neon"], height=max(2, px(2))).pack(fill="x")
-        g = tk.Frame(body, bg=FC["bg"], padx=px(12), pady=px(10))
-        g.pack(fill="x")
+        cv = tk.Canvas(win, bg=FC["bg"], highlightthickness=0, bd=0, width=W_ - 2, height=px(400))
+        cv.pack(fill="both", expand=True, padx=1, pady=1)
+        FLY.update(cv=cv, W=W_ - 2, sects=[], items={}, hov=set(), live=set())
+        body = cv                                     # todo lo de adentro son tarjetas sobre el lienzo
+
+        def sect(frames, kind="card", colors=None, key=None, visible=True):
+            s_ = {"frames": frames, "kind": kind, "colors": colors or [None] * len(frames), "key": key,
+                  "visible": visible}
+            for i_, f_ in enumerate(frames):
+                f_._fly = (s_, i_)
+            FLY["sects"].append(s_)
+            return s_
         # aviso de versión nueva (solo aparece si hay una)
-        uw = tk.Frame(body, bg=FC["bg"], padx=px(12))
-        urow = tk.Frame(uw, bg=PILL["run"][0], padx=px(10), pady=px(7))
-        urow.pack(fill="x", pady=(px(10), 0))
-        uic = tk.Label(urow, bg=PILL["run"][0], image=I("cloud-download", 18, PILL["run"][1]))
+        uw = tk.Frame(cv, bg=FC["surf"], padx=px(6), pady=px(4))
+        urow = tk.Frame(uw, bg=FC["surf"])
+        urow.pack(fill="x")
+        uic = tk.Label(urow, bg=FC["surf"], image=fly_ibox("cloud-download", FC["acc"], size=28, ipt=16))
         uic.pack(side="left", padx=(0, px(10)))
-        ucol = tk.Frame(urow, bg=PILL["run"][0])
+        ucol = tk.Frame(urow, bg=FC["surf"])
         ucol.pack(side="left", fill="x", expand=True)
-        ut = tk.Label(ucol, text="", bg=PILL["run"][0], fg=FC["fg"], font=(base_font, 9, "bold"), anchor="w")
+        ut = tk.Label(ucol, text="", bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"), anchor="w")
         ut.pack(fill="x")
-        us = tk.Label(ucol, text="", bg=PILL["run"][0], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
-                      wraplength=W_ - px(80))
+        us = tk.Label(ucol, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
+                      wraplength=W_ - px(90))
         us.pack(fill="x")
-        uparts = [urow, uic, ucol, ut, us]
+        uparts = [uw, urow, uic, ucol, ut, us]
         fly_click(uparts, lambda: upd_install())
-        FLY["upd"] = {"wrap": uw, "title": ut, "sub": us, "before": g}
-        upd_row_update()
-        upd_scan()
-        g.columnconfigure(0, weight=1, uniform="t")
-        g.columnconfigure(1, weight=1, uniform="t")
+        fly_hover(uparts, FC["surf"], FC["hover"])
+        sect([uw], colors=[FC["acc"]], key="upd", visible=False)
+        FLY["upd"] = {"wrap": uw, "title": ut, "sub": us, "before": None}
+        # RAM y disco
         ram = d_.get("ram")
         if ram and ram.get("total_mb"):
             pct = 100.0 * ram["used_mb"] / ram["total_mb"]
-            rt_ = fly_tile(g, "RAM en uso", "%.0f %%" % pct, "%.1f de %.1f GB" % (ram["used_mb"] / 1024,
+            rt_ = fly_tile(cv, "RAM en uso", "%.0f %%" % pct, "%.1f de %.1f GB" % (ram["used_mb"] / 1024,
                                                                                   ram["total_mb"] / 1024),
-                           pct / 100, "bad" if pct >= 90 else ("warn" if pct >= 80 else "ok"), "cpu")
-            rt_.grid(row=0, column=0, sticky="nsew", padx=(0, px(4)))
+                           pct / 100, "bad" if pct >= 90 else ("warn" if pct >= 80 else "ok"), "stack-2")
             rt_._parts["total"] = ram["total_mb"]
             fly_ram_tile(rt_)
         else:
-            fly_tile(g, "RAM en uso", "—", "no se pudo leer", 0, "na", "cpu").grid(row=0, column=0, sticky="nsew",
-                                                                                 padx=(0, px(4)))
+            rt_ = fly_tile(cv, "RAM en uso", "—", "no se pudo leer", 0, "na", "stack-2")
         c_ = d_.get("c")
         if c_ and c_.get("total_gb"):
             fp = 100.0 * c_["free_gb"] / c_["total_gb"]
             lvl = "bad" if fp < 10 else ("warn" if fp < 15 else "ok")
-            dt_ = fly_tile(g, "Libre en %s" % c_["letter"], "%.0f GB" % c_["free_gb"], "%.0f %% libre" % fp,
+            dt_ = fly_tile(cv, "Libre en %s" % c_["letter"], "%.0f GB" % c_["free_gb"], "%.0f %% libre" % fp,
                            1 - fp / 100, lvl, "database")
-            dt_.grid(row=0, column=1, sticky="nsew", padx=(px(4), 0))
             dt_._parts.update(total_gb=c_["total_gb"], free_gb=c_["free_gb"], letter=c_["letter"])
             fly_disk_tile(dt_)
         else:
-            fly_tile(g, "Libre en C:", "—", "no se pudo leer", 0, "na", "database").grid(
-                row=0, column=1, sticky="nsew", padx=(px(4), 0))
-        o = tk.Frame(body, bg=FC["bg"], padx=px(12))
-        o.pack(fill="x")
-        fly_hero(o, rf_quick, rf_open).pack(fill="x")
+            dt_ = fly_tile(cv, "Libre en C:", "—", "no se pudo leer", 0, "na", "database")
+        sect([rt_, dt_], colors=[rt_._col, dt_._col])
+        upd_row_update()
+        upd_scan()
+        # Refrescar PC
+        hero_ = fly_hero(cv, rf_quick, rf_open)
+        sect([hero_], kind="hero")
         up = d_.get("up")
         if up is not None:
             warn_ = up >= PCM_UPTIME_WARN_D * 86400
-            colu = LVL_COL["warn"] if warn_ else FC["mut"]
-            tk.Label(o, text="Windows sin reiniciar hace %s%s" % (_ago(up), " · conviene reiniciar" if warn_ else ""),
-                     bg=FC["bg"], fg=colu, font=(base_font, 8), anchor="w", image=I("clock", 12, colu, gap=5),
-                     compound="left").pack(fill="x", pady=(px(6), px(0)))
+            t_up = "Windows sin reiniciar hace %s%s" % (_ago(up), " · conviene reiniciar" if warn_ else "")
             if d_.get("fast") and up >= 6 * 3600:
                 # con el "inicio rápido" de Windows, apagar y prender no cuenta: solo "Reiniciar" pone el contador a 0
-                tk.Label(o, text="Apagar no lo pone en cero (inicio rápido de Windows): solo 'Reiniciar'.",
-                         bg=FC["bg"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
-                         wraplength=W_ - px(30)).pack(fill="x", padx=(px(17), 0))
-        sf = tk.Frame(body, bg=FC["bg"], padx=px(12))
-        st_l = tk.Label(sf, text="", bg=FC["bg"], fg=FC["fg"], font=(base_font, 9), anchor="w", justify="left",
-                        wraplength=W_ - px(30))
-        st_l.pack(fill="x", pady=(px(8), px(2)))
-        st_bar = tk.Frame(sf, bg=FC["trough"], height=max(4, px(4)))
+                t_up += " · apagar no cuenta (inicio rápido): solo 'Reiniciar'"
+            FLY["uptime"] = (t_up, LVL_COL["warn"] if warn_ else FC["mut"])
+        else:
+            FLY["uptime"] = None
+        # lo que está haciendo el programa (aparece solo con una tarea en curso)
+        sf = tk.Frame(cv, bg=FC["surf"], padx=px(8), pady=px(6))
+        st_l = tk.Label(sf, text="", bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"), anchor="w",
+                        justify="left", wraplength=W_ - px(50))
+        st_l.pack(fill="x", pady=(0, px(5)))
+        st_bar = tk.Frame(sf, bg=FC["trough"], height=max(3, px(4)))
         st_bar.pack(fill="x")
         st_fill = tk.Frame(st_bar, bg=FC["acc"])
         FLY["status"] = (sf, st_l, st_bar, st_fill)
         FLY["st_on"] = False
-        bx = tk.Frame(body, bg=FC["bg"], padx=px(12), pady=px(10))
-        bx.pack(fill="x")
-        FLY["bx"] = bx
-        bx.columnconfigure(0, weight=1, uniform="b")
-        bx.columnconfigure(1, weight=1, uniform="b")
+        sect([sf], colors=[FC["acc"]], key="status", visible=False)
+        # los 4 botones
         measuring = S["pm"] is not None
         gt_, gi_, _ge = fly_game_state()
-        items = [(gt_, fly_game_click, gi_, True),
-                 ("PC Manager", open_pcm, "adjustments", False),
-                 ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope", False),
-                 ("Último informe", lambda: btn_html.invoke(), "report-analytics", False)]
-        for i, (t_, c_fn, ic_, keep_) in enumerate(items):
-            if i == 0:
-                # botón de medir + flechita de opciones, uno al lado del otro dentro del mismo recuadro
-                gfr = tk.Frame(bx, bg=FC["surf"], highlightthickness=1, highlightbackground=FC["line"])
-                b__ = fly_btn(gfr, t_, c_fn, ic_, keep=keep_)
-                b__.configure(highlightthickness=0)
-                b__.pack(side="left", fill="both", expand=True)
-                ar_ = tk.Frame(gfr, bg=FC["surf"], cursor="hand2")          # zona propia: línea + flecha
-                tk.Frame(ar_, bg=FC["line"], width=1).pack(side="left", fill="y", pady=px(6))
-                arl = tk.Label(ar_, bg=FC["surf"], image=I("chevron-down-bold", 16, FC["fg"]), cursor="hand2",
-                               width=px(26))
-                arl.pack(side="left", fill="y")
-                for w__ in (ar_, arl):
-                    w__.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
-                fly_hover([ar_, arl], FC["surf"], FC["hover"])
-                FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, ar_, None
-                gfr.grid(row=0, column=0, sticky="ew", padx=(0, px(4)), pady=(0, 0))
-                fly_game_refresh()
-                continue
-            b__ = fly_btn(bx, t_, c_fn, ic_, keep=keep_)
-            b__.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0 if i % 2 == 0 else px(4), 0 if i % 2 else px(4)),
-                     pady=(0 if i < 2 else px(8), 0))
+        cols4 = (card_colors[0], card_colors[1], card_colors[3], card_colors[5])
+        gfr = tk.Frame(cv, bg=FC["surf"], padx=px(2), pady=px(2))
+        b__ = fly_btn(gfr, gt_, fly_game_click, gi_, keep=True, col=cols4[0])
+        b__.pack(side="left", fill="both", expand=True)
+        ar_ = tk.Frame(gfr, bg=FC["surf"], cursor="hand2")          # zona propia: línea + flecha
+        tk.Frame(ar_, bg=FC["line"], width=1).pack(side="left", fill="y", pady=px(4))
+        arl = tk.Label(ar_, bg=FC["surf"], image=I("chevron-down-bold", 14, FC["mut"]), cursor="hand2", width=px(20))
+        arl.pack(side="left", fill="y")
+        for w__ in (ar_, arl):
+            w__.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
+        fly_hover([gfr, b__, ar_, arl], FC["surf"], FC["hover"])
+        FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, ar_, None
+        btns = [gfr]
+        for t_, c_fn, ic_, col_ in (("PC Manager", open_pcm, "adjustments", cols4[1]),
+                                    ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope", cols4[2]),
+                                    ("Último informe", lambda: btn_html.invoke(), "report-analytics", cols4[3])):
+            fr_ = tk.Frame(cv, bg=FC["surf"], padx=px(2), pady=px(2))
+            bl_ = fly_btn(fr_, t_, c_fn, ic_, col=col_)
+            bl_.pack(fill="both", expand=True)
+            fly_hover([fr_, bl_], FC["surf"], FC["hover"])
+            fly_click([fr_], lambda f_=c_fn: fly_do(f_))
+            btns.append(fr_)
+        sect(btns[:2], colors=list(cols4[:2]))
+        sect(btns[2:], colors=list(cols4[2:]))
+        FLY["bx"] = None
+        fly_game_refresh()
         # fila del modo juego
-        gf = tk.Frame(body, bg=FC["bg"], padx=px(12))
-        gf.pack(fill="x", pady=(0, px(8)))
-        grow = tk.Frame(gf, bg=FC["surf"], padx=px(10), pady=px(8))
-        grow.pack(fill="x")
+        grow = tk.Frame(cv, bg=FC["surf"], padx=px(6), pady=px(4))
         gic = tk.Label(grow, bg=FC["surf"])
         gic.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(1), 0))
         gcol = tk.Frame(grow, bg=FC["surf"])
@@ -16156,18 +16239,16 @@ def build_ui():
         gti.pack(side="left")
         gpill = tk.Label(gtop, text="", font=(base_font, 8, "bold"), padx=px(7), pady=0)
         gsub = tk.Label(gcol, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
-                        wraplength=W_ - px(80))
+                        wraplength=W_ - px(90))
         gsub.pack(fill="x")
         gparts = [grow, gic, gcol, gtop, gti, gsub]
         fly_click(gparts + [gpill], lambda: gm_toggle())
         fly_hover(gparts, FC["surf"], FC["hover"])
         FLY["gm"] = {"ic": gic, "pill": gpill, "sub": gsub, "title": gti}
+        sect([grow])
         gm_row_update()
         # fila de la red: ícono, "Red", etiqueta con la calificación, ping a la derecha y el porqué abajo
-        nf = tk.Frame(body, bg=FC["bg"], padx=px(12))
-        nf.pack(fill="x", pady=(0, px(8)))
-        nrow = tk.Frame(nf, bg=FC["surf"], padx=px(10), pady=px(8))
-        nrow.pack(fill="x")
+        nrow = tk.Frame(cv, bg=FC["surf"], padx=px(6), pady=px(4))
         nic = tk.Label(nrow, bg=FC["surf"])
         nic.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(1), 0))
         ncol = tk.Frame(nrow, bg=FC["surf"])
@@ -16181,34 +16262,42 @@ def build_ui():
         nping = tk.Label(ntop, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8))
         nping.pack(side="right")
         nsub = tk.Label(ncol, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
-                        wraplength=W_ - px(80))
+                        wraplength=W_ - px(90))
         nsub.pack(fill="x")
         nparts = [nrow, nic, ncol, ntop, nti, nlink, nping, nsub]
         fly_click(nparts + [npill], net_start)
         fly_hover(nparts, FC["surf"], FC["hover"])
         FLY["net"] = {"ic": nic, "pill": npill, "ping": nping, "sub": nsub, "title": nti, "after": nlink, "link": nlink}
+        sect([nrow])
         net_row_update()
         link_refresh_async()
-        lfc = tk.Frame(body, bg=FC["bg"], padx=px(12))
-        lfc.pack(fill="x")
+        lfc = tk.Frame(cv, bg=FC["surf"], padx=px(2), pady=px(2))
         FLY["last_fr"] = lfc
+        sect([lfc], key="last")
         fly_last_render()
         steam_refresh_async()                     # Steam en un hilo: si hay un juego más nuevo, la fila se actualiza
-        ft = tk.Frame(body, bg=FC["bg"], padx=px(12), pady=px(10))
-        ft.pack(fill="x")
-        fv = tk.Label(ft, text="v" + VERSION, bg=FC["bg"], fg=FC["mut"], cursor="hand2", font=(base_font, 8))
-        fv.place(relx=0.5, rely=0.5, anchor="center")
-        fv.bind("<Button-1>", lambda e: upd_corner_click())
-        FLY["ver"] = fv
-        fv.after(10, upd_refresh_ui)
-        for t_, fn_, side_, ic_ in (("Abrir ventana", restore_window, "left", "app-window"),
-                                    ("Salir", lambda: q.put(("tray", "quit")) or ensure_poll(), "right", "power")):
-            l_ = tk.Label(ft, text=t_, bg=FC["bg"], fg=FC["mut"], cursor="hand2", font=(base_font, 9),
-                          image=I(ic_, 14, FC["mut"], gap=5), compound="left")
-            l_.pack(side=side_)
-            l_.bind("<Button-1>", lambda e, f_=fn_: fly_do(f_))
-            l_.bind("<Enter>", lambda e, w__=l_: w__.configure(fg=FC["fg"]))
-            l_.bind("<Leave>", lambda e, w__=l_: w__.configure(fg=FC["mut"]))
+        FLY["foot"] = [("Abrir ventana", restore_window, "app-window"),
+                       ("Salir", lambda: q.put(("tray", "quit")) or ensure_poll(), "power")]
+
+        class _VerProxy:
+            def configure(s_, text=None, fg=None, **_k):
+                it_ = FLY["items"].get("ver")
+                if it_ is not None:
+                    kw_ = {}
+                    if text is not None:
+                        kw_["text"] = text
+                    if fg is not None:
+                        kw_["fill"] = fg
+                    cv.itemconfigure(it_, **kw_)
+                else:
+                    FLY["ver_txt"] = (text, fg)
+            config = configure
+
+            def after(s_, ms, fn):
+                return cv.after(ms, fn)
+        FLY["ver"] = _VerProxy()
+        cv.after(10, upd_refresh_ui)
+        fly_layout()
         win.bind("<Escape>", fly_close)
         win.bind("<FocusOut>", lambda e: win.after(150, fly_check_focus))
         l_, t_, r_, b_ = work_area(win)
@@ -16488,11 +16577,174 @@ def build_ui():
             fly_click(parts_, lambda d_=sd_: fly_do(lambda: open_report(d_)))
             fly_hover([w__ for w__ in parts_ if w__ is not gpl], FC["surf"], FC["hover"])
 
+    def fly_card_img(w, h, kind, col, hover):
+        """Fondo redondeado de una tarjeta del panel (la de Refrescar PC lleva borde y brillo celeste)."""
+        mg = px(10) if kind == "hero" else 0
+        key = ("card", w, h, kind, col, hover)
+
+        def make():
+            if kind == "hero":
+                face = FC["hero_h"] if hover else FC["hero"]
+                return photo_rgba(*card_rgba(w, h, px(12), mg, face, face, FC["acc"], glow=FC["acc"],
+                                             glow_a=((0.55 if hover else 0.38) if DK else (0.30 if hover else 0.20)),
+                                             face_a=1.0, bw=max(1.0, px(1.2))))
+            face = FC["hover"] if hover else FC["surf"]
+            border = mix_color(FC["line"], col or FC["fg"], 0.40) if hover else FC["line"]
+            return photo_rgba(*card_rgba(w, h, px(12), 0, face, face, border, line=col,
+                                         line_h=max(2, px(2)) if col else 0, face_a=1.0, bw=max(1.0, px(1.0))))
+        FLY.setdefault("live", set()).add(key)
+        return fly_img(key, make), mg
+
+    def fly_sect_vis(key, on):
+        for s_ in FLY.get("sects", ()):
+            if s_["key"] == key:
+                s_["visible"] = bool(on)
+
+    def fly_card_hover(frame, on):
+        """Ilumina solo esa tarjeta (cambia su imagen de fondo; no se reacomoda nada)."""
+        cv = FLY.get("cv")
+        s_, i_ = frame._fly
+        k_ = (id(s_), i_)
+        (FLY["hov"].add if on else FLY["hov"].discard)(k_)
+        try:
+            b_ = s_.get("boxes", {}).get(i_)
+            ids = s_.get("ids")
+            if cv is None or b_ is None or not ids or ids[i_] is None:
+                return
+            im_, _mg = fly_card_img(b_[2], b_[3], s_["kind"], s_["colors"][i_], on)
+            cv.itemconfigure(ids[i_][0], image=im_)
+        except Exception:
+            pass
+
+    def fly_glow(rx, ry, col, a_):
+        z = 8
+        return fly_img(("glow", rx, ry, col, a_), lambda: photo_rgba(*deck_bg_rgba(
+            max(4, 2 * rx // z), max(4, 2 * ry // z), [(0.5, 0.5, 0.5, 0.5, col, a_)], 1, (0, 0, 0, 0)), zoom=z))
+
+    def fly_layout():
+        """Acomoda las tarjetas del panel una debajo de la otra sobre el lienzo (cabecera y pie dibujados en él).
+        Se llama al abrir y cuando algo cambia de tamaño; quieto no hace nada."""
+        cv = FLY.get("cv")
+        if cv is None:
+            return
+        try:
+            cv.update_idletasks()
+        except Exception:
+            return
+        W = FLY["W"]
+        m, gap, pad = px(12), px(8), px(4)
+        it = FLY["items"]
+        FLY["live"] = set()
+        if "title" not in it:
+            if LOGO.get("i32"):
+                it["logo"] = cv.create_image(m, px(12), anchor="nw", image=LOGO["i32"])
+            tx_ = m + (LOGO["i32"].width() + px(10) if LOGO.get("i32") else 0)
+            it["title"] = cv.create_text(tx_, px(11), anchor="nw", text="Diagnóstico", fill=FC["fg"],
+                                         font=(base_font, 13, "bold"))
+            it["sub"] = cv.create_text(tx_ + px(1), px(33), anchor="nw", text="PC · JUEGOS", fill=FC["acc"],
+                                       font=(base_font, 7, "bold"))
+            xs = px(28)
+            xb = lambda hv: fly_img(("xbtn", xs, hv), lambda: photo_rgba(*card_rgba(
+                xs, xs, px(8), 0, FC["hover"] if hv else FC["surf"], FC["hover"] if hv else FC["surf"],
+                mix_color(FC["line"], FC["fg"], 0.3) if hv else FC["line"], face_a=1.0, bw=max(1.0, px(1.0)))))
+            it["xb"] = cv.create_image(W - m - xs, px(12), anchor="nw", image=xb(False), tags=("xbtn",))
+            it["xi"] = cv.create_image(W - m - xs // 2, px(12) + xs // 2, image=I("x", 15, FC["mut"]), tags=("xbtn",))
+            cv.tag_bind("xbtn", "<Button-1>", fly_close)
+            cv.tag_bind("xbtn", "<Enter>", lambda e: (cv.itemconfigure(it["xb"], image=xb(True)),
+                                                      cv.itemconfigure(it["xi"], image=I("x", 15, FC["fg"]))))
+            cv.tag_bind("xbtn", "<Leave>", lambda e: (cv.itemconfigure(it["xb"], image=xb(False)),
+                                                      cv.itemconfigure(it["xi"], image=I("x", 15, FC["mut"]))))
+        y = px(12) + px(40) + px(8)
+        for s_ in FLY["sects"]:
+            frames = s_["frames"]
+            vis = s_["visible"]
+            if s_["key"] == "last":
+                vis = bool(frames[0].winfo_children())
+            ids = s_.setdefault("ids", [None] * len(frames))
+            s_.setdefault("boxes", {})
+            if not vis:
+                for t_ in ids:
+                    if t_ is not None:
+                        cv.itemconfigure(t_[0], state="hidden")
+                        cv.itemconfigure(t_[1], state="hidden")
+                continue
+            k_ = len(frames)
+            cw = (W - 2 * m - gap * (k_ - 1)) // k_
+            h = max(f_.winfo_reqheight() for f_ in frames) + 2 * pad
+            for i_, f_ in enumerate(frames):
+                x = m + i_ * (cw + gap)
+                im_, mg = fly_card_img(cw, h, s_["kind"], s_["colors"][i_], (id(s_), i_) in FLY["hov"])
+                if ids[i_] is None:
+                    ids[i_] = (cv.create_image(0, 0, anchor="nw", tags=("card",)),
+                               cv.create_window(0, 0, anchor="nw", window=f_))
+                cv.coords(ids[i_][0], x - mg, y - mg)
+                cv.itemconfigure(ids[i_][0], image=im_, state="normal")
+                cv.coords(ids[i_][1], x + pad, y + pad)
+                cv.itemconfigure(ids[i_][1], width=cw - 2 * pad, height=h - 2 * pad, state="normal")
+                s_["boxes"][i_] = (x, y, cw, h)
+            y += h + gap
+            if s_["kind"] == "hero" and FLY.get("uptime"):
+                t_up, c_up = FLY["uptime"]
+                if "up" not in it:
+                    it["upi"] = cv.create_image(0, 0, anchor="nw", image=I("clock", 12, c_up))
+                    it["up"] = cv.create_text(0, 0, anchor="nw", text=t_up, fill=c_up, font=(base_font, 8),
+                                              width=W - 2 * m - px(18))
+                cv.coords(it["upi"], m + px(2), y - px(2))
+                cv.coords(it["up"], m + px(18), y - px(3))
+                bb = cv.bbox(it["up"])
+                y = (bb[3] if bb else y + px(14)) + gap
+        # pie: Abrir ventana · versión · Salir (pastillas dibujadas, como en la ventana principal)
+        ph = px(28)
+        if "f0" not in it:
+            fnt = (base_font, 8, "bold")
+            import tkinter.font as tkfont_
+            fm_ = tkfont_.Font(root=root, family=base_font, size=8, weight="bold")
+            for j_, (t_, fn_, ic_) in enumerate(FLY["foot"]):
+                pw = px(12) + px(14) + px(6) + fm_.measure(t_) + px(12)
+                pim = lambda hv, pw=pw: fly_img(("pill", pw, ph, hv), lambda: photo_rgba(*card_rgba(
+                    pw, ph, ph // 2, 0, FC["hover"] if hv else FC["surf"], FC["hover"] if hv else FC["surf"],
+                    mix_color(FC["line"], FC["fg"], 0.3) if hv else FC["line"], face_a=1.0, bw=max(1.0, px(1.0)))))
+                tg = "f%d" % j_
+                x0 = m if j_ == 0 else W - m - pw
+                it[tg] = (cv.create_image(x0, 0, anchor="nw", image=pim(False), tags=(tg,)),
+                          cv.create_image(x0 + px(12) + px(7), 0, image=I(ic_, 13, FC["mut"]), tags=(tg,)),
+                          cv.create_text(x0 + px(12) + px(14) + px(6), 0, anchor="w", text=t_, fill=FC["fg"], font=fnt,
+                                         tags=(tg,)))
+                cv.tag_bind(tg, "<Button-1>", lambda e, f_=fn_: fly_do(f_))
+                cv.tag_bind(tg, "<Enter>", lambda e, tg=tg, pim=pim: cv.itemconfigure(it[tg][0], image=pim(True)))
+                cv.tag_bind(tg, "<Leave>", lambda e, tg=tg, pim=pim: cv.itemconfigure(it[tg][0], image=pim(False)))
+                cv.tag_bind(tg, "<Enter>", lambda e: cv.configure(cursor="hand2"), add="+")
+                cv.tag_bind(tg, "<Leave>", lambda e: cv.configure(cursor=""), add="+")
+            vt, vf = FLY.pop("ver_txt", ("v" + VERSION, None))
+            it["ver"] = cv.create_text(W // 2, 0, text=vt or ("v" + VERSION), fill=vf or FC["mut"],
+                                       font=(base_font, 8), tags=("ver",))
+            cv.tag_bind("ver", "<Button-1>", lambda e: upd_corner_click())
+        for j_ in range(len(FLY["foot"])):
+            a_, b_, c_ = it["f%d" % j_]
+            x0 = cv.coords(a_)[0]
+            cv.coords(a_, x0, y)
+            cv.coords(b_, x0 + px(12) + px(7), y + ph // 2)
+            cv.coords(c_, x0 + px(12) + px(14) + px(6), y + ph // 2)
+        cv.coords(it["ver"], W // 2, y + ph // 2)
+        y += ph + m
+        # luces de fondo: celeste y violeta arriba, rosa abajo (imágenes fijas, se calculan una vez)
+        if "g0" not in it:
+            g_ = ((("#00c2d4", 0.45), ("#7a3cf0", 0.45), ("#ff2f8a", 0.32)) if DK else
+                  (("#3fa9c4", 0.30), ("#8a72d6", 0.24), ("#d4689a", 0.20)))
+            it["g0"] = cv.create_image(px(10), px(10), image=fly_glow(px(230), px(190), *g_[0]), tags=("glow",))
+            it["g1"] = cv.create_image(W - px(10), px(10), image=fly_glow(px(230), px(190), *g_[1]), tags=("glow",))
+            it["g2"] = cv.create_image(W // 2, 0, image=fly_glow(px(260), px(150), *g_[2]), tags=("glow",))
+            cv.tag_lower("glow")
+        cv.coords(it["g2"], W // 2, y)
+        if int(cv.cget("height")) != y:
+            cv.configure(height=y)
+
     def fly_place():
         """Tamaño justo para el contenido, pegado a la barra de tareas (crece hacia arriba si aparece el estado)."""
         w_ = FLY.get("win")
         if w_ is None:
             return
+        fly_layout()
         w_.update_idletasks()
         W_, x_, y_top, y_bottom = FLY["place"]
         H_ = w_.winfo_reqheight()
@@ -16568,7 +16820,7 @@ def build_ui():
                 N["pill"].pack(side="left", padx=(px(7), 0),
                                after=N["link"] if N["link"].winfo_manager() else N["title"])
             if NET["busy"]:
-                N["ic"].configure(image=I(nic_name, 18, FC["acc"]))
+                N["ic"].configure(image=fly_ibox(nic_name, FC["acc"], size=28, ipt=16))
                 N["ping"].configure(text="")
                 if NET.get("cancel") is not None and NET["cancel"].is_set():
                     pill("Cancelando…", "run")
@@ -16578,7 +16830,7 @@ def build_ui():
                     N["sub"].configure(text="30 s · tocá de nuevo para cancelar (o cerrá el panel: te aviso al "
                                             "terminar)", fg=FC["mut"])
             elif NET["note"]:
-                N["ic"].configure(image=I(nic_name, 18, LVL_COL["warn"]))
+                N["ic"].configure(image=fly_ibox(nic_name, LVL_COL["warn"], size=28, ipt=16))
                 pill("", "warn")
                 N["ping"].configure(text="")
                 N["sub"].configure(text=NET["note"], fg=LVL_COL["warn"])
@@ -16586,12 +16838,12 @@ def build_ui():
                 word, lvl, _tip = NET["last"]["grade"]
                 P3 = NET["last"]["phases"]
                 why = net_reason(P3["idle"], P3["down"], P3["up"])
-                N["ic"].configure(image=I(nic_name, 18, LVL_COL.get(lvl, FC["mut"])))
+                N["ic"].configure(image=fly_ibox(nic_name, LVL_COL.get(lvl, FC["mut"]), size=28, ipt=16))
                 pill(NET_SHORT.get(word, word), lvl if lvl in PILL else "warn")
                 N["ping"].configure(text=("%.0f ms" % P3["idle"]["med"]) if P3["idle"]["med"] is not None else "")
                 N["sub"].configure(text="%s · tocá para repetir" % (why[:1].upper() + why[1:]), fg=FC["mut"])
             else:
-                N["ic"].configure(image=I(nic_name, 18, FC["mut"]))
+                N["ic"].configure(image=fly_ibox(nic_name, "#2ee6c8" if DK else "#0f8b8d", size=28, ipt=16))
                 pill("", "ok")
                 N["ping"].configure(text="")
                 N["sub"].configure(text="Probar la red para jugar online (30 s)", fg=FC["mut"])
@@ -16617,14 +16869,12 @@ def build_ui():
                 U_["title"].configure(text="Versión nueva %s" % av[2])
                 U_["sub"].configure(text=(UPD["note"] if "No se pudo" in UPD["note"] or "Esperá" in UPD["note"]
                                           else "Tocá para instalarla (el programa se reinicia solo)."))
-            if UPD["busy"] or av:
-                if not U_["wrap"].winfo_ismapped():
-                    U_["wrap"].pack(fill="x", before=U_["before"])
-                    if FLY.get("geo"):
-                        fly_place()
-            elif U_["wrap"].winfo_ismapped():
-                U_["wrap"].pack_forget()
-                fly_place()
+            want_ = bool(UPD["busy"] or av)
+            cur_ = next((s_["visible"] for s_ in FLY.get("sects", ()) if s_["key"] == "upd"), want_)
+            if cur_ != want_:
+                fly_sect_vis("upd", want_)
+                if FLY.get("geo"):
+                    fly_place()
         except Exception:
             log_event("WARN", "No se pudo actualizar el aviso de versión nueva", sys.exc_info())
 
@@ -16757,10 +17007,10 @@ def build_ui():
         fly_game_refresh()
         try:
             if t_:
-                st_l.configure(text="●  " + t_)
-                if not sf.winfo_ismapped() and not FLY.get("st_on"):
+                st_l.configure(text=t_)
+                if not FLY.get("st_on"):
                     FLY["st_on"] = True
-                    sf.pack(fill="x", before=FLY["bx"])
+                    fly_sect_vis("status", True)
                     if not first:
                         fly_place()
                 if pct is not None:
@@ -16773,7 +17023,7 @@ def build_ui():
             elif FLY.get("st_on") or first:
                 was = FLY.get("st_on")
                 FLY["st_on"] = False
-                sf.pack_forget()
+                fly_sect_vis("status", False)
                 if was and not first:
                     fly_place()
             w_.after(500, fly_tick)
@@ -17106,12 +17356,12 @@ def build_ui():
             if not G_["sub"].winfo_exists():
                 return
             if GM["busy"]:
-                G_["ic"].configure(image=I("device-gamepad-2", 18, FC["acc"]))
+                G_["ic"].configure(image=fly_ibox("device-gamepad-2", FC["acc"], size=28, ipt=16))
                 G_["pill"].configure(text="…", bg=PILL["run"][0], fg=PILL["run"][1])
                 G_["pill"].pack(side="left", padx=(px(7), 0), after=G_["title"])
                 G_["sub"].configure(text="Apagando…" if GM["on"] else "Prendiendo…", fg=FC["mut"])
             elif GM["on"]:
-                G_["ic"].configure(image=I("device-gamepad-2", 18, LVL_COL["ok"]))
+                G_["ic"].configure(image=fly_ibox("device-gamepad-2", LVL_COL["ok"], size=28, ipt=16))
                 G_["pill"].configure(text="Activado", bg=PILL["ok"][0], fg=PILL["ok"][1])
                 G_["pill"].pack(side="left", padx=(px(7), 0), after=G_["title"])
                 names = [lbl for n, lbl in GM_SERVICES if n in (GM["state"] or {}).get("services", [])]
@@ -17119,7 +17369,7 @@ def build_ui():
                                     ("se apaga al terminar la medición" if GM["auto"] else "tocá para apagar"),
                                     fg=FC["mut"])
             else:
-                G_["ic"].configure(image=I("device-gamepad-2", 18, FC["mut"]))
+                G_["ic"].configure(image=fly_ibox("device-gamepad-2", "#b26bff" if DK else "#7a5af5", size=28, ipt=16))
                 G_["pill"].pack_forget()
                 G_["sub"].configure(text="Pausa actualizaciones y búsqueda, y libera RAM · tocá para prender",
                                     fg=FC["mut"])

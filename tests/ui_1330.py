@@ -91,7 +91,7 @@ def lbl(w, starts):
         r = lbl(c, starts)
         if r: return r
 def s1(): root._fly_open()
-def s2(): lbl(panelwin(), "RAM en uso").event_generate("<Button-1>")
+def s2(): lbl(panelwin(), "RAM EN USO").event_generate("<Button-1>")
 def s3():
     p = panelwin(); w = lbl(p, "RAM liberada"); R["msg"] = w.cget("text") if w else None
     R["pct"] = [c.cget("text") for c in [lbl(p, "22 %")] if c]

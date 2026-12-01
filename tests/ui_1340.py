@@ -102,7 +102,7 @@ def lbl(w, starts):
         if r: return r
 def s1(): root._fly_open()
 def s2():
-    lbl(panelwin(), "Libre en").event_generate("<Button-1>")
+    lbl(panelwin(), "LIBRE EN").event_generate("<Button-1>")
     lbl(panelwin(), "Refrescar PC").event_generate("<Button-1>")
 def s2b(): shot(pre + "_quick_run")
 def s3():
