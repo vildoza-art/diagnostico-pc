@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.55.1 Ventana principal: pasar el mouse por los chips (CPU, placa, RAM) o por las últimas partidas ya no hace
+         titilar la ventana (solo se redibuja el resaltado, no todo); la luz rosa queda centrada y se apaga suave;
+         los cuadros de estado tienen línea de color, ícono y estado (Bien / Alta / Poco espacio) como el panel chico.
   1.55.0 Ventana principal igual a la vista previa aprobada: toda la parte de arriba es un lienzo con luces de fondo
          (de borde a borde), cabecera con chips en forma de pastilla, fila de estado al instante (RAM, espacio en C:,
          red y último juego; se relee al volver a la ventana, nada corre de fondo), tarjetas de a 3 y últimas partidas
@@ -368,7 +371,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.55.0"
+VERSION = "1.55.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -11130,6 +11133,7 @@ def build_ui():
     deck.grid(row=3, column=0, sticky="nsew", padx=0, pady=(px(0), px(2)))
     cards = []
     root._deck_cards = cards
+    root._deck_hits = lambda: DECK.get("hits", ())
 
     ICO = DARK["neon"] if DK else UI_ACCENT              # color de los íconos de los botones
     LVL_COL_MAIN = ({"ok": "#39ff88", "warn": "#ffb000", "bad": "#ff5c5c"} if DK else
@@ -11363,8 +11367,27 @@ def build_ui():
         if kind == "chip" and data[6] == "hw":
             col_ = data[7] if data[7] != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")
             HOVT["job"] = root.after(250, lambda: hw_tip_show(HoverAnchor(box, data[0]), col_))
-        deck_render()
+        hover_draw()
         return kind is not None
+
+    def hover_draw():
+        """Solo la capa del resaltado (chip o fila bajo el mouse): el resto del lienzo no se toca, así no titila."""
+        deck.delete("hov")
+        key = HEAD["hover"]
+        if key is None:
+            return
+        for (x0, y0, x1, y1), kind, data in DECK.get("hits", ()):
+            if kind == "chip" and data[0] == key:
+                draw_chip(x0, y0, data, hover=True, tag="hov")
+                return
+            if kind == "row" and key == ("row", data[0]):
+                it = deck.create_image(x0 + px(4), y0 + px(4), anchor="nw", tags=("hov",), image=pill_img(
+                    x1 - x0 - px(8), y1 - y0 - px(8), mix_color(DK_FACE[0], CARD_FG, 0.06),
+                    mix_color(DK_FACE[0], CARD_FG, 0.06)))
+                if DECK.get("rowpanel"):
+                    deck.tag_lower(it)
+                    deck.tag_raise(it, DECK["rowpanel"])
+                return
 
     def deck_motion(e=None):
         over2 = deck_motion2(e)
@@ -11372,7 +11395,7 @@ def build_ui():
         if over2 and c_ is None:
             clickable = HEAD["hover"] is not None and not (isinstance(HEAD["hover"], str) and any(
                 ch[0] == HEAD["hover"] and ch[6] == "hw" for ch in chip_list()))
-            deck.configure(cursor="hand2" if clickable else "")
+            set_cursor("hand2" if clickable else "")
         if c_ is not None and c_._state != "normal":
             c_, z_ = None, None
         if (c_, z_) == (DECK["hover"], DECK["zone"]):
@@ -11384,7 +11407,12 @@ def build_ui():
         if c_ is not None:
             c_._paint(z_)
         if not over2:
-            deck.configure(cursor="hand2" if c_ is not None else "")
+            set_cursor("hand2" if c_ is not None else "")
+
+    def set_cursor(cur):
+        if DECK.get("cur") != cur:
+            DECK["cur"] = cur
+            deck.configure(cursor=cur)
 
     def deck_click(e):
         ex, ey = deck.canvasx(e.x), deck.canvasy(e.y)
@@ -11444,7 +11472,7 @@ def build_ui():
         im = deck_img(("deckbg", W // z, H // z), lambda: photo_rgba(*deck_bg_rgba(
             max(4, W // z + 1), max(4, H // z + 1),
             [(0.04, 0.06, 0.34, 0.55, GLOWS[0][0], GLOWS[0][1]), (0.98, 0.02, 0.36, 0.55, GLOWS[1][0], GLOWS[1][1]),
-             (0.62, 1.02, 0.42, 0.42, GLOWS[2][0], GLOWS[2][1])], px(60) / z, (0, 0, 0, 1)), zoom=z))
+             (0.5, 0.86, 0.40, 0.30, GLOWS[2][0], GLOWS[2][1])], px(60) / z, (0, 0, 0, 1)), zoom=z))
         if not DECK["glow"]:
             DECK["glow"].append(deck.create_image(0, 0, anchor="nw", tags=("glow",)))
         deck.itemconfigure(DECK["glow"][0], image=im)
@@ -11544,13 +11572,15 @@ def build_ui():
         ram = q_.get("ram")
         if ram and ram.get("total_mb"):
             pc_ = 100.0 * ram["used_mb"] / ram["total_mb"]
+            lv_ = "bad" if pc_ >= 90 else ("warn" if pc_ >= 80 else "ok")
             d_["ram"] = ("%.0f %%" % pc_, "%.1f de %.1f GB" % (ram["used_mb"] / 1024.0, ram["total_mb"] / 1024.0),
-                         pc_ / 100.0, LVL_COL_MAIN["warn"] if pc_ >= 85 else LVL_COL_MAIN["ok"])
+                         pc_ / 100.0, LVL_COL_MAIN[lv_], {"ok": "Bien", "warn": "Alta", "bad": "Muy alta"}[lv_])
         c_ = q_.get("c")
         if c_ and c_.get("total_gb"):
             fr_ = c_["free_gb"] / c_["total_gb"]
+            lv_ = "bad" if fr_ < 0.05 else ("warn" if fr_ < 0.10 else "ok")
             d_["c"] = ("%.0f GB" % c_["free_gb"], "%.0f %% libre de %.0f GB" % (fr_ * 100, c_["total_gb"]),
-                       1.0 - fr_, LVL_COL_MAIN["warn"] if fr_ < 0.15 else (ICO if DK else UI_ACCENT))
+                       1.0 - fr_, LVL_COL_MAIN[lv_], {"ok": "Bien", "warn": "Poco espacio", "bad": "Casi lleno"}[lv_])
             d_["c_letter"] = c_.get("letter") or "C:"
         try:
             nl = NET.get("last")
@@ -11559,12 +11589,15 @@ def build_ui():
         if nl and nl.get("phases", {}).get("idle", {}).get("med") is not None:
             word, lvl, _t = nl["grade"]
             ms_ = nl["phases"]["idle"]["med"]
-            d_["net"] = ("%.0f ms" % ms_, NET_SHORT.get(word, word), max(0.08, 1.0 - min(1.0, ms_ / 120.0)),
-                         LVL_COL_MAIN.get({"ok": "ok", "warn": "warn", "bad": "bad"}.get(lvl, "warn")))
+            d_["net"] = ("%.0f ms" % ms_, "ping a internet", max(0.08, 1.0 - min(1.0, ms_ / 120.0)),
+                         LVL_COL_MAIN.get({"ok": "ok", "warn": "warn", "bad": "bad"}.get(lvl, "warn")),
+                         NET_SHORT.get(word, word))
         rows = LAST.get("rows") or []
         if rows:
             r0 = rows[0]
-            d_["game"] = (r0["name"], r0["fps_big"], r0["grade_col"])
+            gp_ = r0.get("grade_pill") or ""
+            d_["game"] = (r0["name"], r0["fps_big"], r0["grade_col"], gp_.split("·", 1)[-1].strip(),
+                          (r0.get("meta") or "").split(" · ")[0])
         return d_
 
     def tiles_refresh(force=False):
@@ -11575,15 +11608,42 @@ def build_ui():
         HEAD["tiles"] = tiles_data()
         deck_render()
 
-    def draw_tile(x, y, w_, h_, label, val, sub, frac, col):
-        deck.create_image(x, y, anchor="nw", image=panel_img(w_, h_), tags=("dyn",))
+    def tile_img(w, h, col):
+        def make():
+            top, bot, line = DK_FACE
+            top = mix_color(top, col, 0.05 if DK else 0.03)
+            return photo_rgba(*card_rgba(w, h, px(14), 0, top, bot, mix_color(line, col, 0.25), line=col,
+                                         line_h=max(2, px(3)), face_a=0.82 if DK else 0.94, bw=max(1.0, px(1.0))))
+        return deck_img(("tile", w, h, col), make)
+
+    def draw_tile(x, y, w_, h_, label, val, sub, frac, col, word="", icon=None):
+        """Cuadro de estado: línea de color arriba y ícono según cómo está (como en el panel chico)."""
+        acc = col or (ICO if DK else UI_ACCENT)
+        deck.create_image(x, y, anchor="nw", image=tile_img(w_, h_, col or (PILL_LINE if DK else "#d5dae2")),
+                          tags=("dyn",))
         p_ = px(16)
+        if icon and F_ROWB.measure(val) > w_ - 2 * p_ - px(42):
+            icon = None                                   # texto largo en un cuadro angosto: primero el texto
+        if icon:
+            isz = px(34)
+            deck.create_image(x + w_ - p_ - isz, y + px(14), anchor="nw", tags=("dyn",), image=deck_img(
+                ("tibox", isz, acc), lambda: photo_rgba(*card_rgba(isz, isz, px(10), 0, *(
+                    [mix_color(DK_FACE[0], acc, 0.20 if DK else 0.13)] * 3), bw=0.0))))
+            deck.create_image(x + w_ - p_ - isz // 2, y + px(14) + isz // 2, image=I(icon, 18, acc), tags=("dyn",))
         deck.create_text(x + p_, y + px(14), anchor="nw", text=label.upper(), font=F_TLBL, fill=UI_MUT, tags=("dyn",))
-        vfont = F_TVAL if F_TVAL.measure(val) <= w_ - 2 * p_ else F_ROWB
+        room = w_ - 2 * p_ - (px(42) if icon else 0)
+        vfont = F_TVAL if F_TVAL.measure(val) <= room else F_ROWB
+        while vfont.measure(val) > room and len(val) > 4:
+            val = val[:-2].rstrip() + "…"
         deck.create_text(x + p_, y + px(28), anchor="nw", text=val, font=vfont, fill=CARD_FG, tags=("dyn",))
+        sy = y + px(28) + F_TVAL.metrics("linespace")
+        sx = x + p_
+        if word and col:
+            wt = "● " + word
+            deck.create_text(sx, sy, anchor="nw", text=wt, font=F_PILL, fill=col, tags=("dyn",))
+            sx += F_PILL.measure(wt) + px(8)
         if sub:
-            deck.create_text(x + p_, y + px(28) + F_TVAL.metrics("linespace"), anchor="nw", text=sub, font=F_TLBL,
-                             fill=UI_MUT, tags=("dyn",))
+            deck.create_text(sx, sy, anchor="nw", text=sub, font=F_TLBL, fill=UI_MUT, tags=("dyn",))
         if frac is not None:
             bw_, bh_ = w_ - 2 * p_, max(4, px(6))
             deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(bw_, bh_, PILL_LINE if DK else
@@ -11606,6 +11666,7 @@ def build_ui():
         X0 = px(16)                                   # margen a los costados (las luces llegan hasta el borde)
         W_full, W = W, W - 2 * X0
         deck.delete("dyn")
+        deck.delete("hov")
         hits = []
         y = px(14)
         # cabecera: logo, título, subtítulo y chips (a la derecha si entran; si no, abajo)
@@ -11636,8 +11697,7 @@ def build_ui():
             if cx + cw_ > W and cx > 0:
                 cx, cy = 0, cy + ch_h + px(6)
                 y_after = cy + ch_h
-            hov = HEAD["hover"] == c_[0]
-            draw_chip(cx, cy, c_, hover=hov)
+            draw_chip(cx, cy, c_)
             hits.append(((cx, cy, cx + cw_, cy + ch_h), "chip", c_))
             cx += cw_ + gap
         y = y_after + px(10)
@@ -11661,20 +11721,21 @@ def build_ui():
             deck.itemconfigure(DECK["alerts"], state="hidden")
         # estado al instante
         T = HEAD["tiles"]
-        tl = [("RAM en uso",) + (T["ram"] if "ram" in T else ("—", "", None, None)),
-              ("Libre en %s" % T.get("c_letter", "C:"),) + (T["c"] if "c" in T else ("—", "", None, None)),
-              ("Red",) + (T["net"] if "net" in T else ("—", "tocá Probar la red", None, None))]
+        tl = [("RAM en uso",) + (T["ram"] if "ram" in T else ("—", "", None, None, "")) + ("stack-2",),
+              ("Libre en %s" % T.get("c_letter", "C:"),) + (T["c"] if "c" in T else ("—", "", None, None, "")) +
+              ("database",),
+              ("Red",) + (T["net"] if "net" in T else ("—", "tocá Probar la red", None, None, "")) + ("wifi",)]
         g_ = T.get("game")
-        tl.append(("Último juego", ("%s · %s" % (g_[0], g_[1])) if g_ else "—", "" if g_ else "medí un juego",
-                   None, None))
+        tl.append(("Último juego", ("%s · %s" % (g_[0], g_[1])) if g_ else "—", g_[4] if g_ else "medí un juego",
+                   None, g_[2] if g_ else None, g_[3] if g_ else "", "device-gamepad-2"))
         cols_t = 4 if W >= px(760) else 2
         tg = px(12)
         tw_ = (W - tg * (cols_t - 1)) // cols_t
         th_ = px(98)
-        for i_, (lb_, v_, sb_, fr_, co_) in enumerate(tl):
+        for i_, (lb_, v_, sb_, fr_, co_, wd_, ic_) in enumerate(tl):
             x_ = (i_ % cols_t) * (tw_ + tg)
             y_ = y + (i_ // cols_t) * (th_ + tg)
-            draw_tile(x_, y_, tw_, th_, lb_, v_, sb_, fr_, co_)
+            draw_tile(x_, y_, tw_, th_, lb_, v_, sb_, fr_, co_, wd_, ic_)
         y += ((len(tl) + cols_t - 1) // cols_t) * (th_ + tg) + px(4)
         # tarjetas de acción (3 por fila, 2 o 1 si la ventana es angosta)
         n_ = len(cards)
@@ -11715,14 +11776,11 @@ def build_ui():
         else:
             rh = px(50)
             ph = rh * len(rows)
-            deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
+            DECK["rowpanel"] = deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
             for i_, r_ in enumerate(rows):
                 ry = y + i_ * rh
                 if i_:
                     deck.create_line(px(14), ry, W - px(14), ry, fill=DK_FACE[2], tags=("dyn",))
-                if HEAD["hover"] == ("row", i_) and r_["has_rep"]:
-                    deck.create_image(px(4), ry + px(4), anchor="nw", tags=("dyn",), image=pill_img(
-                        W - px(8), rh - px(8), mix_color(DK_FACE[0], CARD_FG, 0.06), mix_color(DK_FACE[0], CARD_FG, 0.06)))
                 cy_ = ry + rh // 2
                 deck.create_image(px(16) + px(16), cy_, image=r_["icon"], tags=("dyn",))
                 nx = px(60)
@@ -11772,6 +11830,7 @@ def build_ui():
         deck.configure(scrollregion=(0, 0, W_full, vis_))
         DECK["hits"] = hits
         DECK["H"] = H
+        hover_draw()
         try:
             ch_ = max(H, deck.winfo_height())
         except Exception:

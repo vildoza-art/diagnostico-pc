@@ -65,6 +65,22 @@ def shot(name):
 def go():
     print("go", flush=True)
     card = findcard(root, "Probar la red")
+    if mode == "hover":
+        deckw = [w for w in root.winfo_children() if w.winfo_class() == "Canvas"][0]
+        root.update()
+        first = min(deckw.find_withtag("dyn"))
+        hits = list(root._deck_hits())
+        chip = next(b for b, k, d in hits if k == "chip")
+        row = next(b for b, k, d in hits if k == "row")
+        for b in (chip, row, chip, row):
+            deckw.event_generate("<Motion>", x=(b[0] + b[2]) // 2, y=(b[1] + b[3]) // 2); root.update()
+            assert min(deckw.find_withtag("dyn")) == first, "se redibujó todo"
+            assert deckw.find_withtag("hov"), "sin resaltado"
+        shot("rowhover")
+        deckw.event_generate("<Motion>", x=chip[0] + 3, y=chip[1] + 5); root.update(); shot("chiphover")
+        deckw.event_generate("<Leave>"); root.update()
+        assert not deckw.find_withtag("hov")
+        print("hover ok", flush=True); root.destroy(); return
     if mode == "menu":
         c0 = findcard(root, "PC Manager"); x0, y0, x1, y1 = c0._box
         dk = c0._more  # None
