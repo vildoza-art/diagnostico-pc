@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.55.0 Ventana principal igual a la vista previa aprobada: toda la parte de arriba es un lienzo con luces de fondo
+         (de borde a borde), cabecera con chips en forma de pastilla, fila de estado al instante (RAM, espacio en C:,
+         red y último juego; se relee al volver a la ventana, nada corre de fondo), tarjetas de a 3 y últimas partidas
+         en un panel redondeado con pastillas de nota. Si la ventana es chica, la rueda del mouse baja y sube.
   1.54.0 Diseño nuevo de la ventana principal: tarjetas redondeadas con su color, línea de color arriba, brillo al pasar
          el mouse y luces difusas de fondo (cian, violeta y rosa) que se ven a través de las tarjetas. Todo se dibuja
          como imágenes una vez (y al cambiar el ancho de la ventana); quieto no gasta nada.
@@ -364,7 +368,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.54.0"
+VERSION = "1.55.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -7877,17 +7881,18 @@ def glow_rgba(w, h, color, alpha):
     return w, h, b"".join(rows)
 
 
-def deck_bg_rgba(w, h, glows, fade):
+def deck_bg_rgba(w, h, glows, fade, edges=(1, 1, 1, 1)):
     """Fondo de luces del lienzo (w×h, se dibuja chico y se amplía): cada luz (cx, cy, rx, ry, color, alpha) en
     proporciones del tamaño; todo se apaga al llegar a los bordes (fade = ancho del borde en píxeles) para que no
     quede un corte recto. (w, h, RGBA). Lógica pura."""
     G = [(cx * w, cy * h, max(1.0, rx * w), max(1.0, ry * h), _rgb(c), a) for cx, cy, rx, ry, c, a in glows]
     fade = max(1.0, float(fade))
+    el, et, er, eb = edges                                       # bordes que se apagan (izq, arriba, der, abajo)
     out = bytearray(w * h * 4)
     for y in range(h):
-        ey = min(1.0, (y + 0.5) / fade, (h - y - 0.5) / fade)
+        ey = min(1.0, ((y + 0.5) / fade) if et else 1.0, ((h - y - 0.5) / fade) if eb else 1.0)
         for x in range(w):
-            e = min(ey, (x + 0.5) / fade, (w - x - 0.5) / fade)
+            e = min(ey, ((x + 0.5) / fade) if el else 1.0, ((w - x - 0.5) / fade) if er else 1.0)
             if e <= 0:
                 continue
             e = e * e * (3 - 2 * e)
@@ -10953,7 +10958,7 @@ def build_ui():
         return box
 
     head = ttk.Frame(root, style="Head.TFrame", padding=(px(14), px(10)))
-    head.grid(row=0, column=0, sticky="ew", pady=(px(0), px(8)))
+    # (la cabecera ahora se dibuja en el lienzo de arriba; este marco queda armado pero sin mostrarse)
     head.columnconfigure(1, weight=1)
     hb_ = DARK["head"] if DK else UI_ACCENT
     logo_img = LOGO.get("i96" if UI_SCALE >= 1.5 else "i48")
@@ -11093,35 +11098,21 @@ def build_ui():
     CHIPS = {"key": None}
 
     def set_chips(items):
-        """items: [(texto, 'ok'|'warn'|'info', ícono, acción o None)]. Solo se rehacen si cambiaron."""
+        """items: [(texto, 'ok'|'warn'|'info', ícono, acción o None)]. Solo se redibuja si cambiaron."""
         key = tuple(x[:3] for x in items)
         if CHIPS["key"] == key:
             return
         CHIPS["key"] = key
-        for w__ in chips_fr.winfo_children():
-            w__.destroy()
-        for t_, k_, ic_, cmd_ in items:
-            bg_, fg_, ln_, icc_ = CHIP[k_]
-            l_ = tk.Label(chips_fr, text=t_, bg=bg_, fg=fg_, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
-                          image=I(ic_, 13, icc_, gap=5), compound="left",
-                          highlightthickness=1, highlightbackground=ln_)
-            l_.pack(side="left", padx=(px(0), px(6)))
-            if cmd_:
-                l_.configure(cursor="hand2")
-                l_.bind("<Button-1>", lambda e, c=cmd_: c())
-        if root.winfo_width() > 1:
-            root.after_idle(lambda: chips_reflow(root.winfo_width()))
-    if DK:      # línea neón debajo de la cabecera
-        tk.Frame(root, height=max(2, px(2)), bg=DARK["neon"]).grid(row=0, column=0, sticky="sew")
+        HEAD["status"] = list(items)
+        deck_render()
     status_var = tk.StringVar(value="Iniciando...")
     live_var = tk.StringVar(value="")
     msg_var = tk.StringVar(value="Iniciando...")      # último mensaje (lo técnico queda en 'Detalles técnicos')
     lbl_status = ttk.Label(root, textvariable=msg_var, anchor="w", justify="left", style="Desc.TLabel")
-    lbl_status.grid(row=1, column=0, sticky="ew", padx=px(14), pady=(px(0), px(4)))
+    # (el mensaje se muestra dentro del lienzo de arriba)
 
     # avisos (administrador, monitor, driver de video): uno debajo del otro, solo si hacen falta
-    alerts_fr = ttk.Frame(root)
-    alerts_fr.grid(row=2, column=0, sticky="ew", padx=px(12))
+    alerts_fr = ttk.Frame(root)              # va dentro del lienzo de arriba (solo si hay avisos)
     adm = ttk.Frame(alerts_fr, style="Warn.TFrame", padding=(px(10), px(6)))
     if IS_WINDOWS and not is_admin():
         adm.pack(fill="x", pady=(px(0), px(6)))
@@ -11136,7 +11127,7 @@ def build_ui():
     except Exception:
         DECK_BG = root.cget("bg")
     deck = tk.Canvas(root, bg=DECK_BG, highlightthickness=0, bd=0, height=px(200))
-    deck.grid(row=3, column=0, sticky="ew", padx=px(12), pady=(px(6), px(2)))
+    deck.grid(row=3, column=0, sticky="nsew", padx=0, pady=(px(0), px(2)))
     cards = []
     root._deck_cards = cards
 
@@ -11217,7 +11208,7 @@ def build_ui():
             return deck.winfo_rootx() + s.c._box[2] - s.c._more_w
 
         def winfo_rooty(s):
-            return deck.winfo_rooty() + s.c._box[1]
+            return deck.winfo_rooty() + s.c._box[1] - int(deck.canvasy(0))
 
         def winfo_width(s):
             return s.c._more_w
@@ -11301,10 +11292,22 @@ def build_ui():
             """Alto que necesita la tarjeta con ese ancho (título y descripción pueden bajar de renglón)."""
             pad = px(16)
             tw = max(px(80), w_ - 2 * pad - px(58) - (s._more_w if s._more_shown() else 0))
-            lines = lambda txt, f_: max(1, sum(max(1, -(-f_.measure(p_) // tw)) for p_ in txt.split("\n")))
+            def lines(txt, f_):
+                n__ = 0
+                for par in txt.split("\n"):
+                    cur = ""
+                    n__ += 1
+                    for wd in par.split(" "):
+                        t2 = (cur + " " + wd) if cur else wd
+                        if f_.measure(t2) > tw and cur:
+                            n__ += 1
+                            cur = wd
+                        else:
+                            cur = t2
+                return max(1, n__)
             th = lines(s._text, F_TITLE) * F_TITLE.metrics("linespace")
             dh = lines(s._desc, F_DESC) * F_DESC.metrics("linespace")
-            return max(px(44) + 2 * pad, px(15) + th + px(3) + dh + px(15))
+            return max(px(44) + 2 * pad, px(15) + th + px(3) + dh + px(20))
 
         def invoke(s):
             if s._state == "normal" and s._cmd:
@@ -11338,8 +11341,38 @@ def build_ui():
                 return c_, ("more" if c_._more_shown() and x >= x1 - c_._more_w else "main")
         return None, None
 
+    def deck_hit2(x, y):
+        for (x0, y0, x1, y1), kind, data in DECK.get("hits", ()):
+            if x0 <= x < x1 and y0 <= y < y1:
+                return kind, data, (x0, y0, x1, y1)
+        return None, None, None
+
+    HOVT = {"job": None}
+
+    def deck_motion2(e):
+        """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
+        kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
+        key = data[0] if kind == "chip" else (("row", data[0]) if kind == "row" else None)
+        if key == HEAD["hover"]:
+            return kind is not None
+        HEAD["hover"] = key
+        if HOVT["job"]:
+            root.after_cancel(HOVT["job"])
+            HOVT["job"] = None
+        hw_tip_hide()
+        if kind == "chip" and data[6] == "hw":
+            col_ = data[7] if data[7] != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")
+            HOVT["job"] = root.after(250, lambda: hw_tip_show(HoverAnchor(box, data[0]), col_))
+        deck_render()
+        return kind is not None
+
     def deck_motion(e=None):
-        c_, z_ = deck_hit(e.x, e.y) if e is not None else (None, None)
+        over2 = deck_motion2(e)
+        c_, z_ = deck_hit(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None)
+        if over2 and c_ is None:
+            clickable = HEAD["hover"] is not None and not (isinstance(HEAD["hover"], str) and any(
+                ch[0] == HEAD["hover"] and ch[6] == "hw" for ch in chip_list()))
+            deck.configure(cursor="hand2" if clickable else "")
         if c_ is not None and c_._state != "normal":
             c_, z_ = None, None
         if (c_, z_) == (DECK["hover"], DECK["zone"]):
@@ -11350,10 +11383,22 @@ def build_ui():
             old._paint(None)
         if c_ is not None:
             c_._paint(z_)
-        deck.configure(cursor="hand2" if c_ is not None else "")
+        if not over2:
+            deck.configure(cursor="hand2" if c_ is not None else "")
 
     def deck_click(e):
-        c_, z_ = deck_hit(e.x, e.y)
+        ex, ey = deck.canvasx(e.x), deck.canvasy(e.y)
+        kind, data, _b = deck_hit2(ex, ey)
+        if kind == "row":
+            open_report(data[1])
+            return
+        if kind == "chip":
+            if data[6] == "st" and data[7]:
+                data[7]()
+            elif data[6] == "ver":
+                upd_corner_click()
+            return
+        c_, z_ = deck_hit(ex, ey)
         if c_ is None or c_._state != "normal":
             return
         if z_ == "more":
@@ -11365,41 +11410,415 @@ def build_ui():
     deck.bind("<Leave>", lambda e: deck_motion(None))
     deck.bind("<ButtonRelease-1>", deck_click)
 
-    def deck_glows(W, H):
+    # ---- toda la parte de arriba es un solo lienzo: cabecera con chips, estado al instante, tarjetas y últimas
+    # partidas, sobre las luces de fondo. Se redibuja al abrir, al cambiar el tamaño y cuando cambian los datos.
+    F_H1 = tkfont.Font(root=root, family=base_font, size=19, weight="bold")
+    F_SUB = tkfont.Font(root=root, family=base_font, size=8, weight="bold")
+    F_CHIP = tkfont.Font(root=root, family=base_font, size=9, weight="bold")
+    F_TLBL = tkfont.Font(root=root, family=base_font, size=8)
+    F_TVAL = tkfont.Font(root=root, family=base_font, size=17, weight="bold")
+    F_SEC = tkfont.Font(root=root, family=base_font, size=9, weight="bold")
+    F_ROWB = tkfont.Font(root=root, family=base_font, size=10, weight="bold")
+    F_ROW = tkfont.Font(root=root, family=base_font, size=9)
+    F_PILL = tkfont.Font(root=root, family=base_font, size=8, weight="bold")
+    UI_MUT = "#8b97ab" if DK else "#5f6673"
+    PILL_FILL, PILL_LINE = (("#141b27", "#2a3850") if DK else ("#ffffff", "#d5dae2"))
+    HEAD = {"status": [], "ver": ("v" + VERSION, None), "hover": None, "tiles": {}, "tiles_t": 0.0}
+
+    def pill_img(w, h, fill, line, alpha=1.0):
+        return deck_img(("pill", w, h, fill, line, alpha), lambda: photo_rgba(*card_rgba(
+            w, h, h // 2, 0, fill, fill, line, bw=max(1.0, px(1.0)) if line != fill else 0.0, face_a=alpha)))
+
+    def panel_img(w, h):
+        top, bot, line = DK_FACE
+        return deck_img(("panel", w, h), lambda: photo_rgba(*card_rgba(
+            w, h, px(14), 0, top, bot, line, face_a=0.82 if DK else 0.94, bw=max(1.0, px(1.0)))))
+
+    def bar_img(w, h, col):
+        return deck_img(("bar", w, h, col), lambda: photo_rgba(*card_rgba(w, h, h // 2, 0, col, col, col, bw=0.0)))
+
+    def deck_bg(W, H):
         """Luces difusas de fondo (cian arriba a la izquierda, violeta arriba a la derecha, rosa abajo), en una sola
         imagen chica ampliada; se rehace solo si cambia el tamaño del lienzo."""
-        z = 4
-        key = ("deckbg", W // z, H // z)
-        im = deck_img(key, lambda: photo_rgba(*deck_bg_rgba(
-            max(4, W // z), max(4, H // z),
-            [(0.04, 0.10, 0.36, 1.10, GLOWS[0][0], GLOWS[0][1]), (0.97, 0.05, 0.38, 1.10, GLOWS[1][0], GLOWS[1][1]),
-             (0.55, 1.05, 0.45, 0.90, GLOWS[2][0], GLOWS[2][1])], px(28) / z), zoom=z))
+        z = 6
+        im = deck_img(("deckbg", W // z, H // z), lambda: photo_rgba(*deck_bg_rgba(
+            max(4, W // z + 1), max(4, H // z + 1),
+            [(0.04, 0.06, 0.34, 0.55, GLOWS[0][0], GLOWS[0][1]), (0.98, 0.02, 0.36, 0.55, GLOWS[1][0], GLOWS[1][1]),
+             (0.62, 1.02, 0.42, 0.42, GLOWS[2][0], GLOWS[2][1])], px(60) / z, (0, 0, 0, 1)), zoom=z))
         if not DECK["glow"]:
             DECK["glow"].append(deck.create_image(0, 0, anchor="nw", tags=("glow",)))
         deck.itemconfigure(DECK["glow"][0], image=im)
         deck.tag_lower("glow")
 
-    def deck_layout(width):
-        """Ubica las tarjetas según el ancho: todas en una fila si entran; si no, 3, 2 o 1 por fila."""
-        n_ = len(cards)
-        if not n_ or width < 50:
+    class HoverAnchor:
+        """Lo que necesita la tarjetita de detalle (o un menú) para ubicarse debajo de algo dibujado en el lienzo."""
+
+        def __init__(s, box, text=""):
+            s.box, s.text = box, text
+
+        def winfo_rootx(s):
+            return deck.winfo_rootx() + s.box[0]
+
+        def winfo_rooty(s):
+            return deck.winfo_rooty() + s.box[1] - int(deck.canvasy(0))
+
+        def winfo_width(s):
+            return s.box[2] - s.box[0]
+
+        def winfo_height(s):
+            return s.box[3] - s.box[1]
+
+        def winfo_screenwidth(s):
+            return deck.winfo_screenwidth()
+
+        def winfo_screenheight(s):
+            return deck.winfo_screenheight()
+
+        def winfo_exists(s):
+            return deck.winfo_exists()
+
+        def cget(s, key):
+            return s.text if key == "text" else ""
+
+    class VerProxy:
+        """La versión (arriba a la derecha) es también el botón de actualizar: guarda texto y color y redibuja."""
+
+        def configure(s, text=None, fg=None, **_kw):
+            t0, f0 = HEAD["ver"]
+            HEAD["ver"] = (t0 if text is None else text, f0 if fg is None else fg)
+            deck_render()
+        config = configure
+
+        def bind(s, *a, **k):
+            pass
+
+        def grid(s, *a, **k):
+            pass
+
+    def chip_list():
+        """[(texto, ícono, color del ícono, relleno, borde, color del texto, tipo, dato)] de la cabecera."""
+        out = []
+        for t_, c_ in HW_BADGES:
+            out.append((t_, hw_icon(t_), UI_MUT, PILL_FILL, PILL_LINE, CARD_FG, "hw", c_))
+        for t_, k_, ic_, cmd_ in HEAD["status"]:
+            bg_, fg_, ln_, icc_ = CHIP[k_]
+            if k_ != "warn":
+                bg_, ln_, fg_ = PILL_FILL, PILL_LINE, CARD_FG
+                if not DK:
+                    icc_ = {"ok": "#1f9d55", "info": "#6b4fd8"}.get(k_, icc_)
+            out.append((t_, ic_, icc_, bg_, ln_, fg_, "st", cmd_))
+        vt, vf = HEAD["ver"]
+        if not DK or not vf:
+            vf = (ICO if DK else UI_ACCENT) if vt.startswith(("Actualizar", "Instalando")) else UI_MUT
+        out.append((vt, None, None, PILL_FILL, PILL_LINE, vf, "ver", None))
+        return out
+
+    def draw_chip(x, y, ch, hover=False, tag="dyn"):
+        t_, ic_, icc_, fill, line, fg_, kind, data = ch
+        h_ = px(28)
+        isz = px(13) if ic_ else 0
+        w_ = px(12) + (isz + px(6) if ic_ else 0) + F_CHIP.measure(t_) + px(12)
+        if hover and kind == "hw":
+            col_ = data if data != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")
+            fill, line, fg_, icc_ = col_, mix_color(col_, "#ffffff", 0.35), "#ffffff", "#ffffff"
+        elif hover:
+            line = mix_color(line, CARD_FG, 0.35)
+        deck.create_image(x, y, anchor="nw", image=pill_img(w_, h_, fill, line), tags=(tag,))
+        tx = x + px(12)
+        if ic_:
+            deck.create_image(tx + isz // 2, y + h_ // 2, image=I(ic_, 13, icc_), tags=(tag,))
+            tx += isz + px(6)
+        deck.create_text(tx, y + h_ // 2, anchor="w", text=t_, font=F_CHIP, fill=fg_, tags=(tag,))
+        return w_, h_
+
+    def chip_w(ch):
+        return px(12) + (px(13) + px(6) if ch[1] else 0) + F_CHIP.measure(ch[0]) + px(12)
+
+    def tiles_data():
+        """Estado al instante para la fila de arriba (lecturas instantáneas de Windows; nada corre de fondo)."""
+        d_ = {}
+        try:
+            q_ = pcm_collect_quick()
+        except Exception:
+            q_ = {}
+        ram = q_.get("ram")
+        if ram and ram.get("total_mb"):
+            pc_ = 100.0 * ram["used_mb"] / ram["total_mb"]
+            d_["ram"] = ("%.0f %%" % pc_, "%.1f de %.1f GB" % (ram["used_mb"] / 1024.0, ram["total_mb"] / 1024.0),
+                         pc_ / 100.0, LVL_COL_MAIN["warn"] if pc_ >= 85 else LVL_COL_MAIN["ok"])
+        c_ = q_.get("c")
+        if c_ and c_.get("total_gb"):
+            fr_ = c_["free_gb"] / c_["total_gb"]
+            d_["c"] = ("%.0f GB" % c_["free_gb"], "%.0f %% libre de %.0f GB" % (fr_ * 100, c_["total_gb"]),
+                       1.0 - fr_, LVL_COL_MAIN["warn"] if fr_ < 0.15 else (ICO if DK else UI_ACCENT))
+            d_["c_letter"] = c_.get("letter") or "C:"
+        try:
+            nl = NET.get("last")
+        except Exception:
+            nl = None
+        if nl and nl.get("phases", {}).get("idle", {}).get("med") is not None:
+            word, lvl, _t = nl["grade"]
+            ms_ = nl["phases"]["idle"]["med"]
+            d_["net"] = ("%.0f ms" % ms_, NET_SHORT.get(word, word), max(0.08, 1.0 - min(1.0, ms_ / 120.0)),
+                         LVL_COL_MAIN.get({"ok": "ok", "warn": "warn", "bad": "bad"}.get(lvl, "warn")))
+        rows = LAST.get("rows") or []
+        if rows:
+            r0 = rows[0]
+            d_["game"] = (r0["name"], r0["fps_big"], r0["grade_col"])
+        return d_
+
+    def tiles_refresh(force=False):
+        now_ = time.time()
+        if not force and now_ - HEAD["tiles_t"] < 3:
             return
-        cols = n_ if width >= px(1060 + 210 * max(0, n_ - 5)) else (3 if width >= px(640) else (2 if width >= px(420) else 1))
-        gap = px(12)
-        cw = (width - gap * (cols - 1)) // cols
-        rows_ = [cards[i:i + cols] for i in range(0, n_, cols)]
-        y = px(4)
-        for row_ in rows_:
+        HEAD["tiles_t"] = now_
+        HEAD["tiles"] = tiles_data()
+        deck_render()
+
+    def draw_tile(x, y, w_, h_, label, val, sub, frac, col):
+        deck.create_image(x, y, anchor="nw", image=panel_img(w_, h_), tags=("dyn",))
+        p_ = px(16)
+        deck.create_text(x + p_, y + px(14), anchor="nw", text=label.upper(), font=F_TLBL, fill=UI_MUT, tags=("dyn",))
+        vfont = F_TVAL if F_TVAL.measure(val) <= w_ - 2 * p_ else F_ROWB
+        deck.create_text(x + p_, y + px(28), anchor="nw", text=val, font=vfont, fill=CARD_FG, tags=("dyn",))
+        if sub:
+            deck.create_text(x + p_, y + px(28) + F_TVAL.metrics("linespace"), anchor="nw", text=sub, font=F_TLBL,
+                             fill=UI_MUT, tags=("dyn",))
+        if frac is not None:
+            bw_, bh_ = w_ - 2 * p_, max(4, px(6))
+            deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(bw_, bh_, PILL_LINE if DK else
+                                                                                   "#e3e7ee"), tags=("dyn",))
+            fw_ = max(bh_, int(bw_ * min(1.0, max(0.0, frac))))
+            deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(fw_, bh_, col), tags=("dyn",))
+
+    DECK["hits"] = []
+    DECK["res"] = False
+
+    def deck_render(width=None):
+        """Dibuja todo el lienzo de arriba a abajo. Las imágenes ya hechas se reutilizan."""
+        try:
+            W = int(width or deck.winfo_width())
+        except Exception:
+            return
+        if W < 100:
+            W = root.winfo_width() if root.winfo_width() > 1 else px(1000)
+        DECK["w"] = W
+        X0 = px(16)                                   # margen a los costados (las luces llegan hasta el borde)
+        W_full, W = W, W - 2 * X0
+        deck.delete("dyn")
+        hits = []
+        y = px(14)
+        # cabecera: logo, título, subtítulo y chips (a la derecha si entran; si no, abajo)
+        lg = LOGO.get("i96" if UI_SCALE >= 1.5 else "i48")
+        L = px(52)
+        if lg:
+            deck.create_image(0, y + L // 2, anchor="w", image=lg, tags=("dyn",))
+        tx = (lg.width() if lg else 0) + px(14)
+        deck.create_text(tx, y + px(2), anchor="nw", text="Diagnóstico", font=F_H1, fill=CARD_FG, tags=("dyn",))
+        sub_ = "PC · JUEGOS — RENDIMIENTO · ESTABILIDAD · SENSORES"
+        deck.create_text(tx, y + px(2) + F_H1.metrics("linespace") + px(1), anchor="nw", text=sub_, font=F_SUB,
+                         fill=ICO, tags=("dyn",))
+        title_w = tx + max(F_H1.measure("Diagnóstico"), F_SUB.measure(sub_)) + px(24)
+        chips = chip_list()
+        gap = px(8)
+        total = sum(chip_w(c_) for c_ in chips) + gap * (len(chips) - 1)
+        ch_h = px(28)
+        if title_w + total <= W:
+            cx, cy = W - total, y + (L - ch_h) // 2
+            y_after = y + L
+        else:
+            cx, cy = 0, y + L + px(10)
+            y_after = cy + ch_h
+            for i_, c_ in enumerate(chips):              # si tampoco entran en una línea, siguen abajo
+                pass
+        for c_ in chips:
+            cw_ = chip_w(c_)
+            if cx + cw_ > W and cx > 0:
+                cx, cy = 0, cy + ch_h + px(6)
+                y_after = cy + ch_h
+            hov = HEAD["hover"] == c_[0]
+            draw_chip(cx, cy, c_, hover=hov)
+            hits.append(((cx, cy, cx + cw_, cy + ch_h), "chip", c_))
+            cx += cw_ + gap
+        y = y_after + px(10)
+        # mensaje de estado ("Listo para usar", "Probando la red...")
+        DECK["msg"] = deck.create_text(px(2), y, anchor="nw", text=msg_var.get(), font=F_ROW, fill=UI_MUT,
+                                       width=W - px(4), tags=("dyn",))
+        y += F_ROW.metrics("linespace") + px(10)
+        # avisos (administrador, monitor, driver): van en su recuadro, solo si hay
+        try:
+            alerts_fr.update_idletasks()
+            ah = alerts_fr.winfo_reqheight() if any(w__.winfo_manager() for w__ in alerts_fr.winfo_children()) else 0
+        except Exception:
+            ah = 0
+        if "alerts" not in DECK:
+            DECK["alerts"] = deck.create_window(0, 0, anchor="nw", window=alerts_fr)
+        if ah > 2:
+            deck.coords(DECK["alerts"], X0, y)
+            deck.itemconfigure(DECK["alerts"], width=W, height=ah, state="normal")
+            y += ah + px(8)
+        else:
+            deck.itemconfigure(DECK["alerts"], state="hidden")
+        # estado al instante
+        T = HEAD["tiles"]
+        tl = [("RAM en uso",) + (T["ram"] if "ram" in T else ("—", "", None, None)),
+              ("Libre en %s" % T.get("c_letter", "C:"),) + (T["c"] if "c" in T else ("—", "", None, None)),
+              ("Red",) + (T["net"] if "net" in T else ("—", "tocá Probar la red", None, None))]
+        g_ = T.get("game")
+        tl.append(("Último juego", ("%s · %s" % (g_[0], g_[1])) if g_ else "—", "" if g_ else "medí un juego",
+                   None, None))
+        cols_t = 4 if W >= px(760) else 2
+        tg = px(12)
+        tw_ = (W - tg * (cols_t - 1)) // cols_t
+        th_ = px(98)
+        for i_, (lb_, v_, sb_, fr_, co_) in enumerate(tl):
+            x_ = (i_ % cols_t) * (tw_ + tg)
+            y_ = y + (i_ // cols_t) * (th_ + tg)
+            draw_tile(x_, y_, tw_, th_, lb_, v_, sb_, fr_, co_)
+        y += ((len(tl) + cols_t - 1) // cols_t) * (th_ + tg) + px(4)
+        # tarjetas de acción (3 por fila, 2 o 1 si la ventana es angosta)
+        n_ = len(cards)
+        cols = 3 if W >= px(640) else (2 if W >= px(420) else 1)
+        gap_c = px(14)
+        cw = (W - gap_c * (cols - 1)) // cols
+        for r0 in range(0, n_, cols):
+            row_ = cards[r0:r0 + cols]
             rh = max(c_._need_h(cw) for c_ in row_)
             for j, c_ in enumerate(row_):
-                x = j * (cw + gap)
-                c_._box = (x, y, x + cw, y + rh)
+                x_ = X0 + j * (cw + gap_c)
+                c_._box = (x_, y, x_ + cw, y + rh)
                 c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
-            y += rh + gap
-        H = y - gap + px(14)
+            y += rh + gap_c
+        y += px(4)
+        # resultado del último informe (tarjeta con el veredicto)
+        if "resw" not in DECK:
+            DECK["resw"] = deck.create_window(0, 0, anchor="nw", window=res_fr)
+        if DECK["res"]:
+            res_fr.update_idletasks()
+            rh_ = res_fr.winfo_reqheight()
+            deck.coords(DECK["resw"], X0, y)
+            deck.itemconfigure(DECK["resw"], width=W, height=rh_, state="normal")
+            y += rh_ + px(14)
+        else:
+            deck.itemconfigure(DECK["resw"], state="hidden")
+        # últimas partidas
+        deck.create_text(px(2), y, anchor="nw", text="ÚLTIMAS PARTIDAS", font=F_SEC, fill=UI_MUT, tags=("dyn",))
+        y += F_SEC.metrics("linespace") + px(8)
+        rows = LAST.get("rows")
+        if not rows:
+            ph = px(56)
+            deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
+            deck.create_text(px(16), y + ph // 2, anchor="w", font=F_ROW, fill=UI_MUT, width=W - px(32), tags=("dyn",),
+                             text="Todavía no mediste ningún juego. Tocá 'Medir un juego', jugá unos 10 minutos y "
+                                  "volvé a tocarlo: acá vas a ver cada partida.")
+            y += ph + px(8)
+        else:
+            rh = px(50)
+            ph = rh * len(rows)
+            deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
+            for i_, r_ in enumerate(rows):
+                ry = y + i_ * rh
+                if i_:
+                    deck.create_line(px(14), ry, W - px(14), ry, fill=DK_FACE[2], tags=("dyn",))
+                if HEAD["hover"] == ("row", i_) and r_["has_rep"]:
+                    deck.create_image(px(4), ry + px(4), anchor="nw", tags=("dyn",), image=pill_img(
+                        W - px(8), rh - px(8), mix_color(DK_FACE[0], CARD_FG, 0.06), mix_color(DK_FACE[0], CARD_FG, 0.06)))
+                cy_ = ry + rh // 2
+                deck.create_image(px(16) + px(16), cy_, image=r_["icon"], tags=("dyn",))
+                nx = px(60)
+                deck.create_text(nx, cy_, anchor="w", text=r_["name"], font=F_ROWB, fill=CARD_FG, tags=("dyn",))
+                deck.create_text(nx + F_ROWB.measure(r_["name"]) + px(12), cy_, anchor="w", text=r_["meta"],
+                                 font=F_ROW, fill=UI_MUT, tags=("dyn",))
+                rx = W - px(16)
+                if r_["has_rep"]:
+                    deck.create_image(rx - px(7), cy_, image=I("chevron-right", 14, UI_MUT), tags=("dyn",))
+                rx -= px(24)
+                gt_ = r_["grade_pill"]
+                gw_ = F_PILL.measure(gt_) + px(20)
+                gcol = r_["grade_col"]
+                deck.create_image(rx - gw_, cy_ - px(12), anchor="nw", tags=("dyn",), image=pill_img(
+                    gw_, px(24), mix_color(DK_FACE[0], gcol, 0.20 if DK else 0.14),
+                    mix_color(DK_FACE[0], gcol, 0.20 if DK else 0.14)))
+                deck.create_text(rx - gw_ // 2, cy_, text=gt_, font=F_PILL, fill=gcol, tags=("dyn",))
+                rx -= gw_ + px(12)
+                if r_["fps_small"]:
+                    deck.create_text(rx, cy_, anchor="e", text=r_["fps_small"], font=F_ROW, fill=UI_MUT, tags=("dyn",))
+                    rx -= F_ROW.measure(r_["fps_small"]) + px(12)
+                if r_["gm"]:
+                    gmt = "modo juego"
+                    mw_ = F_PILL.measure(gmt) + px(34)
+                    deck.create_image(rx - mw_, cy_ - px(12), anchor="nw", tags=("dyn",),
+                                      image=pill_img(mw_, px(24), PILL_GM[0], PILL_GM[0]))
+                    deck.create_image(rx - mw_ + px(15), cy_, image=I("device-gamepad-2", 12, PILL_GM[1]), tags=("dyn",))
+                    deck.create_text(rx - mw_ + px(25), cy_, anchor="w", text=gmt, font=F_PILL, fill=PILL_GM[1],
+                                     tags=("dyn",))
+                if r_["has_rep"]:
+                    hits.append(((0, ry, W, ry + rh), "row", (i_, r_["dir"])))
+            y += ph + px(8)
+        for nt_ in (LAST.get("note_gm"), LAST.get("note_steam")):
+            if nt_:
+                deck.create_image(px(9), y + px(8), image=I("device-gamepad-2", 13, UI_MUT), tags=("dyn",))
+                deck.create_text(px(22), y, anchor="nw", text=nt_, font=F_ROW, fill=UI_MUT, width=W - px(30),
+                                 tags=("dyn",))
+                y += F_ROW.metrics("linespace") * (1 + F_ROW.measure(nt_) // max(1, W - px(30))) + px(4)
+        H = y + px(16)
+        deck.move("dyn", X0, 0)
+        hits = [((b_[0] + X0, b_[1], b_[2] + X0, b_[3]), k_, d_) for b_, k_, d_ in hits]
         deck.configure(height=H)
-        deck_glows(width, H)
-        DECK["w"] = width
+        try:
+            vis_ = max(H, deck.winfo_height())
+        except Exception:
+            vis_ = H
+        deck.configure(scrollregion=(0, 0, W_full, vis_))
+        DECK["hits"] = hits
+        DECK["H"] = H
+        try:
+            ch_ = max(H, deck.winfo_height())
+        except Exception:
+            ch_ = H
+        deck_bg(W_full, ch_)
+
+    DECK_RS = {"job": None, "size": None}
+
+    def deck_on_configure(e):
+        # el lienzo crece hacia abajo (luces hasta el fondo): solo se rehace el fondo, y una vez al terminar
+        sz_ = (e.width, e.height)
+        if sz_ == DECK_RS["size"]:
+            return
+        DECK_RS["size"] = sz_
+        if DECK_RS["job"]:
+            deck.after_cancel(DECK_RS["job"])
+        DECK_RS["job"] = deck.after(80, lambda: (DECK_RS.update(job=None), deck_bg(DECK["w"] or e.width,
+                                                                               max(e.height, DECK.get("H", 0)))))
+    deck.bind("<Configure>", deck_on_configure, add="+")
+
+    def deck_wheel(e):
+        """Si la ventana es chica y no entra todo, la rueda del mouse baja y sube."""
+        try:
+            if DECK.get("H", 0) <= deck.winfo_height() + 2:
+                return
+            step = -1 if (getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0) else 1
+            deck.yview_scroll(step * 3, "units")
+        except Exception:
+            pass
+    deck.configure(yscrollincrement=px(20))
+    for ev_ in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        deck.bind(ev_, deck_wheel, add="+")
+
+    def deck_layout(width):
+        deck_render(width + px(24))           # el lienzo ocupa todo el ancho de la ventana
+
+    ver_lbl = VerProxy()
+
+    def _msg_changed(*_a):
+        try:
+            if DECK.get("msg"):
+                deck.itemconfigure(DECK["msg"], text=msg_var.get())
+        except Exception:
+            pass
+    msg_var.trace_add("write", _msg_changed)
+    # el estado al instante (RAM, disco) se relee al volver a la ventana, como mucho cada 3 s; nada corre de fondo
+    root.bind("<FocusIn>", lambda e: tiles_refresh() if e.widget is root else None, add="+")
 
     def card(text, desc, cmd, more=None):
         c_ = ActionCard(text, desc, cmd, card_colors[len(cards) % len(card_colors)], more=more)
@@ -11497,7 +11916,11 @@ def build_ui():
     # se arma al abrir y al terminar cada medición (lee los resumen.json, que son chicos)
     last_fr = ttk.Frame(root, padding=(px(12), px(6), px(12), px(2)))
     last_fr.columnconfigure(0, weight=1)
-    res_fr = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)   # último informe
+    res_fr = tk.Frame(root, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)   # último informe (va en el lienzo)
+
+    def res_hide():
+        DECK["res"] = False
+        deck_render()
     ttk.Label(last_fr, text="Últimas partidas", font=(base_font, 11, "bold")).grid(row=1, column=0, sticky="w",
                                                                                     padx=px(2), pady=(0, px(4)))
     steam_lbl = ttk.Label(last_fr, text="", style="Desc.TLabel", compound="left")   # último juego según Steam
@@ -11509,17 +11932,17 @@ def build_ui():
         except Exception:
             top = None
         if not top:
-            steam_lbl.grid_remove()
+            if LAST.get("note_steam"):
+                LAST["note_steam"] = None
+                deck_render()
             return
         hrs_ = (" · %s en total en Steam" % (human_dur(top["mins"] * 60) if top.get("mins") else "sin horas")
                 if top.get("src") == "steam" else "")
-        steam_lbl.configure(image=I("device-gamepad-2", 14, ICO_MUT, gap=6), text="%s: %s%s (%s)" % (
+        LAST["note_steam"] = "%s: %s%s (%s)" % (
             "Jugando ahora" if top.get("running") else "Último juego abierto " + ago_text(top["last"]),
-            steam_name(top), hrs_, "sin medir" if top.get("running") else "esa partida no se midió"))
-        steam_lbl.grid(row=4, column=0, sticky="w", padx=px(2), pady=(px(3), 0))
-    last_list = tk.Frame(last_fr, bg=CARD_BG, highlightthickness=1, highlightbackground=CARD_LINE)
-    last_list.grid(row=2, column=0, sticky="ew")
-    last_list.columnconfigure(0, weight=1)
+            steam_name(top), hrs_, "sin medir" if top.get("running") else "esa partida no se midió")
+        deck_render()
+    last_list = tk.Frame(last_fr, bg=CARD_BG)      # (la lista se dibuja en el lienzo de arriba)
     last_desc = ttk.Label(last_fr, style="Desc.TLabel", justify="left", compound="left", wraplength=px(600))
     LAST = {"imgs": [], "dir": None}
     GRADE_KIND = {"#1f9d55": "ok", "#d03b3b": "bad"}
@@ -11565,41 +11988,24 @@ def build_ui():
         return out
 
     def refresh_last():
+        """Últimas partidas: una fila por juego (cuándo, FPS, cómo anduvo, si tenía el modo juego). Arma los datos y
+        los dibuja en el lienzo de arriba."""
         try:
             all_ = recent_sessions(40, scan=150)
-            ss = [(d, sm) for d, sm, n, prev in sessions_by_game(all_)[:5]]
-            info = {d: (n, prev) for d, sm, n, prev in sessions_by_game(all_)}
+            byg = sessions_by_game(all_)
+            ss = [(d, sm) for d, sm, n, prev in byg[:5]]
+            info = {d: (n, prev) for d, sm, n, prev in byg}
         except Exception:
             log_event("WARN", "No se pudieron leer las últimas partidas", sys.exc_info())
             ss, info, all_ = [], {}, []
-        for w__ in last_list.winfo_children():
-            w__.destroy()
         LAST["dir"] = ss[0][0] if ss else None
         if ss:
             S["last_html"] = S.get("last_html") or os.path.join(ss[0][0], "informe.html")
-        if not ss:
-            tk.Label(last_list, text="Todavía no mediste ningún juego. Tocá 'Medir un juego', jugá unos 10 minutos y "
-                                     "volvé a tocarlo: acá vas a ver cada partida.", bg=CARD_BG, fg=CARD_MUT,
-                     font=(base_font, 9), justify="left", anchor="w", wraplength=px(600)).grid(
-                row=0, column=0, sticky="w", padx=px(12), pady=px(12))
-            last_desc.grid_remove()
-            last_fr.grid(row=5, column=0, sticky="new")
-            return
-        icons = game_icon(ss)
+        icons = game_icon(ss) if ss else {}
         LAST["imgs"] = list(icons.values())
         compact = LAST["compact"] = (root.winfo_width() if root.winfo_width() > 1 else px(1100)) < px(820)
-        for i, (d, sm) in enumerate(ss):
-            if i:
-                tk.Frame(last_list, height=1, bg=CARD_LINE).grid(row=2 * i - 1, column=0, sticky="ew", padx=px(10))
-            r_ = tk.Frame(last_list, bg=CARD_BG, padx=px(10), pady=px(6))
-            r_.grid(row=2 * i, column=0, sticky="ew")
-            r_.columnconfigure(2, weight=1)
-            parts = [r_]
-            ic_ = tk.Label(r_, image=icons.get(sm["game"]) or I("device-gamepad-2", 20, CARD_MUT), bg=CARD_BG,
-                           width=px(32))
-            ic_.grid(row=0, column=0, padx=(0, px(10)))
-            nm_ = tk.Label(r_, text=game_label(sm["game"]), bg=CARD_BG, fg=CARD_FG, font=(base_font, 10, "bold"))
-            nm_.grid(row=0, column=1, sticky="w")
+        rows = []
+        for d, sm in ss:
             when = ""
             try:
                 when = datetime.datetime.strptime(os.path.basename(d)[:15], "%Y%m%d_%H%M%S").strftime("%d/%m %H:%M")
@@ -11607,48 +12013,28 @@ def build_ui():
                 pass
             n_, prev_ = info.get(d, (1, None))
             cnt_ = (" · %d partidas" % n_) if n_ > 1 else ""
-            wh_ = tk.Label(r_, text=("   %s%s" % (when.split(" ")[0], cnt_)) if compact else
-                           "   %s · %s jugados%s" % (when, human_dur(sm.get("play_duration") or 0), cnt_), bg=CARD_BG,
-                           fg=CARD_MUT, font=(base_font, 9))
-            wh_.grid(row=0, column=2, sticky="w")
-            parts += [ic_, nm_, wh_]
-            if sm.get("game_mode"):
-                gm_ = tk.Label(r_, text="" if compact else "modo juego", bg=PILL_GM[0], fg=PILL_GM[1],
-                               image=I("device-gamepad-2", 12, PILL_GM[1]) if compact else
-                               I("device-gamepad-2", 12, PILL_GM[1], gap=4), compound="left",
-                               font=(base_font, 8, "bold"), padx=px(6))
-                gm_.grid(row=0, column=3, padx=(px(6), px(6)))
-            before_ = (" (antes %.0f)" % prev_["low1_fps"]) if prev_ and prev_.get("low1_fps") and not compact else ""
-            fps_ = tk.Label(r_, text=("%.0f FPS" % sm["avg_fps"]) if compact else
-                            "%.0f FPS · 1 %% bajo %.0f%s" % (sm["avg_fps"], sm.get("low1_fps") or 0, before_),
-                            bg=CARD_BG, fg=CARD_FG, font=(base_font, 9))
-            fps_.grid(row=0, column=4, sticky="e", padx=(px(6), px(12)))
             color, word = session_grade(sm)
-            gcol = LVL_COL_MAIN[GRADE_KIND.get(color, "warn")]
-            gr_ = tk.Label(r_, text=word, bg=CARD_BG, fg=gcol, font=(base_font, 9, "bold"), width=10 if compact else 14,
-                           anchor="e")
-            gr_.grid(row=0, column=5, sticky="e")
-            parts += [fps_, gr_]
-            has_rep = os.path.isfile(os.path.join(d, "informe.html"))
-            ch_ = tk.Label(r_, image=I("chevron-right", 14, CARD_MUT if has_rep else CARD_BG), bg=CARD_BG)
-            ch_.grid(row=0, column=6, padx=(px(6), 0))
-            if has_rep:
-                parts.append(ch_)
-                for w__ in parts:
-                    w__.configure(cursor="hand2")
-                    w__.bind("<Button-1>", lambda e, d_=d: open_report(d_))
-                fly_hover_main(parts, CARD_BG, CARD_HOVER)
+            fps_big = "%.0f FPS" % (sm.get("avg_fps") or 0)
+            before_ = (" (antes %.0f)" % prev_["low1_fps"]) if prev_ and prev_.get("low1_fps") else ""
+            rows.append({
+                "dir": d, "name": game_label(sm["game"]),
+                "icon": icons.get(sm["game"]) or I("device-gamepad-2", 20, CARD_MUT),
+                "meta": ("%s%s" % (when.split(" ")[0], cnt_)) if compact else
+                        "%s · %s jugados%s" % (when, human_dur(sm.get("play_duration") or 0), cnt_),
+                "gm": bool(sm.get("game_mode")) and not compact,
+                "fps_small": "" if compact else "1 %% bajo %.0f%s" % (sm.get("low1_fps") or 0, before_),
+                "fps_big": fps_big, "grade_pill": "%s · %s" % (fps_big, word),
+                "grade_col": LVL_COL_MAIN[GRADE_KIND.get(color, "warn")],
+                "has_rep": os.path.isfile(os.path.join(d, "informe.html"))})
+        LAST["rows"] = rows
         cmp_ = ""
-        try:
-            cmp_ = gm_compare_text(gm_compare(ss[0][1]["game"], all_))
-        except Exception:
-            log_event("WARN", "No se pudo comparar con y sin modo juego", sys.exc_info())
-        if cmp_:
-            last_desc.configure(text=cmp_, image=I("device-gamepad-2", 14, ICO_MUT, gap=6))
-            last_desc.grid(row=3, column=0, sticky="w", padx=px(2), pady=(px(5), 0))
-        else:
-            last_desc.grid_remove()
-        last_fr.grid(row=5, column=0, sticky="new")
+        if ss:
+            try:
+                cmp_ = gm_compare_text(gm_compare(ss[0][1]["game"], all_))
+            except Exception:
+                log_event("WARN", "No se pudo comparar con y sin modo juego", sys.exc_info())
+        LAST["note_gm"] = cmp_ or None
+        tiles_refresh(True)
 
     def fly_hover_main(widgets, normal, over):
         def enter(_e):
@@ -11682,7 +12068,7 @@ def build_ui():
             w__.destroy()
         verdict, items, n_ok = report_summary(text)
         if not verdict:
-            res_fr.grid_remove()
+            res_hide()
             return
         REP["path"], REP["html"] = path, S.get("last_html")
         conn = [x for x in items if x[1].startswith(("Conexión de la partida", "Para jugar online", "Ping a ", "DNS ",
@@ -11712,7 +12098,7 @@ def build_ui():
         tk.Label(top, text=title, bg=CARD_BG, fg=CARD_FG, font=(base_font, 10, "bold")).pack(side="left")
         x_ = tk.Label(top, image=I("x", 14, CARD_MUT), bg=CARD_BG, cursor="hand2")
         x_.pack(side="right", padx=(0, px(10)))
-        x_.bind("<Button-1>", lambda e: res_fr.grid_remove())
+        x_.bind("<Button-1>", lambda e: res_hide())
         wl = max(px(300), (root.winfo_width() or px(1000)) - px(110))
         tk.Label(res_fr, text=verdict, bg=CARD_BG, fg=col_, font=(base_font, 9, "bold"), justify="left", anchor="w",
                  wraplength=wl).grid(row=1, column=1, sticky="w")
@@ -11736,8 +12122,8 @@ def build_ui():
                       cursor="hand2", image=I("chevron-right", 12, ICO, gap=2), compound="right")
         lk.pack(side="right", padx=(0, px(10)))
         lk.bind("<Button-1>", lambda e: open_full_report())
-        res_fr.grid(row=0, column=0, sticky="ew", pady=(0, px(10)))
-        last_fr.grid(row=5, column=0, sticky="new")
+        DECK["res"] = True
+        tiles_refresh(True)
         root.after(1500, lambda: prog_fr.grid_remove() if not PG["running"] else None)   # el resumen ya lo dice
 
     def open_full_report():
@@ -11978,7 +12364,7 @@ def build_ui():
         else:
             txt_frame.grid_remove()
         root.rowconfigure(6, weight=1 if on else 0)
-        root.rowconfigure(5, weight=0 if on else 1)
+        root.rowconfigure(3, weight=0 if on else 1)
         det_btn.configure(text="Ocultar detalles" if on else "Detalles técnicos")
     det_btn.configure(command=lambda: details_show())
     details_show(ST.get("details", False))
@@ -12405,6 +12791,7 @@ def build_ui():
                 P(det=True, pct=0, title="Probando la red — ping sin carga",
                   detail="Tarda alrededor de 1 minuto. Mientras tanto no descargues ni mires videos.")
                 r = net_quick_test(ev, lambda d, n, lb: P(pct=62.0 * d / max(n, 1), title="Probando la red — %s" % lb))
+                NET["last"] = r                  # también para el cuadro "Red" de arriba
                 region = []
                 for name, host, port in REGION_TARGETS:
                     P(pct=62, title="Probando la red — ping a %s" % name.split(" (")[0])

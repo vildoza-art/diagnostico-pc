@@ -1,0 +1,2 @@
+OK: RAM objetivo, BugCheck, HWiNFO, VSOC, informe real LHM, serie, test de RAM
+TODO OK

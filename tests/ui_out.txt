@@ -1,0 +1,15 @@
+botón terminar visible: True | monitoreo automático: True | capturas detenidas: 1
+FPS (PresentMon)
+Juego: bf6.exe | duración 8 s | cuadros: 1256 | objetivo: 165 FPS
+Promedio 157.4 | mediana 163.9 | 1% bajo 111.1 | 0.1% bajo 111.1 | segundos bajo el objetivo: 29 %
+Límite por cuadro: GPU 91 % | CPU 9 %
+Caídas (peores primero, normal ~164 FPS):
+  22:11:05–22:11:07 | mín 137 FPS, prom 138 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 95 %, hilo CPU más cargado 90 %, CPU 66 °C
+Tirones > 25 ms: 0
+Fluidez: desvío del tiempo de cuadro 0.82 ms; cuadros > 1.5x lo normal: 0.0 %
+
+QUÉ HACER (según lo medido)
+- Las caídas son mayormente del procesador: bajá en el juego los ajustes que cargan el CPU (efectos, física/destrucción, detalle y distancia de objet
+hallazgo FPS: ['[INFO] FPS en bf6.exe — Promedio 157, 1% bajo 111, 0.1% bajo 111. Por debajo de 165 FPS el 29 % de los segundos.', '[INFO] Quién limita los cuadros (medido por cuadro) — GPU al límite: 91 % de los cuadros; CPU: 9 %.', '[INFO] Caídas de FPS — 1 caída(s) por debajo del 85 % de lo normal. Causa probable: CPU (no prepara los cuadros a tiempo) x1.']
+botón vuelve a 'Sesión de juego (FPS)': True
+errores Tk: []

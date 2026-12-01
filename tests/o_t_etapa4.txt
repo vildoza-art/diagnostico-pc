@@ -1,0 +1,2 @@
+elección automática: HWiNFO primero, LibreHardwareMonitor solo si HWiNFO no sirve: OK (8 casos)
+TODO OK

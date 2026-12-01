@@ -1,0 +1,343 @@
+INFORME DE DIAGNÓSTICO — 2026-11-28 19:33:11
+======================================================================
+VEREDICTO: SIN ERRORES DE ESTABILIDAD, pero hay puntos a corregir (ver avisos).
+Velocidad de RAM esperada: 8000 MT/s (elegida a mano)
+
+HALLAZGOS
+[INFO] Equipo detectado — PC de escritorio · AMD Ryzen 5 9600X 6-Core Processor · AMD AM5 · RAM DDR5, kit de 6400 MT/s.
+[INFO] Módulos de RAM — 2 módulo(s). Total: 32 GB.
+[AVISO] RAM por debajo de lo esperado (8000 MT/s, elegida a mano) — Velocidad configurada: 6000 MT/s.
+      → Revisá en el BIOS que el perfil EXPO esté aplicado. Si el BIOS la baja solo, el entrenamiento de memoria falló: subí VSOC de a 0.025 V sin pasar de 1.30 V, o probá una velocidad más baja.
+[INFO] Voltaje de RAM (según Windows) — 1100 mV. Suele ser el valor base del módulo y no el voltaje real en uso.
+      → Para el voltaje real mirá HWiNFO o el BIOS.
+[OK] Disco 0: SHPP41-1000GM (SSD NVMe, 1000 GB, C:) — Salud según el disco: sana. Vida útil usada: 0 %. Temperatura ahora: 39 °C (máximo de operación 86 °C).
+[OK] Disco 1: WDC WDS240G2G0C-00AJM0 (SSD NVMe, 240 GB, E:) — Salud según el disco: sana. Vida útil usada: 0 %. Temperatura ahora: 32 °C (máximo de operación 80 °C).
+[INFO] Espacio libre en C: — Quedan 141 GB de 998 GB (14 %).
+      → Dejá al menos 10-15 % libre: un SSD casi lleno escribe más lento y Windows necesita lugar para actualizaciones y paginación.
+[OK] Errores WHEA — Ninguno en el período analizado (desde la marca (19:15:42)).
+[OK] Reinicios inesperados — Ninguno en el período analizado.
+[OK] Temperatura del CPU — Máx 63 °C, promedio 50 °C durante 1047 s (límite del procesador: 95 °C).
+[INFO] VSOC — Telemetría del CPU: 1.265–1.265 V (límite recomendado 1.30 V). La placa (sensor externo) lee 1.31–1.32 V; ambos miden puntos distintos y no sé cuál es más exacto.
+      → Si querés margen, bajalo de a 0.025 V como cambio aparte, después de que el test de RAM pase limpio.
+[INFO] Frecuencias (referencia) — Máx informada: 5415 MHz. Hay reportes de lecturas de reloj imprecisas en Ryzen 9000, así que no uses este dato para decidir.
+[INFO] Carga durante la sesión — CPU total: prom 14 %, máx 36 %. GPU (mayor lectura de uso): prom 29 %, máx 98 %.
+[INFO] Reparto CPU/GPU durante la sesión — Sobre 1039 s con datos: GPU al límite (>=95 %): 0 % del tiempo; GPU <85 % con algún hilo del CPU >=90 % (compatible con límite de CPU): 0 %; resto: 100 %.
+      → No hay un patrón dominante. Orientativo: no sé en qué momentos cayeron tus FPS; anotá la hora de las caídas y compará con la serie por segundo.
+[OK] Infinity Fabric (FCLK) — 1996 MHz (valor de referencia en AM5).
+[INFO] FPS en eFootball.exe — Promedio 60, 1% bajo 51, 0.1% bajo 22. Por debajo de 60 FPS (el tope del propio juego) el 4 % de los segundos jugados. 01:33 fuera de la partida (segundo plano 01:29, carga/menú 00:04), no se cuenta.
+[INFO] Quién limita los cuadros (medido por cuadro) — GPU al límite: 0 % de los cuadros; CPU: 6 %; tope de FPS del juego: 93 %.
+      → El juego se limita a sí mismo casi todo el tiempo: a la PC le sobra potencia para este juego.
+[INFO] Caídas de FPS — 3 caída(s) por debajo del 85 % de lo normal. Causa probable: CPU (no prepara los cuadros a tiempo) x2, un tirón (un cuadro trabado bajó ese segundo) x1.
+      → El detalle con hora está en la sección FPS del informe.
+[AVISO] Trabas (tirones) — 31 trabas (24 que se notan, el resto saltitos de menos de 50 ms); 7 en los primeros 2 minutos; después 1.3 por minuto que se notan. La peor: 266 ms a las 19:17:08.
+      → Si coinciden con cargas del mapa o momentos puntuales suele ser el juego; si son frecuentes y parejos, revisá controladores y programas de fondo.
+[OK] Memoria RAM durante el juego — Usada hasta 12.1 de 31.1 GB (39 %); libre como mínimo 19.1 GB. El juego usó hasta 3.2 GB.
+[OK] Memoria de video durante el juego — Usada hasta 5.8 de 15.9 GB (36 %).
+[OK] Disco del juego (disco E:) — Leyó 1 MB/s en promedio (pico 212 MB/s). Cada lectura tardó 0.3 ms en promedio y hasta 1 ms en el peor segundo; ocupado hasta 20 %.
+[OK] Temperatura del disco del juego — 33 °C al empezar → 32 °C al terminar (el disco informa un máximo de operación de 80 °C).
+[INFO] Qué pasaba en las trabas que se notan — disco y memoria tranquilos (típico de sombreadores o del propio juego): 21; el juego cargaba datos (el disco respondió bien): 3.
+[OK] Red de tu casa (PC → router 192.168.5.1) — Respondió en menos de 1 ms normalmente (95 % de las veces en menos de 1 ms, peor 1 ms); perdidos 0 de 937 (0.0 %).
+[AVISO] Internet durante el juego (ping a 1.1.1.1) — Ping 12 ms normalmente (95 % de las veces menos de 21 ms, peor 316 ms), variación 7.0 ms; perdidos 0 de 937 (0.0 %); 10 momento(s) con picos o pérdidas.
+      → Tu red de casa respondió bien, así que es la conexión del proveedor (o la cola/QoS del router si estabas usando mucho internet). Guardá este informe: tiene fecha, hora y pérdidas medidas.
+[INFO] Peores momentos de la red — 19:25:02–19:25:05: pico 316 ms; 19:25:09–19:25:12: pico 202 ms; 19:25:17–19:25:19: pico 142 ms; 19:24:53: pico 112 ms; 19:25:44: pico 112 ms.
+
+SISTEMA
+CPU: AMD Ryzen 5 9600X 6-Core Processor              (6 núcleos / 12 hilos)
+Placa: Gigabyte Technology Co., Ltd. B850 AORUS ELITE WIFI7
+BIOS: F12e (2026-10-18)
+RAM DIMM 1: G.SKILL F5-6400J3039G16G | 16 GB | velocidad 6000 | configurada 6000 | voltaje 1100 mV
+RAM DIMM 1: G.SKILL F5-6400J3039G16G | 16 GB | velocidad 6000 | configurada 6000 | voltaje 1100 mV
+GPU: AMD Radeon RX 9070 XT (driver 32.0.32029.2010)
+GPU: AMD Radeon(TM) Graphics (driver 32.0.21045.16010)
+DISCO 0: SHPP41-1000GM | SSD NVMe | 1000 GB | salud Healthy
+DISCO 1: WDC WDS240G2G0C-00AJM0 | SSD NVMe | 240 GB | salud Healthy
+
+EVENTOS (desde la marca (19:15:42))
+
+SENSORES (fuente HWiNFO, duración 1047 s)
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 0 Reloj (perf #2): mín 5195.63  prom 5270.42  máx 5415.23
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 0 T0 Reloj efectivo: mín 531.75  prom 1779.80  máx 3716.62
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 0 T1 Reloj efectivo: mín 130.64  prom 887.67  máx 2586.96
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 1 Reloj (perf #1): mín 2597.82  prom 5164.95  máx 5415.23
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 1 T0 Reloj efectivo: mín 449.13  prom 1688.71  máx 4056.45
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 1 T1 Reloj efectivo: mín 249.18  prom 1030.68  máx 3636.30
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 2 Reloj (perf #3): mín 2597.82  prom 4395.20  máx 5415.23
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 2 T0 Reloj efectivo: mín 37.42  prom 497.96  máx 1965.97
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 2 T1 Reloj efectivo: mín 30.98  prom 570.81  máx 3272.01
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 3 Reloj (perf #1): mín 2597.82  prom 5112.26  máx 5415.23
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 3 T0 Reloj efectivo: mín 199.47  prom 1073.57  máx 3336.00
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 3 T1 Reloj efectivo: mín 240.01  prom 1306.91  máx 3900.86
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 4 Reloj (perf #5): mín 2597.82  prom 3700.34  máx 5415.23
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 4 T0 Reloj efectivo: mín 9.03  prom 220.97  máx 1647.49
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 4 T1 Reloj efectivo: mín 8.36  prom 210.76  máx 1130.53
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 5 Reloj (perf #4): mín 2597.82  prom 4127.44  máx 5415.23
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 5 T0 Reloj efectivo: mín 16.87  prom 348.35  máx 1844.99
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Core 5 T1 Reloj efectivo: mín 14.76  prom 357.12  máx 1552.55
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Reloj del bus: mín 99.82  prom 99.82  máx 99.82
+CPU [#0]: AMD Ryzen 5 9600X | Clock | Reloj efectivo promedio: mín 199.85  prom 831.11  máx 2081.57
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 0 T0 Uso: mín 5.14  prom 18.60  máx 53.65
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 0 T0 Utilización: mín 8.49  prom 27.39  máx 80.49
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 0 T1 Uso: mín 2.22  prom 14.69  máx 44.17
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 0 T1 Utilización: mín 3.10  prom 21.58  máx 64.61
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 1 T0 Uso: mín 8.50  prom 30.56  máx 72.10
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 1 T0 Utilización: mín 11.17  prom 42.38  máx 103.80
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 1 T1 Uso: mín 4.43  prom 17.61  máx 64.33
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 1 T1 Utilización: mín 5.91  prom 25.22  máx 93.31
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 2 T0 Uso: mín 0.00  prom 8.89  máx 35.01
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 2 T0 Utilización: mín 0.78  prom 12.04  máx 49.89
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 2 T1 Uso: mín 0.18  prom 10.19  máx 59.25
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 2 T1 Utilización: mín 0.68  prom 13.88  máx 82.83
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 3 T0 Uso: mín 3.10  prom 18.74  máx 57.95
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 3 T0 Utilización: mín 4.70  prom 26.43  máx 85.02
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 3 T1 Uso: mín 4.83  prom 22.77  máx 70.16
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 3 T1 Utilización: mín 5.99  prom 32.27  máx 100.01
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 4 T0 Uso: mín 0.00  prom 4.12  máx 29.64
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 4 T0 Utilización: mín 0.18  prom 5.29  máx 41.91
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 4 T1 Uso: mín 0.00  prom 3.94  máx 19.65
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 4 T1 Utilización: mín 0.18  prom 4.99  máx 28.08
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 5 T0 Uso: mín 0.00  prom 6.36  máx 33.07
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 5 T0 Utilización: mín 0.35  prom 8.38  máx 46.87
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 5 T1 Uso: mín 0.00  prom 6.56  máx 26.93
+CPU [#0]: AMD Ryzen 5 9600X | Load | Core 5 T1 Utilización: mín 0.33  prom 8.62  máx 38.61
+CPU [#0]: AMD Ryzen 5 9600X | Load | Uso máximo de CPU / subproceso: mín 8.50  prom 31.69  máx 72.10
+CPU [#0]: AMD Ryzen 5 9600X | Load | Uso total de CPU: mín 3.18  prom 13.59  máx 35.92
+CPU [#0]: AMD Ryzen 5 9600X | Load | Utilización total de la CPU: mín 4.52  prom 19.04  máx 51.14
+CPU [#0]: AMD Ryzen 5 9600X | Voltage | Core 0 VID: mín 1.18  prom 1.23  máx 1.35
+CPU [#0]: AMD Ryzen 5 9600X | Voltage | Core 1 VID: mín 1.18  prom 1.23  máx 1.35
+CPU [#0]: AMD Ryzen 5 9600X | Voltage | Core 2 VID: mín 1.18  prom 1.23  máx 1.35
+CPU [#0]: AMD Ryzen 5 9600X | Voltage | Core 3 VID: mín 1.18  prom 1.23  máx 1.35
+CPU [#0]: AMD Ryzen 5 9600X | Voltage | Core 4 VID: mín 1.18  prom 1.23  máx 1.35
+CPU [#0]: AMD Ryzen 5 9600X | Voltage | Core 5 VID: mín 1.18  prom 1.23  máx 1.35
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 0 C0 Ocupación: mín 10.07  prom 33.39  máx 67.95
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 0 C1 Ocupación: mín 32.05  prom 66.61  máx 89.93
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 0 C6 Ocupación: mín 0.00  prom 0.00  máx 0.00
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 1 C0 Ocupación: mín 14.63  prom 46.33  máx 87.94
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 1 C1 Ocupación: mín 12.06  prom 53.39  máx 80.94
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 1 C6 Ocupación: mín 0.00  prom 0.28  máx 62.58
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 2 C0 Ocupación: mín 2.05  prom 19.07  máx 63.21
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 2 C1 Ocupación: mín 10.50  prom 76.27  máx 94.70
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 2 C6 Ocupación: mín 0.00  prom 4.66  máx 86.98
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 3 C0 Ocupación: mín 9.81  prom 40.43  máx 82.03
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 3 C1 Ocupación: mín 17.97  prom 59.26  máx 86.66
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 3 C6 Ocupación: mín 0.00  prom 0.31  máx 66.19
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 4 C0 Ocupación: mín 0.60  prom 8.23  máx 41.33
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 4 C1 Ocupación: mín 1.68  prom 68.62  máx 92.61
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 4 C6 Ocupación: mín 0.00  prom 23.14  máx 97.50
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 5 C0 Ocupación: mín 1.02  prom 12.81  máx 47.70
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 5 C1 Ocupación: mín 3.66  prom 73.66  máx 93.00
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Core 5 C6 Ocupación: mín 0.00  prom 13.52  máx 95.18
+CPU [#0]: AMD Ryzen 5 9600X: C-State Ocupación | Load | Package C6 Ocupación: mín 0.00  prom 0.00  máx 0.00
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Clock | Infinity Fabric Reloj (FCLK): mín 1996.40  prom 1996.40  máx 1996.40
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Clock | L3 Cache (CCD1): mín 5236.62  prom 5296.19  máx 5457.83
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Clock | Límite de frecuencia: Global: mín 5209.88  prom 5273.24  máx 5450.11
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Clock | Reloj del controlador de memoria (UCLK): mín 2994.60  prom 2994.60  máx 2994.60
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Load | CPU PPT FAST Limit: mín 6.09  prom 7.88  máx 11.97
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Load | CPU PPT Limit: mín 6.09  prom 7.88  máx 11.97
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Load | Límite de CPU EDC: mín 4.20  prom 8.65  máx 14.15
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Load | Límite de CPU TDC: mín 1.47  prom 3.47  máx 7.72
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Load | Thermal Limit: mín 50.91  prom 51.63  máx 61.27
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | CPU PPT: mín 38.35  prom 49.66  máx 75.39
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | CPU Potencia del núcleo (SVI3 TFN): mín 7.39  prom 18.00  máx 42.93
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core 0 Potencia: mín 1.17  prom 2.83  máx 7.09
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core 1 Potencia: mín 1.05  prom 3.55  máx 9.26
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core 2 Potencia: mín 0.14  prom 2.01  máx 6.14
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core 3 Potencia: mín 0.72  prom 3.23  máx 8.34
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core 4 Potencia: mín 0.04  prom 1.26  máx 5.02
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core 5 Potencia: mín 0.06  prom 1.58  máx 5.57
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Core+SoC+MISC Potencia (SVI3 TFN): mín 32.15  prom 43.26  máx 68.58
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Potencia de SoC CPU (SVI3 TFN): mín 17.68  prom 18.18  máx 18.97
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Power | Potencia total de CPU: mín 38.26  prom 49.57  máx 75.21
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | CPU (Tctl/Tdie): mín 48.62  prom 49.62  máx 63.25
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | CPU CCD1 (Tdie): mín 30.25  prom 35.87  máx 58.75
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | CPU IOD Hotspot: mín 47.75  prom 49.02  máx 50.25
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | CPU VDDCR_SOC VRM (SVI3 TFN): mín 40.00  prom 40.00  máx 40.00
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | CPU VDDCR_VDD VRM (SVI3 TFN): mín 39.00  prom 39.78  máx 40.00
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | CPU VDD_MISC VRM (SVI3 TFN): mín 38.00  prom 38.67  máx 39.00
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Caja de CPU (promedio): mín 48.37  prom 49.05  máx 58.20
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Core0 (CCD1): mín 27.08  prom 31.74  máx 43.01
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Core1 (CCD1): mín 26.25  prom 32.35  máx 48.07
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Core2 (CCD1): mín 25.17  prom 30.23  máx 41.83
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Core3 (CCD1): mín 25.53  prom 31.89  máx 46.64
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Core4 (CCD1): mín 24.91  prom 29.06  máx 39.76
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Core5 (CCD1): mín 24.43  prom 29.28  máx 40.78
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | L3 Cache (CCD1): mín 26.43  prom 28.94  máx 34.05
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Temperature | Promedio de IOD de CPU: mín 39.69  prom 40.66  máx 41.51
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Voltage | CPU VDDCR_SOC Voltaje (SVI3 TFN): mín 1.26  prom 1.26  máx 1.26
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Voltage | CPU VDDCR_VDD Voltaje (SVI3 TFN): mín 1.18  prom 1.22  máx 1.33
+CPU [#0]: AMD Ryzen 5 9600X: Enhanced | Voltage | CPU VDD_MISC Voltaje (SVI3 TFN): mín 1.10  prom 1.10  máx 1.10
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | GPU FCLK: mín 680.00  prom 1656.71  máx 2088.71
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | GPU FCLK (Effective): mín 108.19  prom 1127.04  máx 1887.04
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | GPU Reloj Límite de frecuencia: mín 3450.00  prom 3450.00  máx 3450.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | GPU SoC Reloj: mín 417.39  prom 988.11  máx 1305.31
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | Reloj GPU: mín 7.00  prom 1269.22  máx 3301.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | Reloj GPU (Efectivo): mín 2.27  prom 1248.46  máx 2862.17
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Clock | Reloj de memoria GPU: mín 24.00  prom 1869.92  máx 2505.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | GPU Computing (Compute 0) Uso: mín 0.00  prom 0.00  máx 0.43
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite de TDC SOC GPU: mín 0.36  prom 5.87  máx 13.60
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite de TDC del núcleo de la GPU: mín 0.02  prom 5.23  máx 39.14
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite térmico GPU VR MEM: mín 36.37  prom 45.23  máx 47.62
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite térmico de GPU VR GFX: mín 25.61  prom 37.90  máx 40.95
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite térmico de SOC GPU VR: mín 36.19  prom 40.85  máx 42.86
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite térmico de memoria de GPU: mín 27.78  prom 41.24  máx 46.30
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Límite térmico del hotspot de la GPU: mín 30.07  prom 41.92  máx 48.07
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Total Board Potencia (TBP) Limit: mín 3.84  prom 16.96  máx 61.81
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Utilización de D3D GPU: mín 0.01  prom 22.53  máx 88.27
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Utilización de GPU: mín 1.00  prom 28.85  máx 98.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Load | Utilización del controlador de memoria de la GPU: mín 0.00  prom 3.51  máx 14.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | GPU Core Aporte Potencia (VDDCR_GFX): mín 11.29  prom 54.48  máx 202.80
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | GPU Potencia del núcleo (VDDCR_GFX): mín 0.05  prom 12.11  máx 146.57
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | GPU SoC Aporte Potencia (VDDCR_SOC): mín 0.38  prom 0.38  máx 0.38
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | GPU SoC Potencia (VDDCR_SOC): mín 0.25  prom 4.06  máx 9.75
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | Potencia de memoria de GPU (VDDCI_MEM): mín 1.08  prom 9.13  máx 12.55
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | Potencia de memoria de GPU (VDDIO): mín 4.44  prom 15.90  máx 22.13
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | Potencia máxima de GPU: mín 32.28  prom 111.19  máx 260.49
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | Total Board Potencia (TBP) Limit: mín 330.00  prom 330.00  máx 330.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | Total Board Power (TBP): mín 12.67  prom 55.86  máx 204.17
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Power | Total Graphics Power (TGP): mín 7.36  prom 48.95  máx 173.09
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | GPU Hot Spot Temperatura (Max): mín 33.75  prom 47.04  máx 55.50
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | GPU VR SoC Temperatura: mín 38.00  prom 42.89  máx 45.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | GPU VR VDDC Temperatura: mín 26.91  prom 39.79  máx 43.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU A0/A1 Temperatura: mín 28.00  prom 42.48  máx 48.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU B0/B1 Temperatura: mín 28.00  prom 42.21  máx 48.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU C0/C1 Temperatura: mín 28.00  prom 42.32  máx 48.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU D0/D1 Temperatura: mín 30.00  prom 44.55  máx 50.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU E0/E1 Temperatura: mín 26.05  prom 41.64  máx 47.75
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU F0/F1 Temperatura: mín 28.00  prom 43.15  máx 48.45
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU G0/G1 Temperatura: mín 28.00  prom 42.03  máx 48.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Memoria GPU H0/H1 Temperatura: mín 28.20  prom 43.38  máx 48.45
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Temperatura de la GPU: mín 31.00  prom 42.40  máx 47.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Temperatura de punto caliente de GPU: mín 33.00  prom 46.13  máx 53.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Temperature | Temperatura de unión de la memoria de la GPU: mín 30.00  prom 44.56  máx 50.00
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Voltage | +12V SOC Voltaje de entrada: mín 12.02  prom 12.09  máx 12.10
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Voltage | GPU SoC Voltaje (VDDCR_SOC): mín 0.81  prom 0.82  máx 0.88
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Voltage | Voltaje de la memoria de la GPU (VDDCI_MEM): mín 0.67  prom 0.81  máx 0.85
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Voltage | Voltaje de la memoria de la GPU (VDDIO): mín 1.24  prom 1.32  máx 1.35
+dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire Radeon RX 9070 XT NITRO+ | Voltage | Voltaje del núcleo de la GPU (VDDCR_GFX): mín 0.06  prom 0.67  máx 1.15
+iGPU [#1]: AMD Radeon | Clock | GPU SoC Reloj: mín 1200.00  prom 1200.00  máx 1200.00
+iGPU [#1]: AMD Radeon | Clock | GPU VCN Reloj: mín 100.00  prom 100.00  máx 100.00
+iGPU [#1]: AMD Radeon | Clock | Reloj GPU: mín 600.00  prom 600.00  máx 600.00
+iGPU [#1]: AMD Radeon | Clock | Reloj GPU (Efectivo): mín 0.00  prom 0.09  máx 39.27
+iGPU [#1]: AMD Radeon | Clock | Reloj de memoria GPU: mín 3000.00  prom 3000.00  máx 3000.00
+iGPU [#1]: AMD Radeon | Load | GPU Computing (Compute 0) Uso: mín 0.00  prom 0.00  máx 0.00
+iGPU [#1]: AMD Radeon | Load | GPU Computing (Compute 1) Uso: mín 0.00  prom 0.00  máx 0.00
+iGPU [#1]: AMD Radeon | Load | GPU Computing (High Priority Compute) Uso: mín 0.00  prom 0.00  máx 0.00
+iGPU [#1]: AMD Radeon | Load | GPU Video Decode 0 Uso: mín 0.00  prom 0.00  máx 0.00
+iGPU [#1]: AMD Radeon | Load | GPU Video Decode 1 Uso: mín 0.00  prom 0.00  máx 0.00
+iGPU [#1]: AMD Radeon | Load | Utilización de D3D GPU: mín 0.00  prom 0.00  máx 0.09
+iGPU [#1]: AMD Radeon | Load | Utilización de GPU: mín 0.00  prom 0.00  máx 0.00
+iGPU [#1]: AMD Radeon | Power | GPU Potencia del núcleo (VDDCR_GFX): mín 4.00  prom 20.41  máx 55.00
+iGPU [#1]: AMD Radeon | Temperature | Temperatura de la GPU: mín 42.30  prom 42.95  máx 43.47
+iGPU [#1]: AMD Radeon | Voltage | Voltaje del núcleo de la GPU (VDDCR_GFX): mín 0.72  prom 0.73  máx 0.73
+DDR5 DIMM [#1]: G.Skill F5-6400J3039G16G (P0 CHANNEL A/DIMM 1) | Voltage | 1,0V VOUT Voltaje: mín 0.97  prom 1.00  máx 1.00
+DDR5 DIMM [#1]: G.Skill F5-6400J3039G16G (P0 CHANNEL A/DIMM 1) | Voltage | 1,8V VOUT Voltaje: mín 1.80  prom 1.81  máx 1.81
+DDR5 DIMM [#1]: G.Skill F5-6400J3039G16G (P0 CHANNEL A/DIMM 1) | Voltage | VDD (SWA) Voltaje: mín 1.40  prom 1.41  máx 1.41
+DDR5 DIMM [#1]: G.Skill F5-6400J3039G16G (P0 CHANNEL A/DIMM 1) | Voltage | VDDQ (SWB) Voltaje: mín 1.41  prom 1.41  máx 1.41
+DDR5 DIMM [#1]: G.Skill F5-6400J3039G16G (P0 CHANNEL A/DIMM 1) | Voltage | VIN Voltaje: mín 5.18  prom 5.18  máx 5.18
+DDR5 DIMM [#1]: G.Skill F5-6400J3039G16G (P0 CHANNEL A/DIMM 1) | Voltage | VPP (SWC) Voltaje: mín 1.80  prom 1.81  máx 1.81
+DDR5 DIMM [#3]: G.Skill F5-6400J3039G16G (P0 CHANNEL B/DIMM 1) | Voltage | 1,0V VOUT Voltaje: mín 0.97  prom 1.00  máx 1.00
+DDR5 DIMM [#3]: G.Skill F5-6400J3039G16G (P0 CHANNEL B/DIMM 1) | Voltage | 1,8V VOUT Voltaje: mín 1.80  prom 1.80  máx 1.81
+DDR5 DIMM [#3]: G.Skill F5-6400J3039G16G (P0 CHANNEL B/DIMM 1) | Voltage | VDD (SWA) Voltaje: mín 1.40  prom 1.41  máx 1.41
+DDR5 DIMM [#3]: G.Skill F5-6400J3039G16G (P0 CHANNEL B/DIMM 1) | Voltage | VDDQ (SWB) Voltaje: mín 1.41  prom 1.41  máx 1.41
+DDR5 DIMM [#3]: G.Skill F5-6400J3039G16G (P0 CHANNEL B/DIMM 1) | Voltage | VIN Voltaje: mín 5.18  prom 5.18  máx 5.18
+DDR5 DIMM [#3]: G.Skill F5-6400J3039G16G (P0 CHANNEL B/DIMM 1) | Voltage | VPP (SWC) Voltaje: mín 1.80  prom 1.80  máx 1.81
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | +12V: mín 12.02  prom 12.10  máx 12.10
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | +3,3V: mín 3.27  prom 3.30  máx 3.30
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | +5V: mín 5.13  prom 5.16  máx 5.16
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | 3VSB: mín 3.29  prom 3.29  máx 3.31
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | AVCC3: mín 3.07  prom 3.07  máx 3.07
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | CPU VCORE MISC: mín 1.15  prom 1.15  máx 1.15
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | CPU VCORE SoC: mín 1.31  prom 1.31  máx 1.32
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | CPU VDDIO_MEM: mín 1.44  prom 1.45  máx 1.45
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | VBAT: mín 3.12  prom 3.12  máx 3.12
+GIGABYTE B850 AORUS ELITE WIFI7 (ITE IT8696E) | Voltage | Vcore: mín 1.19  prom 1.23  máx 1.36
+
+FPS (PresentMon)
+Juego: eFootball.exe | jugado 945 s de 1037 s | cuadros: 56508 | objetivo: 60 FPS
+Promedio 59.8 | mediana 60.0 | 1% bajo 50.6 | 0.1% bajo 22.3 | segundos bajo el objetivo: 4 %
+Límite por cuadro: GPU 0 % | CPU 6 % | tope del juego 93 %
+Resolución de la ventana del juego: 1920x1080 (pantalla completa, 165 Hz). La resolución interna de render (escalado FSR/DLSS/XeSS o la del propio juego) no se puede leer desde afuera.
+Objetivo usado: 60 FPS, el tope del propio juego (tu objetivo configurado es 165).
+Excluido: 01:33 fuera de la partida (segundo plano 01:29, carga/menú 00:04), no se cuenta.
+  19:15:51–19:15:59 | juego en segundo plano (cambiaste de ventana)
+  19:15:59–19:16:03 | pantalla de carga o menú
+  19:17:35–19:17:54 | juego en segundo plano (cambiaste de ventana)
+  19:19:12–19:19:51 | juego en segundo plano (cambiaste de ventana)
+  19:29:22–19:29:40 | juego en segundo plano (cambiaste de ventana)
+  19:33:04–19:33:09 | juego en segundo plano (cambiaste de ventana)
+Otras apps con cuadros: claude.exe (388), steamwebhelper.exe (151)
+Caídas (peores primero, normal ~60 FPS):
+  19:16:04–19:16:05 | mín 38 FPS, prom 38 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 18 %, hilo CPU más cargado 41 %, CPU 50 °C
+  19:18:12–19:18:13 | mín 43 FPS, prom 43 | causa: un tirón (un cuadro trabado bajó ese segundo) | GPU 30 %, hilo CPU más cargado 49 %, CPU 59 °C
+  19:17:09–19:17:10 | mín 50 FPS, prom 50 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 18 %, hilo CPU más cargado 13 %, CPU 49 °C
+Trabas: 31 (24 que se notan, >= 50 ms) con 69 cuadros lentos en total (2,5 veces los anteriores y > 20 ms) | primeros 2 min: 7 | después: 1.3 por minuto que se notan
+  19:16:39 | peor 43 ms | 1 cuadro(s) lento(s) | apenas | el juego leía sus archivos del disco (682 páginas/s, con RAM de sobra) y el disco respondió bien (0.3 ms)
+  19:16:43 | peor 85 ms | 3 cuadro(s) lento(s) | se nota | el juego leía sus archivos del disco (500 páginas/s, con RAM de sobra) y el disco respondió bien (0.4 ms)
+  19:16:48 | peor 93 ms | 1 cuadro(s) lento(s) | se nota | el juego leía sus archivos del disco (268 páginas/s, con RAM de sobra) y el disco respondió bien (0.3 ms)
+  19:17:01 | peor 68 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:17:07 | peor 266 ms | 3 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:17:22 | peor 61 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:18:11 | peor 194 ms | 17 cuadro(s) lento(s) | se nota | el juego leía sus archivos del disco (1041 páginas/s, con RAM de sobra) y el disco respondió bien (0.4 ms)
+  19:19:06 | peor 43 ms | 1 cuadro(s) lento(s) | apenas | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:19:57 | peor 63 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:20:03 | peor 43 ms | 1 cuadro(s) lento(s) | apenas | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:20:55 | peor 75 ms | 3 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:21:08 | peor 46 ms | 2 cuadro(s) lento(s) | apenas | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:21:44 | peor 43 ms | 1 cuadro(s) lento(s) | apenas | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:21:47 | peor 67 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:22:25 | peor 112 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:22:29 | peor 68 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:23:42 | peor 107 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:25:48 | peor 108 ms | 3 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:26:41 | peor 96 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:26:57 | peor 45 ms | 2 cuadro(s) lento(s) | apenas | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:27:03 | peor 62 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:27:26 | peor 51 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:27:46 | peor 71 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:27:54 | peor 53 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:28:02 | peor 50 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:28:46 | peor 46 ms | 1 cuadro(s) lento(s) | apenas | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:28:52 | peor 55 ms | 1 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:29:10 | peor 58 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:30:04 | peor 77 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:30:43 | peor 88 ms | 2 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+  19:32:51 | peor 99 ms | 5 cuadro(s) lento(s) | se nota | disco y memoria tranquilos (típico de sombreadores o del propio juego)
+Memoria RAM durante el juego: Usada hasta 12.1 de 31.1 GB (39 %); libre como mínimo 19.1 GB. El juego usó hasta 3.2 GB.
+Memoria de video durante el juego: Usada hasta 5.8 de 15.9 GB (36 %).
+Disco del juego (disco E:): Leyó 1 MB/s en promedio (pico 212 MB/s). Cada lectura tardó 0.3 ms en promedio y hasta 1 ms en el peor segundo; ocupado hasta 20 %.
+Temperatura del disco del juego: 33 °C al empezar → 32 °C al terminar (el disco informa un máximo de operación de 80 °C).
+Qué pasaba en las trabas que se notan: disco y memoria tranquilos (típico de sombreadores o del propio juego): 21; el juego cargaba datos (el disco respondió bien): 3.
+Red de tu casa (PC → router 192.168.5.1): Respondió en menos de 1 ms normalmente (95 % de las veces en menos de 1 ms, peor 1 ms); perdidos 0 de 937 (0.0 %).
+Internet durante el juego (ping a 1.1.1.1): Ping 12 ms normalmente (95 % de las veces menos de 21 ms, peor 316 ms), variación 7.0 ms; perdidos 0 de 937 (0.0 %); 10 momento(s) con picos o pérdidas. → Tu red de casa respondió bien, así que es la conexión del proveedor (o la cola/QoS del router si estabas usando mucho internet). Guardá este informe: tiene fecha, hora y pérdidas medidas.
+Peores momentos de la red: 19:25:02–19:25:05: pico 316 ms; 19:25:09–19:25:12: pico 202 ms; 19:25:17–19:25:19: pico 142 ms; 19:24:53: pico 112 ms; 19:25:44: pico 112 ms.
+Modo de presentación: Hardware: Independent Flip (100 % de los cuadros)
+VSync activo en el 0 % de los cuadros
+Latencia hasta pantalla: mediana 3.4 ms, p95 5.9 ms
+Fluidez: desvío del tiempo de cuadro 2.66 ms; cuadros > 1.5x lo normal: 0.4 %
+
+COMPARACIÓN CON LA SESIÓN ANTERIOR (20261127_221132_eFootball.exe)
+  FPS promedio                 59.9 → 59.8  (-0.1 ≈ igual)
+  1% bajo                      52.8 → 50.6  (-2.1 peor)
+  0.1% bajo                    25.7 → 22.3  (-3.4 peor)
+  Segundos bajo el objetivo    3 → 4 %  (+1 ≈ igual)
+  Variación de cuadros         0.3 → 0.4 %  (+0.1 ≈ igual)
+  Caídas                       0 → 3
+  Las partidas nunca son idénticas (mapa, jugadores, escenas): tomá diferencias chicas (< 5 %) como empate.
+
+QUÉ HACER (según lo medido)
+- Las caídas son mayormente del procesador: bajá en el juego los ajustes que cargan el CPU (efectos, física/destrucción, detalle y distancia de objetos, cantidad de multitudes) y medí de nuevo. Bajar la resolución o los gráficos de la GPU casi no ayuda en esas caídas.
+- Cerrá programas de fondo pesados y los overlays que no uses (grabación, navegadores con video).
+- Ajustes de BIOS que pueden sumar unos pocos por ciento en escenas limitadas por CPU: PBO con Curve Optimizer negativo y RAM más rápida (perfil EXPO); de a un cambio y medido con esta herramienta.
+- El juego estuvo limitado por su propio tope de FPS el 93 % de los cuadros (60 FPS). Si el juego tiene una opción de límite de FPS, podés subirla; si el tope es fijo del juego (algunos, como varios juegos de pelea, vienen trabados en 60), no es un problema de tu PC: ni el BIOS ni la placa de video lo cambian.
+- Hay trabas que se notan seguido durante el juego (1.3 por minuto después de los primeros 2 minutos): el disco del juego respondió bien, así que no es eso; controladores de video al día, y probá una partida con los overlays apagados (Discord, grabación) y sin programas de fondo.
+- Las trabas que se notan pasaron con el disco y la memoria tranquilos: no es el SSD ni la RAM; suele ser la compilación de sombreadores o el propio juego.
+- Internet durante el juego (ping a 1.1.1.1): Tu red de casa respondió bien, así que es la conexión del proveedor (o la cola/QoS del router si estabas usando mucho internet). Guardá este informe: tiene fecha, hora y pérdidas medidas.
+
+PENDIENTE DE COMPROBAR A MANO (esta herramienta no lo puede medir)
+- Para más confianza en la RAM: TestMem5, OCCT o MemTest86 (el test integrado es un filtro, no los reemplaza).
+- Curve Optimizer: CoreCycler es la verificación fiable núcleo por núcleo.
+- Resizable BAR: AMD Software (Adrenalin) → Rendimiento → Ajustes → Smart Access Memory.
+- VSOC/FCLK reales: BIOS o HWiNFO.
+
+HERRAMIENTA: v1.35.0 | Python 3.13.17 | admin=True | sensores=True (fuente: HWiNFO) | Registro de errores: C:\DiagnosticoPC\error_log.txt
+
+INFORME VISUAL: C:\DiagnosticoPC\sesiones\20261128_191538_eFootball.exe\informe.html

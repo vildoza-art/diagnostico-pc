@@ -1,0 +1,9 @@
+BOM + TimeInSeconds: juego=bf6.exe cuadros=47995 apps={'bf6.exe': 47995, 'Discord.exe': 948} nota=''
+caídas: [(120, 125, 'cpu')] | reparto: {'gpu': 99, 'cpu': 1, 'otro': 0, 'nogpu': 0}
+sin CPU por cuadro: causa=nogpu | nota=Se usó el tiempo total de la GPU por cuadro (no el tiempo activo): la clasificación es aproximada. Sin el tiempo de CPU por cuadro: las caídas que no son de GPU se marcan como 'no es la GPU'.
+sin GPU: nota con columnas OK
+reanálisis: caídas=1 causa=cpu gpu=91.66666666666667 cpu=87.33333333333333 archivo=cuadros_20261123_193908.csv nota='Hora aproximada (según la fecha del archivo de la captura).'
+reanálisis con datos de inicio: OK
+serie con hora real: OK
+error con columnas: el CSV no tiene las columnas esperadas. Columnas encontradas: Foo, Bar, Baz
+TODO OK

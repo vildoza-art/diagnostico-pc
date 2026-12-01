@@ -1,0 +1,15 @@
+versión: Diagnóstico de PC y juegos  v1.5.0
+guardado atómico: OK (un corte en medio deja el archivo anterior intacto y sin temporales)
+ajustes dañados -> se usó el respaldo (144): OK
+ajustes y respaldo dañados -> valores por defecto: OK
+dos fallos y luego éxito: 3 intentos, esperas [2, 5]
+404: no reintenta: OK
+sin internet: sin respuesta después de 3 intentos (<urlopen error a>)
+503: reintenta: OK
+primera copia: se abre
+segunda copia: detectada (ya existe)
+otra copia como administrador (acceso denegado): detectada
+reabrir como administrador: espera a que la vieja cierre y arranca
+si Windows no deja crear el bloqueo: no impide abrir el programa
+segunda copia sin ventana para traer: avisa 'El programa ya está abierto. Buscalo en la barra de tareas.'
+TODO OK

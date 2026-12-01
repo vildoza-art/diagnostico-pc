@@ -1,0 +1,10 @@
+tiempos: OK (sin datos suficientes no inventa tiempo restante)
+descarga: 5 avisos de progreso, creciente, termina en 100 %: OK
+sin tamaño informado: progreso sin total (indicador sin porcentaje): OK
+descarga cancelada a mitad: OK
+PresentMon: progreso de la descarga real del ejecutable (no de la consulta a GitHub): OK
+PresentMon cancelado: no deja archivos a medias: OK
+migración cancelada en el archivo 4 de 6: 3 copiados, sin marca (se retoma): OK
+migración retomada: completa los 3 que faltaban, progreso por bytes creciente hasta 100 %: OK
+lectura de captura: 4 avisos de progreso, termina en 100 %, mismo resultado que sin progreso: OK
+TODO OK

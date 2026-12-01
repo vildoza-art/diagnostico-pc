@@ -1,0 +1,4 @@
+chequeo -> sistema leído: False | informe: True | reinicio sin código: True | errores Tk: []
+ajustes guardados: {'target': 144, 'game': '', 'source': 'Automática', 'expected': '6000', 'days': 7, 'ram_min': 30, 'ram_pct': 70}
+al reabrir, objetivo de FPS: 144 | ver resultados sin informes: True
+TODO OK

@@ -1,0 +1,7 @@
+al iniciar                         | Sensores: listos (HWiNFO)              | LHM abierto 0 veces, cerrado 0 | instalación consultada 0 | revisión de ventana: detenida
+midiendo un juego                  | Sensores: listos (HWiNFO)              | LHM abierto 0 veces, cerrado 0 | instalación consultada 0 | revisión de ventana: activa
+después de medir                   | Sensores: listos (HWiNFO)              | LHM abierto 0 veces, cerrado 0 | instalación consultada 0 | revisión de ventana: detenida
+registrando solo sensores          | Sensores: listos (HWiNFO)              | LHM abierto 0 veces, cerrado 0 | instalación consultada 0 | revisión de ventana: activa
+después de registrar               | Sensores: listos (HWiNFO)              | LHM abierto 0 veces, cerrado 0 | instalación consultada 0 | revisión de ventana: detenida
+después del volcado                | Sensores: listos (HWiNFO)              | LHM abierto 1 veces, cerrado 1 | instalación consultada 1 | revisión de ventana: detenida
+errores Tk: []

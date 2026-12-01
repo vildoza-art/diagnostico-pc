@@ -1,0 +1,37 @@
+juego detectado: bf6.exe | cuadros: 18801 | apps: {'bf6.exe': 18801, 'msedge.exe': 300} | nota: ''
+prom 156.7 | med 159.8 | 1% 110.7 | 0.1% 109.9 | bajo objetivo 92% | reparto {'gpu': 97, 'cpu': 3, 'otro': 0, 'nogpu': 0}
+  caída 40 - 44 s | mín 111 | causa cpu 100 | gpu 70.0 | cpu 99.0
+  caída 80 - 83 s | mín 120 | causa gpu 100 | gpu 97.0 | cpu 80.0
+FPS (PresentMon)
+Juego: bf6.exe | duración 120 s | cuadros: 18801 | objetivo: 165 FPS
+Promedio 156.7 | mediana 159.8 | 1% bajo 110.7 | 0.1% bajo 109.9 | segundos bajo el objetivo: 92 %
+Límite por cuadro: GPU 97 % | CPU 3 %
+Otras apps con cuadros: msedge.exe (300)
+Caídas (peores primero, normal ~160 FPS):
+  05:00:40–05:00:45 | mín 111 FPS, prom 111 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 70 %, hilo CPU más cargado 99 %, CPU 70 °C
+  05:01:20–05:01:24 | mín 120 FPS, prom 120 | causa: GPU al límite (100 % de los cuadros) | GPU 97 %, hilo CPU más cargado 80 %, CPU 70 °C
+Tirones > 25 ms: 3
+  05:00:20 | 48 ms | CPU (no prepara los cuadros a tiempo)
+  05:01:00 | 48 ms | CPU (no prepara los cuadros a tiempo)
+  05:01:40 | 48 ms | CPU (no prepara los cuadros a tiempo)
+Modo de presentación: Hardware: Independent Flip (100 % de los cuadros)
+VSync activo en el 0 % de los cuadros
+Latencia hasta pantalla: mediana 12.0 ms, p95 12.0 ms
+Fluidez: desvío del tiempo de cuadro 0.77 ms; cuadros > 1.5x lo normal: 0.0 %
+
+QUÉ HACER (según lo medido)
+- La GPU limita la mayor parte del tiempo y no llegás al objetivo: los ajustes gráficos y el escalado son la palanca principal, no el BIOS.
+
+
+veredicto: SIN ERRORES DETECTADOS en esta sesión. Ojo: esto NO prueba que sea estable. El monitoreo duró menos de 10 minutos.
+CSV sin datos de GPU: OK
+reloj no coincidente: OK
+columnas incorrectas rechazadas: el CSV no tiene las columnas esperadas. Columnas encontradas: a, b
+solo apps no-juego: OK
+descarga con huella: PresentMon-2.6.0-x64.exe  | PresentMon listo (v2.6.0). Verificación: huella SHA-256 de GitHub.
+huella distinta: la huella SHA-256 no coincide con la publicada en GitHub; no se usa
+sin huella ni firma: no pude verificar el archivo (firma: NotSigned; GitHub no pu
+sin huella con firma válida: OK | PresentMon listo (v2.6.0). Verificación: firma digital válida.
+descarga incompleta/no ejecutable: la descarga quedó incompleta (6 de 5002 bytes)
+sin internet: no se pudo consultar GitHub (sin conexión)
+TODO OK

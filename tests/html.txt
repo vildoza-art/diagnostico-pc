@@ -1,0 +1,42 @@
+FPS (PresentMon)
+Juego: bf6.exe | duración 600 s | cuadros: 104963 | objetivo: 165 FPS
+Promedio 175.0 | mediana 178.3 | 1% bajo 114.7 | 0.1% bajo 112.5 | segundos bajo el objetivo: 6 %
+Límite por cuadro: GPU 97 % | CPU 3 %
+Caídas (peores primero, normal ~178 FPS):
+  21:56:46–21:56:49 | mín 116 FPS, prom 123 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 87 %, hilo CPU más cargado 95 %, CPU 69 °C
+  21:57:56–21:58:07 | mín 116 FPS, prom 118 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 81 %, hilo CPU más cargado 96 %, CPU 68 °C
+  22:00:56–22:01:01 | mín 116 FPS, prom 120 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 83 %, hilo CPU más cargado 95 %, CPU 67 °C
+  22:03:56–22:04:04 | mín 116 FPS, prom 119 | causa: CPU (no prepara los cuadros a tiempo) (100 % de los cuadros) | GPU 82 %, hilo CPU más cargado 95 %, CPU 67 °C
+Tirones > 25 ms: 47
+  21:55:59 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:56:22 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:56:26 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:56:33 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:56:52 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:57:00 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:57:29 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:57:47 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:57:50 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:58:07 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:58:53 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:00 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:03 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:04 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:12 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:32 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:51 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  21:59:57 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:00:02 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:00:26 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:00:48 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:00:50 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:03 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:04 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:10 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:32 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:40 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:56 | 60 ms | CPU (no prepara los cuadros a tiempo)
+  22:01:56 
+HTML: /home/claude/work/demo/sesiones/20261123_215555_bf6.exe/informe.html 89343 bytes
+última captura: sesiones/20261123_215555_bf6.exe/cuadros_x.csv
+TODO OK

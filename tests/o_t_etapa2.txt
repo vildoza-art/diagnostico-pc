@@ -1,0 +1,14 @@
+carpeta principal: C_DiagnosticoPC | registro: C_DiagnosticoPC/error_log.txt
+sin permiso en C:\ -> LocalAppData/DiagnosticoPC | aviso: Windows no dejó crear C:\DiagnosticoPC sin permisos de admin ...
+migración: 11 copiados, 0 ya estaban, conflictos: [] errores: []
+  > Archivos pasados a /tmp/tmpxqsbj6o7/C_DiagnosticoPC: 11 copiados y verificados.
+  > Los originales siguen en: /tmp/tmpxqsbj6o7/Escritorio. Cuando compruebes que todo está bien, podés borrar ahí las carpetas 'sesiones' y 'herramientas'
+copias verificadas, originales intactos, archivos ajenos sin tocar: OK
+PresentMon, ajustes, sesión anterior, última captura y último informe se encuentran en la carpeta nueva: OK
+segunda vez: no repite (marca migracion.json): OK
+conflicto: no sobrescribe | error de copia: avisa y no sugiere borrar originales: OK
+.pyw dentro de la carpeta principal: no migra: OK
+carpeta de captura renombrada al juego (sin pisar otra): OK
+temporales: al iniciar borra lo viejo, al cerrar borra todo: OK
+estructura: ['ajustes.json', 'error_log.txt', 'herramientas', 'informes', 'migracion.json', 'sesiones', 'temporales']
+TODO OK

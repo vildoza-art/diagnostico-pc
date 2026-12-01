@@ -1,0 +1,1 @@
+CPU en reposo: 0.225 % de un núcleo (0.01 s de CPU en 6 s) | memoria: 36.1 MB | sensores LibreHardwareMonitor abiertos al iniciar: 1
