@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.56.1 Arreglado: al medir un juego la ventana podía quedar a medio dibujar (se tiraban imágenes que todavía
+         estaban a la vista). Los botones de abajo ahora van sobre las luces, así la rosa llega hasta el borde. Con
+         los detalles técnicos abiertos, el registro se ve aunque la ventana sea chica. Las luces se calculan una sola
+         vez y las tarjetas se dibujan el doble de rápido al cambiar el tamaño.
   1.56.0 Sin la barra de progreso de abajo: cada tarjeta muestra su propia carga adentro (qué está haciendo, el
          detalle, una barra fina con el porcentaje o el reloj al costado y, si no hay porcentaje, un tramo de luz que
          va y viene). La cruz de la tarjeta cancela. Al terminar queda unos segundos con ✓ o el aviso y vuelve sola.
@@ -377,7 +381,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.56.0"
+VERSION = "1.56.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -7854,25 +7858,27 @@ def card_rgba(w, h, r, m, top, bot, border, line=None, line_h=0, glow=None, glow
         return bytes((int(col[0]), int(col[1]), int(col[2]), min(255, int(a * 255 + 0.5))))
 
     rows = []
+    memo = {}                                     # filas iguales (mismo color y misma distancia) se copian
     for Y in range(H):
         cy = Y + 0.5
         qy = max(0.0, y0 - cy, cy - y1)
         t_ = min(1.0, max(0.0, (cy - m) / float(max(1, h))))
-        face = tuple(T[i] + (B[i] - T[i]) * t_ for i in range(3))
+        face = tuple(int(T[i] + (B[i] - T[i]) * t_) for i in range(3))
         if LI and m <= Y < m + line_h:
-            face = LI
+            face = tuple(LI)
+        key = (qy, face)
+        if key in memo:
+            rows.append(memo[key])
+            continue
         left = []
         for X in range(0, x0):
             cx = X + 0.5
             qx = max(0.0, x0 - cx)
             left.append(px_(math.hypot(qx, qy) - r, face))
         mid = px_(qy - r, face) * max(0, x1 - x0)
-        right = []
-        for X in range(x1, W):
-            cx = X + 0.5
-            qx = max(0.0, cx - x1)
-            right.append(px_(math.hypot(qx, qy) - r, face))
-        rows.append(b"".join(left) + mid + b"".join(right))
+        row = b"".join(left) + mid + b"".join(left[::-1])           # la derecha es el espejo de la izquierda
+        memo[key] = row
+        rows.append(row)
     return W, H, b"".join(rows)
 
 
@@ -11136,10 +11142,11 @@ def build_ui():
     except Exception:
         DECK_BG = root.cget("bg")
     deck = tk.Canvas(root, bg=DECK_BG, highlightthickness=0, bd=0, height=px(200))
-    deck.grid(row=3, column=0, sticky="nsew", padx=0, pady=(px(0), px(2)))
+    deck.grid(row=3, column=0, sticky="nsew", padx=0, pady=0)
     cards = []
     root._deck_cards = cards
     root._deck_hits = lambda: DECK.get("hits", ())
+    root._deck_render = lambda w_=None: deck_render(w_)
 
     ICO = DARK["neon"] if DK else UI_ACCENT              # color de los íconos de los botones
     LVL_COL_MAIN = ({"ok": "#39ff88", "warn": "#ffb000", "bad": "#ff5c5c"} if DK else
@@ -11173,7 +11180,7 @@ def build_ui():
     # progreso dentro de la tarjeta que lo lanzó (en vez de una barra abajo de la ventana)
     PGC = {"card": None, "next": None, "done": None, "anim": None, "hide": None}
     DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#ffffff", "#f6f8fb", "#d5dae2"))
-    DECK = {"imgs": {}, "glow": [], "w": 0, "hover": None, "zone": None}
+    DECK = {"imgs": {}, "use": {}, "gen": 0, "glow": [], "w": 0, "hover": None, "zone": None}
     GLOWS = ((("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40)) if DK else
              (("#00b8d0", 0.22), ("#7a3cf0", 0.18), ("#ff2f8a", 0.12)))
 
@@ -11186,10 +11193,18 @@ def build_ui():
                 log_event("WARN", "No se pudo dibujar una tarjeta", sys.exc_info())
                 im = ""
             DECK["imgs"][key] = im
-            if len(DECK["imgs"]) > 80:                  # si se cambió mucho el tamaño, se tira lo viejo
-                for k_ in list(DECK["imgs"])[:40]:
-                    DECK["imgs"].pop(k_, None)
+        DECK["use"][key] = DECK["gen"]
         return im
+
+    def deck_img_trim():
+        """Después de redibujar todo: si se juntaron muchas imágenes (por cambiar el tamaño), se tiran solo las que
+        no se usaron en este dibujo. Nunca una que está a la vista (eso dejaba tarjetas en blanco)."""
+        if len(DECK["imgs"]) <= 120:
+            return
+        g_ = DECK["gen"]
+        for k_ in [k_ for k_, u_ in DECK["use"].items() if u_ < g_]:
+            DECK["imgs"].pop(k_, None)
+            DECK["use"].pop(k_, None)
 
     def face_img(w, h, color, hover, on=True):
         r_, m_ = px(16), px(12)
@@ -11330,6 +11345,8 @@ def build_ui():
                 for n_ in names:
                     if n_ in it:
                         deck.itemconfigure(it[n_], state="hidden")
+                        if deck.type(it[n_]) == "image":
+                            deck.itemconfigure(it[n_], image="")      # sin imágenes viejas colgadas
                 return
             if "pt" not in it:
                 it["pt"] = deck.create_text(0, 0, anchor="nw", font=F_DESCB, tags=(s._tag,))
@@ -11444,7 +11461,7 @@ def build_ui():
         return None, None
 
     def deck_hit2(x, y):
-        for (x0, y0, x1, y1), kind, data in DECK.get("hits", ()):
+        for (x0, y0, x1, y1), kind, data in list(DECK.get("foot_hits", ())) + list(DECK.get("hits", ())):
             if x0 <= x < x1 and y0 <= y < y1:
                 return kind, data, (x0, y0, x1, y1)
         return None, None, None
@@ -11454,10 +11471,13 @@ def build_ui():
     def deck_motion2(e):
         """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
-        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile") else None)
+        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot") else None)
         if key == HEAD["hover"]:
             return kind is not None
+        was_foot = isinstance(HEAD["hover"], tuple) and HEAD["hover"][0] == "foot"
         HEAD["hover"] = key
+        if kind == "foot" or was_foot:
+            foot_draw()
         if HOVT["job"]:
             root.after_cancel(HOVT["job"])
             HOVT["job"] = None
@@ -11481,16 +11501,21 @@ def build_ui():
             if kind == "tile" and key == ("tile", data[0]):
                 im_, m_ = tile_hover_img(x1 - x0, y1 - y0, data[2])
                 it = deck.create_image(x0 - m_, y0 - m_, anchor="nw", image=im_, tags=("hov",))
-                deck.tag_lower(it)
-                deck.tag_raise(it, data[1])
+                try:
+                    deck.tag_lower(it)
+                    deck.tag_raise(it, data[1])
+                except tk.TclError:
+                    deck.delete(it)
                 return
             if kind == "row" and key == ("row", data[0]):
                 it = deck.create_image(x0 + px(4), y0 + px(4), anchor="nw", tags=("hov",), image=pill_img(
                     x1 - x0 - px(8), y1 - y0 - px(8), mix_color(DK_FACE[0], CARD_FG, 0.06),
                     mix_color(DK_FACE[0], CARD_FG, 0.06)))
-                if DECK.get("rowpanel"):
+                try:
                     deck.tag_lower(it)
                     deck.tag_raise(it, DECK["rowpanel"])
+                except (tk.TclError, KeyError):
+                    deck.delete(it)
                 return
 
     def deck_motion(e=None):
@@ -11526,6 +11551,9 @@ def build_ui():
             return
         if kind == "tile":
             data[3]()
+            return
+        if kind == "foot":
+            data[1]()
             return
         if kind == "chip":
             if data[6] == "st" and data[7]:
@@ -11577,35 +11605,74 @@ def build_ui():
         return deck_img(("bar", w, h, col), lambda: photo_rgba(*card_rgba(w, h, h // 2, 0, col, col, col, bw=0.0)))
 
     def deck_bg(W, H=None):
-        """Luces difusas de fondo en dos imágenes chicas ampliadas que dependen solo del ancho: cian y violeta arriba,
-        rosa apoyada sobre el borde de abajo. Si cambia el alto (abrir los detalles técnicos, agrandar la ventana)
-        la rosa solo se corre: no se recalcula nada ni cambia el tamaño de las luces."""
-        z = 6
-        ht, hp = px(640), px(420)
-        if DECK.get("bg_w") != W:
-            DECK["bg_w"] = W
-            top_ = deck_img(("bgtop", W // z, ht // z), lambda: photo_rgba(*deck_bg_rgba(
-                max(4, W // z + 1), max(4, ht // z + 1),
-                [(0.04, 0.10, 0.34, 0.80, GLOWS[0][0], GLOWS[0][1]),
-                 (0.98, 0.03, 0.36, 0.80, GLOWS[1][0], GLOWS[1][1])], px(160) / z, (0, 0, 0, 1)), zoom=z))
-            bot_ = deck_img(("bgbot", W // z, hp // z), lambda: photo_rgba(*deck_bg_rgba(
-                max(4, W // z + 1), max(4, hp // z + 1),
-                [(0.5, 1.0, 0.42, 1.0, GLOWS[2][0], GLOWS[2][1])], 1, (0, 0, 0, 0)), zoom=z))
-            if not DECK["glow"]:
-                DECK["glow"].append(deck.create_image(0, 0, anchor="nw", tags=("glow",)))
-                DECK["glow"].append(deck.create_image(0, 0, anchor="sw", tags=("glow",)))
-            deck.itemconfigure(DECK["glow"][0], image=top_)
-            deck.itemconfigure(DECK["glow"][1], image=bot_)
+        """Luces difusas de fondo: tres imágenes de tamaño fijo (cian arriba a la izquierda, violeta arriba a la
+        derecha, rosa apoyada abajo) que se calculan una sola vez. Cambiar el tamaño de la ventana o abrir los
+        detalles solo las corre de lugar: no se recalcula nada."""
+        if not DECK["glow"]:
+            z = 8
+            specs = [(px(620), px(500), GLOWS[0]), (px(640), px(500), GLOWS[1]), (px(780), px(430), GLOWS[2])]
+            for rx_, ry_, (col_, a_) in specs:
+                w_, h_ = max(4, 2 * rx_ // z), max(4, 2 * ry_ // z)
+                im_ = deck_img(("glowimg", rx_, ry_, col_), lambda w_=w_, h_=h_, col_=col_, a_=a_: photo_rgba(
+                    *deck_bg_rgba(w_, h_, [(0.5, 0.5, 0.5, 0.5, col_, a_)], 1, (0, 0, 0, 0)), zoom=z))
+                DECK["glow"].append(deck.create_image(0, 0, anchor="center", image=im_, tags=("glow",)))
             deck.tag_lower("glow")
+        for k_ in [k_ for k_ in DECK["imgs"] if k_[0] == "glowimg"]:
+            DECK["use"][k_] = DECK["gen"]
+        DECK["bg_w"] = W
         glow_place()
 
     def glow_place():
-        """La luz rosa va pegada al borde de abajo de lo que se ve (arriba de la barra de botones)."""
-        if len(DECK["glow"]) > 1:
+        """Cian y violeta en las esquinas de arriba; la rosa pegada al borde de abajo de lo que se ve."""
+        if len(DECK["glow"]) > 2:
             try:
-                deck.coords(DECK["glow"][1], 0, int(deck.canvasy(0)) + deck.winfo_height())
+                W = DECK.get("bg_w") or deck.winfo_width()
+                deck.coords(DECK["glow"][0], px(40), px(50))
+                deck.coords(DECK["glow"][1], W - px(30), px(10))
+                deck.coords(DECK["glow"][2], W // 2, int(deck.canvasy(0)) + deck.winfo_height())
             except Exception:
                 pass
+        foot_draw()
+
+    # botones de abajo (opciones, reportar, detalles): dibujados sobre las luces, así la rosa llega hasta el borde
+    FOOT = {"items": None}
+
+    def foot_draw():
+        deck.delete("foot")
+        DECK["foot_hits"] = []
+        its = FOOT["items"]
+        if not its or ST.get("details"):                  # con los detalles abiertos van abajo de todo, en su barra
+            return
+        try:
+            vb = int(deck.canvasy(0)) + deck.winfo_height()
+        except Exception:
+            return
+        h_ = px(34)
+        y_ = vb - px(12) - h_
+        Wv = DECK.get("w") or deck.winfo_width()
+        xl, xr = px(12), Wv - px(12)
+        for side, text_fn, icon, fn in its:
+            t_ = text_fn()
+            w_ = px(14) + px(16) + px(8) + F_CHIP.measure(t_) + px(14)
+            x_ = xl if side == "l" else xr - w_
+            if side == "l":
+                xl += w_ + px(8)
+            else:
+                xr -= w_ + px(8)
+            hov = HEAD["hover"] == ("foot", t_)
+            fill = mix_color(PILL_FILL, CARD_FG, 0.10) if hov else PILL_FILL
+            line = mix_color(PILL_LINE, CARD_FG, 0.35) if hov else PILL_LINE
+            deck.create_image(x_, y_, anchor="nw", tags=("foot",), image=pill_img(w_, h_, fill, line, 0.85))
+            deck.create_image(x_ + px(14) + px(8), y_ + h_ // 2, image=I(icon, 16, CARD_FG if hov else UI_MUT),
+                              tags=("foot",))
+            deck.create_text(x_ + px(14) + px(16) + px(8), y_ + h_ // 2, anchor="w", text=t_, font=F_CHIP,
+                             fill=CARD_FG, tags=("foot",))
+            DECK["foot_hits"].append(((x_, y_, x_ + w_, y_ + h_), "foot", (t_, fn)))
+        deck.tag_raise("foot")
+
+    def foot_set(items):
+        FOOT["items"] = items
+        foot_draw()
 
     class HoverAnchor:
         """Lo que necesita la tarjetita de detalle (o un menú) para ubicarse debajo de algo dibujado en el lienzo."""
@@ -11810,6 +11877,7 @@ def build_ui():
         if W < 100:
             W = root.winfo_width() if root.winfo_width() > 1 else px(1000)
         DECK["w"] = W
+        DECK["gen"] += 1
         X0 = px(16)                                   # margen a los costados (las luces llegan hasta el borde)
         W_full, W = W, W - 2 * X0
         deck.delete("dyn")
@@ -11901,7 +11969,10 @@ def build_ui():
             for j, c_ in enumerate(row_):
                 x_ = X0 + j * (cw + gap_c)
                 c_._box = (x_, y, x_ + cw, y + rh)
-                c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
+                try:
+                    c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
+                except Exception:                     # una tarjeta con problema no rompe el resto de la ventana
+                    log_event("WARN", "No se pudo dibujar la tarjeta " + c_._base_text, sys.exc_info())
             y += rh + gap_c
         y += px(4)
         # resultado del último informe (tarjeta con el veredicto)
@@ -11972,10 +12043,11 @@ def build_ui():
                 deck.create_text(px(22), y, anchor="nw", text=nt_, font=F_ROW, fill=UI_MUT, width=W - px(30),
                                  tags=("dyn",))
                 y += F_ROW.metrics("linespace") * (1 + F_ROW.measure(nt_) // max(1, W - px(30))) + px(4)
-        H = y + px(16)
+        H = y + px(16) + px(52)                         # lugar para los botones de abajo
+        DECK["Hc"] = H
         deck.move("dyn", X0, 0)
         hits = [((b_[0] + X0, b_[1], b_[2] + X0, b_[3]), k_, d_) for b_, k_, d_ in hits]
-        deck.configure(height=H)
+        deck.configure(height=min(H, px(260)) if ST.get("details") else H)
         try:
             vis_ = max(H, deck.winfo_height())
         except Exception:
@@ -11989,6 +12061,7 @@ def build_ui():
         except Exception:
             ch_ = H
         deck_bg(W_full, ch_)
+        deck_img_trim()
 
     DECK_RS = {"job": None, "size": None}
 
@@ -12075,6 +12148,8 @@ def build_ui():
         for k_ in ("0", "1", "2"):
             if n_ + k_ in it:
                 deck.itemconfigure(it[n_ + k_], state="hidden")
+                if k_ != "1":
+                    deck.itemconfigure(it[n_ + k_], image="")
 
     def pc_anim_start():
         if PGC["anim"] is None:
@@ -12671,8 +12746,14 @@ def build_ui():
         else:
             txt_frame.grid_remove()
         root.rowconfigure(6, weight=1 if on else 0)
-        root.rowconfigure(3, weight=0 if on else 1)
+        root.rowconfigure(3, weight=1)
         det_btn.configure(text="Ocultar detalles" if on else "Detalles técnicos")
+        if DECK.get("H"):
+            deck.configure(height=min(DECK["H"], px(260)) if on else DECK["H"])
+        if FOOT["items"]:
+            for w__ in (adv_toggle, bot_r):
+                w__.grid() if on else w__.grid_remove()
+            foot_draw()
     det_btn.configure(command=lambda: details_show())
     details_show(ST.get("details", False))
 
@@ -13525,6 +13606,12 @@ def build_ui():
             adv.geometry("%dx%d" % (adv.winfo_width(), ht))
     adv.protocol("WM_DELETE_WINDOW", close_adv)
     adv_toggle.configure(command=open_adv)
+    if not ST.get("details"):
+        adv_toggle.grid_remove()
+        bot_r.grid_remove()
+    foot_set([("l", lambda: adv_toggle.cget("text"), "settings", adv_toggle.invoke),
+              ("r", lambda: det_btn.cget("text"), "file-text", det_btn.invoke),
+              ("r", lambda: rep_btn.cget("text"), "bug", rep_btn.invoke)])
 
     # ---- PC Manager: ventana aparte, creada la primera vez que se abre; solo lee datos al abrir o al tocar Actualizar
     PCM = {"win": None, "prev": None, "reading": False, "w": {}, "cols": None, "job": None}
