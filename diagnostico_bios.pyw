@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.56.2 Sin el parpadeo rápido al activar el modo juego o probar la red (la pantalla se refrescaba con la ventana
+         a medio dibujar). La placa de video tiene su ícono: con 3 ventiladores (gama alta), 2 (media) o chip
+         (integrada), según el modelo.
   1.56.1 Arreglado: al medir un juego la ventana podía quedar a medio dibujar (se tiraban imágenes que todavía
          estaban a la vista). Los botones de abajo ahora van sobre las luces, así la rosa llega hasta el borde. Con
          los detalles técnicos abiertos, el registro se ve aunque la ventana sea chica. Las luces se calculan una sola
@@ -381,7 +384,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.56.1"
+VERSION = "1.56.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -397,6 +400,10 @@ THEMES = ("Oscuro", "Claro")
 DARK = {"bg": "#14161c", "surf": "#1c2030", "surf2": "#262b3d", "fg": "#e6e8ee", "muted": "#8a90a0",
         "border": "#3a4256", "head": "#0e1015", "neon": "#00e5ff", "text_bg": "#0e1015", "text_fg": "#c4cbdb",
         "trough": "#232838", "disabled": "#5a6070", "warn_bg": "#3a2c00", "warn_fg": "#ffcc66"}
+# tono "suave" (vista previa): texto menos blanco y luces que no se reflejan en las tarjetas
+SOFT = os.environ.get("DIAG_SOFT") == "1"
+if SOFT:
+    DARK["fg"] = "#d3d8e2"
 CARD_COLORS_DARK = ("#00e5ff", "#39ff88", "#2ee6c8", "#ffb000", "#b26bff", "#ff4fa3")
 # etiquetas del equipo en modo oscuro: fondo oscuro teñido + texto claro del color de la marca
 BADGE_DARK = {"#c62828": ("#3a0d14", "#ff6b7d"), "#4e8a00": ("#16300a", "#8fe05a"),
@@ -7263,7 +7270,9 @@ def pcm_collect():
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-ICON_MASKS = {   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
+ICON_MASKS = {
+    "gpu-2fan": "eNrtV01oVFcUPvdn3hiymJkoiBbdCW6kGodGajSZmQRxU7BWuhTTZt3ELlpIqxODO2FcipTQxpWguA2JQSsq1UWxpdUWodBFS5ImkxrFOO/de0/PfTPGybz7IBPBguTbve+d79xzzzvn3PsA1rGO/x+sSaxUC970epLVrQ2QSqczq0c6Q7KXa5K67/psuSnM3yumag4Y2ziOa8Dv71UdcD6JFeU3CeXjzGZGDgScQH8t6/v4HYmBs1tGGTV2ergY4szI8FdDQ8WRkWIdImRpwWjzZKNNffofDMhVk+jDQOsuEAwyCxTKkGiRhCTAwdKdhaeLP1462grJhIwhk7ITlcJCqC+TfhgkOZXQPrG8v18+pr3FkALyVp9f1hetXkDfIvqqallBLNntxZC5qF5Av7XQ988Xz04togrwIhNO0qkX0GtfX94V5uedEcQXRDtJ4dAn2KZp7eOgbQ0pqTAOlXUF3/dmI6TpAi+qb4HT5LsEkjPJJWMefET6q186yBtMRvUi+diYh+JVW3rwLernZYWNZBDshKge9lCgnwMtkj51/VSaMcGyWiPVViPp42cu/SfkuJ0Jzm03jnPOWOufqI2Jkjjm0lNuyxn6jPvQNtc+O5OmUBkHid+79GcQ51MrTSetPkriTZd+ANXSDpoGL0MF5v1q44+SeM2l76QyO85epYrzHb5BVBEywCGHnqenDU6FbVRFAopkQ5XfSPpmv0O/Ab6hAE5QHYalQpa7/g3M3VF62Ug+Sjjq12M7abFn5FoKIahWt/yMS3hss46SxyHp7J8BCsAf8KqRHv6LKveKgMEoyUVM/16kveGj0of5Q8W7ttPuZ6jSHSRz6mkaX7AGtfGq8XaGho2LjPZ/OL/I7acz1sonO6yUEvaAcJKR+fW1TFKCRAK2fvHDU7J+8VvpXRA2aU7SE13L+jY7f8/VjWZvd3ZvqnFeN5KHMVDYQ4Ew+YDOj/n+fCFnUejNd2az2f3dvdVnJ5kvHPmJzo/n22kvEobXdn4pvMltfnjqD8qrqkHHQdWDngJj9oYHMIfs34g1Cx23mlb1HsLB1F+7AHDYOjrXbPTPJjrs6VtzAG0Hw7zkPlhE47A2eDLXk6vHNliWhzVSg5x36jV2RC5QK65cLKwUKTaVY/QFqpl6OC9sYTG69bm6cOMvda+vn9OuEgh09+r0bZWY79WzGj3l/0DOjQywN3IPFzFg678obyX+A7ZrNpY=",
+    "gpu-3fan": "eNrtV81LVFEUP/e9N6NC4cxoKH24DNqWaAtL54MyA8FdrVLDP8AKCioc0WVk0EYQpIKWLXRhH2plRFGrAje2KEgrSh0/CHPee/eezps3jm8+3nWeQUH4Yz74zb2/c+8759xz7gDsYAf/HswjstWq4nk9jTnWBigPBILFIxAk2caapO6c+JHwhMU38fK0AcYqHuE2MFNnG1CUcUyaukeYOn6vYmRAhQ7Ut7O+jndJDAp7IUxh3uvpjXvAwJLgYqXCcn1gHg0y5RGdaHDeCCqD4BJt5apapmk+f2lZWanfp6Xhzku0BjRNjKb0CdL3gkaOTMdTtb8lXIWIpY9k9HHQaNa+tp6e9kOWTyH14cpVCOfqS+HggxXLr8arZkjFRcJ9eXoGnSsoKJCGiTgAirYFz9l/P5xHTCIuJ9AaGARol/EhiGXrr1T/4jpOtFVXNgyjSGJr1ZqUNx/O1ncPkfVrtn9bkiafeUw/yngLik29gYOfBT4DODk6eoJBP9IzGjJuiJsGbuo5TutCnGZRy79hpXpJCMppKZ9OOvQC6bW8Bx6K9XUxBmwKza04GeLZ+kRoYxzGrflynqOfNYVRxyKp/bFds8gFl3Ix53x+E+/PC7wDLDYyElPgnO0vCSfifH4dL4+hzlvs+NR84+bCB2FIOF8464yfjhdrSZ/sqwEIdHyhVLh0VM67c/KnD26jLnB16umclaev/XBLxt9CU+75YYM0QIGwsvxliGkg45UQzT2/fjjzyS6Mq3Ef9QRFyvPPv6bA7taBycnhjv2plgIynnf+rfqlZrqh3dokPK9+XddKVFXzl/h89FbTcOd+tTGjD1n194bX+n3KKkQx2hPT3tHZWuyKRMNFIxJte0/9Y62GnKJB7/b6l4nPrYrOlPKPlFtmGtwNphPEDCGOpBqwArVf6TDaM7jbatx0WuA0z+hKXwAU2Du84HX3P5/UZwJKZkLHU34Jt65axSQPAi+EY1kuPODIh0yHA9AWC+o51uddoLKuXMxOELUy4aKPUs44UfDCtlEMC+jDju26X+r+XL/AC6WAwZuK04eSLvGKFaMn/x9zSfkgsL9yD1ddwHb+ovyX+A22GnMu",   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
     "mail": ("eNrtlj9OwzAUxo2aIQqUvT0Bfw7QLKTtCQBV4SSo4gi0cAF2GEiRChJqBSp7Ya6SpeUAIFF20prYarCd2M2zWDLk2/zyfu99dpzo"
         "IVSoUC5Urbsg1asSeKP1tsRALV+PkvjmHdZSzxJw4wlralji+TOsrTaHb3/r8/My409o5HkH9p52RzTdZZEBWf80oC+6EZL8RxZ4"
         "pwXDjgmhzQ7F8YyFJqs9+bVsvOavkics1o8PJdNC3DxSn0U9dqxTB9Q8kifl8eLKUjY/D7GaD8IMC3/NFzMZ77HnMgus+dTxpLyQ"
@@ -7658,6 +7667,26 @@ def icon_png(name, size, color, pad=0):
             o = (y * w + x) * 4
             px_[o:o + 4] = bytes((r, g, b, a[y * size + x]))
     return _png_rgba(w, size, bytes(px_))
+
+
+def gpu_icon(name):
+    """Ícono de la placa de video según el modelo: integrada (chip), gama media (2 ventiladores) o alta (3).
+    Es una aproximación por el número de modelo: la mayoría de las placas de esa gama traen esos ventiladores."""
+    t = (name or "").upper()
+    if re.search(r"\b(UHD|IRIS|VEGA|RADEON\(TM\) GRAPHICS|RADEON GRAPHICS|780M|760M|680M|660M)\b", t) or \
+            t.strip() in ("RADEON", "AMD RADEON"):
+        return "cpu"
+    m = re.search(r"\b(?:RTX|GTX)\s*(\d{2})(\d{2})", t)
+    if m:
+        return "gpu-3fan" if int(m.group(2)) >= 70 else "gpu-2fan"
+    m = re.search(r"\bRX\s*(\d)(\d)(\d)(\d)", t)
+    if m:                                         # RX 7800 → gama 8; RX 9070 (RDNA 4) → gama 7
+        tier = int(m.group(2)) or int(m.group(3))
+        return "gpu-3fan" if tier >= 7 else "gpu-2fan"
+    m = re.search(r"\bARC\s*[AB](\d)(\d)0", t)
+    if m:
+        return "gpu-2fan"
+    return "gpu-2fan"
 
 
 def icon(name, size, color, pad=0):
@@ -11006,7 +11035,7 @@ def build_ui():
         if t_.endswith("RAM"):
             return "stack-2"
         if re.search(r"\b(RX|RTX|GTX|GT|Arc|Radeon|GeForce|Iris|UHD|Vega)\b", t_, re.I):
-            return "device-gamepad-2"
+            return gpu_icon(t_)
         return "cpu"
     HW_BADGES = hw_badges()
     HW_CHIPS = [tk.Label(bfr, text=t_, bg=CHIP_BG, fg=CHIP_FG, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
@@ -11019,7 +11048,9 @@ def build_ui():
     HWT = {"win": None, "after": None, "det": None, "det_si": None}
 
     def hw_kind(t_):
-        return {"stack-2": "ram", "device-gamepad-2": "gpu"}.get(hw_icon(t_), "cpu")
+        if t_.endswith("RAM"):
+            return "ram"
+        return "gpu" if re.search(r"\b(RX|RTX|GTX|GT|Arc|Radeon|GeForce|Iris|UHD|Vega)\b", t_, re.I) else "cpu"
 
     def hw_tip_hide(e=None):
         if HWT["after"]:
@@ -11181,7 +11212,8 @@ def build_ui():
     PGC = {"card": None, "next": None, "done": None, "anim": None, "hide": None}
     DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#ffffff", "#f6f8fb", "#d5dae2"))
     DECK = {"imgs": {}, "use": {}, "gen": 0, "glow": [], "w": 0, "hover": None, "zone": None}
-    GLOWS = ((("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40)) if DK else
+    GLOWS = (((("#00c2d4", 0.40), ("#7a3cf0", 0.40), ("#ff2f8a", 0.28)) if SOFT else
+              (("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40))) if DK else
              (("#00b8d0", 0.22), ("#7a3cf0", 0.18), ("#ff2f8a", 0.12)))
 
     def deck_img(key, make):
@@ -11215,7 +11247,7 @@ def build_ui():
             return photo_rgba(*card_rgba(w, h, r_, m_, top, bot, color if hover else line,
                                          line=color if on else line, line_h=max(2, px(3)),
                                          glow=color if hover else None, glow_a=0.45 if DK else 0.30,
-                                         face_a=0.80 if DK else 0.92, bw=max(1.0, px(1.2))))
+                                         face_a=(0.93 if SOFT else 0.80) if DK else 0.92, bw=max(1.0, px(1.2))))
         return deck_img(("face", w, h, color, hover, on), make)
 
     def icobox_img(color, on=True):
@@ -11599,7 +11631,7 @@ def build_ui():
     def panel_img(w, h):
         top, bot, line = DK_FACE
         return deck_img(("panel", w, h), lambda: photo_rgba(*card_rgba(
-            w, h, px(14), 0, top, bot, line, face_a=0.82 if DK else 0.94, bw=max(1.0, px(1.0)))))
+            w, h, px(14), 0, top, bot, line, face_a=(0.94 if SOFT else 0.82) if DK else 0.94, bw=max(1.0, px(1.0)))))
 
     def bar_img(w, h, col):
         return deck_img(("bar", w, h, col), lambda: photo_rgba(*card_rgba(w, h, h // 2, 0, col, col, col, bw=0.0)))
@@ -11740,7 +11772,7 @@ def build_ui():
     def draw_chip(x, y, ch, hover=False, tag="dyn"):
         t_, ic_, icc_, fill, line, fg_, kind, data = ch
         h_ = px(28)
-        isz = px(13) if ic_ else 0
+        isz = (px(17) if ic_.startswith("gpu-") else px(13)) if ic_ else 0
         w_ = px(12) + (isz + px(6) if ic_ else 0) + F_CHIP.measure(t_) + px(12)
         if hover and kind == "hw":
             col_ = data if data != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")
@@ -11750,13 +11782,15 @@ def build_ui():
         deck.create_image(x, y, anchor="nw", image=pill_img(w_, h_, fill, line), tags=(tag,))
         tx = x + px(12)
         if ic_:
-            deck.create_image(tx + isz // 2, y + h_ // 2, image=I(ic_, 13, icc_), tags=(tag,))
+            deck.create_image(tx + isz // 2, y + h_ // 2, image=I(ic_, 17 if ic_.startswith("gpu-") else 13, icc_),
+                              tags=(tag,))
             tx += isz + px(6)
         deck.create_text(tx, y + h_ // 2, anchor="w", text=t_, font=F_CHIP, fill=fg_, tags=(tag,))
         return w_, h_
 
     def chip_w(ch):
-        return px(12) + (px(13) + px(6) if ch[1] else 0) + F_CHIP.measure(ch[0]) + px(12)
+        isz = (px(17) if ch[1].startswith("gpu-") else px(13)) if ch[1] else 0
+        return px(12) + (isz + px(6) if ch[1] else 0) + F_CHIP.measure(ch[0]) + px(12)
 
     def tiles_data():
         """Estado al instante para la fila de arriba (lecturas instantáneas de Windows; nada corre de fondo)."""
@@ -11809,7 +11843,8 @@ def build_ui():
             top, bot, line = DK_FACE
             top = mix_color(top, col, 0.05 if DK else 0.03)
             return photo_rgba(*card_rgba(w, h, px(14), 0, top, bot, mix_color(line, col, 0.25), line=col,
-                                         line_h=max(2, px(3)), face_a=0.82 if DK else 0.94, bw=max(1.0, px(1.0))))
+                                         line_h=max(2, px(3)), face_a=(0.94 if SOFT else 0.82) if DK else 0.94,
+                                         bw=max(1.0, px(1.0))))
         return deck_img(("tile", w, h, col), make)
 
     def draw_tile(x, y, w_, h_, label, val, sub, frac, col, word="", icon=None):
@@ -11880,6 +11915,14 @@ def build_ui():
         DECK["gen"] += 1
         X0 = px(16)                                   # margen a los costados (las luces llegan hasta el borde)
         W_full, W = W, W - 2 * X0
+        # medidas de lo que va embebido ANTES de borrar: update_idletasks redibuja la pantalla, y si se llama con
+        # el lienzo a medio armar se ve un parpadeo (pasaba al activar el modo juego o probar la red)
+        try:
+            alerts_fr.update_idletasks()
+            ah = alerts_fr.winfo_reqheight() if any(w__.winfo_manager() for w__ in alerts_fr.winfo_children()) else 0
+        except Exception:
+            ah = 0
+        rh_ = res_fr.winfo_reqheight() if DECK["res"] else 0
         deck.delete("dyn")
         deck.delete("hov")
         hits = []
@@ -11921,11 +11964,6 @@ def build_ui():
                                        width=W - px(4), tags=("dyn",))
         y += F_ROW.metrics("linespace") + px(10)
         # avisos (administrador, monitor, driver): van en su recuadro, solo si hay
-        try:
-            alerts_fr.update_idletasks()
-            ah = alerts_fr.winfo_reqheight() if any(w__.winfo_manager() for w__ in alerts_fr.winfo_children()) else 0
-        except Exception:
-            ah = 0
         if "alerts" not in DECK:
             DECK["alerts"] = deck.create_window(0, 0, anchor="nw", window=alerts_fr)
         if ah > 2:
@@ -11979,8 +12017,6 @@ def build_ui():
         if "resw" not in DECK:
             DECK["resw"] = deck.create_window(0, 0, anchor="nw", window=res_fr)
         if DECK["res"]:
-            res_fr.update_idletasks()
-            rh_ = res_fr.winfo_reqheight()
             deck.coords(DECK["resw"], X0, y)
             deck.itemconfigure(DECK["resw"], width=W, height=rh_, state="normal")
             y += rh_ + px(14)
@@ -12047,12 +12083,16 @@ def build_ui():
         DECK["Hc"] = H
         deck.move("dyn", X0, 0)
         hits = [((b_[0] + X0, b_[1], b_[2] + X0, b_[3]), k_, d_) for b_, k_, d_ in hits]
-        deck.configure(height=min(H, px(260)) if ST.get("details") else H)
+        want_h = min(H, px(260)) if ST.get("details") else H
+        if int(deck.cget("height")) != want_h:          # cambiar el alto reacomoda la ventana: solo si hace falta
+            deck.configure(height=want_h)
         try:
             vis_ = max(H, deck.winfo_height())
         except Exception:
             vis_ = H
-        deck.configure(scrollregion=(0, 0, W_full, vis_))
+        sr_ = "0 0 %d %d" % (W_full, vis_)
+        if deck.cget("scrollregion") != sr_:
+            deck.configure(scrollregion=(0, 0, W_full, vis_))
         DECK["hits"] = hits
         DECK["H"] = H
         hover_draw()
