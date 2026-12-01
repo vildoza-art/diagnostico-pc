@@ -72,11 +72,17 @@ def go():
         hits = list(root._deck_hits())
         chip = next(b for b, k, d in hits if k == "chip")
         row = next(b for b, k, d in hits if k == "row")
-        for b in (chip, row, chip, row):
+        tile = next(b for b, k, d in hits if k == "tile")
+        for b in (chip, row, tile, chip, row, tile):
             deckw.event_generate("<Motion>", x=(b[0] + b[2]) // 2, y=(b[1] + b[3]) // 2); root.update()
             assert min(deckw.find_withtag("dyn")) == first, "se redibujó todo"
             assert deckw.find_withtag("hov"), "sin resaltado"
+        shot("tilehover")
+        deckw.event_generate("<Motion>", x=(row[0] + row[2]) // 2, y=(row[1] + row[3]) // 2); root.update()
         shot("rowhover")
+        btn = find(root, "Detalles técnicos")
+        if btn is not None:
+            btn.invoke(); root.update(); shot("det"); btn2 = find(root, "Ocultar detalles") or btn; btn2.invoke(); root.update()
         deckw.event_generate("<Motion>", x=chip[0] + 3, y=chip[1] + 5); root.update(); shot("chiphover")
         deckw.event_generate("<Leave>"); root.update()
         assert not deckw.find_withtag("hov")

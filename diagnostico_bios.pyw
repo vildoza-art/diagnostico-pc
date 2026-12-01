@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.55.2 Los 4 cuadros de estado se pueden tocar (RAM y disco abren PC Manager, Red prueba la red, Último juego abre
+         su informe) y brillan al pasar el mouse. La luz rosa queda apoyada sobre la barra de abajo. Abrir o cerrar los
+         detalles técnicos ya no recalcula ni encoge las luces: solo se corre la rosa (más liviano).
   1.55.1 Ventana principal: pasar el mouse por los chips (CPU, placa, RAM) o por las últimas partidas ya no hace
          titilar la ventana (solo se redibuja el resaltado, no todo); la luz rosa queda centrada y se apaga suave;
          los cuadros de estado tienen línea de color, ícono y estado (Bien / Alta / Poco espacio) como el panel chico.
@@ -371,7 +374,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.55.1"
+VERSION = "1.55.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -11356,7 +11359,7 @@ def build_ui():
     def deck_motion2(e):
         """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
-        key = data[0] if kind == "chip" else (("row", data[0]) if kind == "row" else None)
+        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile") else None)
         if key == HEAD["hover"]:
             return kind is not None
         HEAD["hover"] = key
@@ -11379,6 +11382,12 @@ def build_ui():
         for (x0, y0, x1, y1), kind, data in DECK.get("hits", ()):
             if kind == "chip" and data[0] == key:
                 draw_chip(x0, y0, data, hover=True, tag="hov")
+                return
+            if kind == "tile" and key == ("tile", data[0]):
+                im_, m_ = tile_hover_img(x1 - x0, y1 - y0, data[2])
+                it = deck.create_image(x0 - m_, y0 - m_, anchor="nw", image=im_, tags=("hov",))
+                deck.tag_lower(it)
+                deck.tag_raise(it, data[1])
                 return
             if kind == "row" and key == ("row", data[0]):
                 it = deck.create_image(x0 + px(4), y0 + px(4), anchor="nw", tags=("hov",), image=pill_img(
@@ -11419,6 +11428,9 @@ def build_ui():
         kind, data, _b = deck_hit2(ex, ey)
         if kind == "row":
             open_report(data[1])
+            return
+        if kind == "tile":
+            data[3]()
             return
         if kind == "chip":
             if data[6] == "st" and data[7]:
@@ -11465,18 +11477,36 @@ def build_ui():
     def bar_img(w, h, col):
         return deck_img(("bar", w, h, col), lambda: photo_rgba(*card_rgba(w, h, h // 2, 0, col, col, col, bw=0.0)))
 
-    def deck_bg(W, H):
-        """Luces difusas de fondo (cian arriba a la izquierda, violeta arriba a la derecha, rosa abajo), en una sola
-        imagen chica ampliada; se rehace solo si cambia el tamaño del lienzo."""
+    def deck_bg(W, H=None):
+        """Luces difusas de fondo en dos imágenes chicas ampliadas que dependen solo del ancho: cian y violeta arriba,
+        rosa apoyada sobre el borde de abajo. Si cambia el alto (abrir los detalles técnicos, agrandar la ventana)
+        la rosa solo se corre: no se recalcula nada ni cambia el tamaño de las luces."""
         z = 6
-        im = deck_img(("deckbg", W // z, H // z), lambda: photo_rgba(*deck_bg_rgba(
-            max(4, W // z + 1), max(4, H // z + 1),
-            [(0.04, 0.06, 0.34, 0.55, GLOWS[0][0], GLOWS[0][1]), (0.98, 0.02, 0.36, 0.55, GLOWS[1][0], GLOWS[1][1]),
-             (0.5, 0.86, 0.40, 0.30, GLOWS[2][0], GLOWS[2][1])], px(60) / z, (0, 0, 0, 1)), zoom=z))
-        if not DECK["glow"]:
-            DECK["glow"].append(deck.create_image(0, 0, anchor="nw", tags=("glow",)))
-        deck.itemconfigure(DECK["glow"][0], image=im)
-        deck.tag_lower("glow")
+        ht, hp = px(640), px(420)
+        if DECK.get("bg_w") != W:
+            DECK["bg_w"] = W
+            top_ = deck_img(("bgtop", W // z, ht // z), lambda: photo_rgba(*deck_bg_rgba(
+                max(4, W // z + 1), max(4, ht // z + 1),
+                [(0.04, 0.10, 0.34, 0.80, GLOWS[0][0], GLOWS[0][1]),
+                 (0.98, 0.03, 0.36, 0.80, GLOWS[1][0], GLOWS[1][1])], px(160) / z, (0, 0, 0, 1)), zoom=z))
+            bot_ = deck_img(("bgbot", W // z, hp // z), lambda: photo_rgba(*deck_bg_rgba(
+                max(4, W // z + 1), max(4, hp // z + 1),
+                [(0.5, 1.0, 0.42, 1.0, GLOWS[2][0], GLOWS[2][1])], 1, (0, 0, 0, 0)), zoom=z))
+            if not DECK["glow"]:
+                DECK["glow"].append(deck.create_image(0, 0, anchor="nw", tags=("glow",)))
+                DECK["glow"].append(deck.create_image(0, 0, anchor="sw", tags=("glow",)))
+            deck.itemconfigure(DECK["glow"][0], image=top_)
+            deck.itemconfigure(DECK["glow"][1], image=bot_)
+            deck.tag_lower("glow")
+        glow_place()
+
+    def glow_place():
+        """La luz rosa va pegada al borde de abajo de lo que se ve (arriba de la barra de botones)."""
+        if len(DECK["glow"]) > 1:
+            try:
+                deck.coords(DECK["glow"][1], 0, int(deck.canvasy(0)) + deck.winfo_height())
+            except Exception:
+                pass
 
     class HoverAnchor:
         """Lo que necesita la tarjetita de detalle (o un menú) para ubicarse debajo de algo dibujado en el lienzo."""
@@ -11619,8 +11649,8 @@ def build_ui():
     def draw_tile(x, y, w_, h_, label, val, sub, frac, col, word="", icon=None):
         """Cuadro de estado: línea de color arriba y ícono según cómo está (como en el panel chico)."""
         acc = col or (ICO if DK else UI_ACCENT)
-        deck.create_image(x, y, anchor="nw", image=tile_img(w_, h_, col or (PILL_LINE if DK else "#d5dae2")),
-                          tags=("dyn",))
+        base_ = deck.create_image(x, y, anchor="nw", image=tile_img(w_, h_, col or (PILL_LINE if DK else "#d5dae2")),
+                                  tags=("dyn",))
         p_ = px(16)
         if icon and F_ROWB.measure(val) > w_ - 2 * p_ - px(42):
             icon = None                                   # texto largo en un cuadro angosto: primero el texto
@@ -11644,6 +11674,23 @@ def build_ui():
             sx += F_PILL.measure(wt) + px(8)
         if sub:
             deck.create_text(sx, sy, anchor="nw", text=sub, font=F_TLBL, fill=UI_MUT, tags=("dyn",))
+        return base_
+
+    def tile_hover_img(w, h, col):
+        m_ = px(12)
+        def make():
+            top, bot, line = DK_FACE
+            top = mix_color(top, col, 0.10 if DK else 0.06)
+            return photo_rgba(*card_rgba(w, h, px(14), m_, top, bot, col, line=col, line_h=max(2, px(3)), glow=col,
+                                         glow_a=0.45 if DK else 0.30, face_a=0.86 if DK else 0.96,
+                                         bw=max(1.0, px(1.2))))
+        return deck_img(("tileh", w, h, col), make), m_
+
+    def card_go(name):
+        for c_ in cards:
+            if c_._base_text == name and c_._state == "normal":
+                c_.invoke()
+                return
         if frac is not None:
             bw_, bh_ = w_ - 2 * p_, max(4, px(6))
             deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(bw_, bh_, PILL_LINE if DK else
@@ -11732,10 +11779,16 @@ def build_ui():
         tg = px(12)
         tw_ = (W - tg * (cols_t - 1)) // cols_t
         th_ = px(98)
+        acts = [lambda: card_go("PC Manager"), lambda: card_go("PC Manager"), lambda: card_go("Probar la red"),
+                (lambda d_=(LAST.get("rows") or [{}])[0].get("dir"): open_report(d_)) if (
+                    LAST.get("rows") and LAST["rows"][0].get("has_rep")) else None]
         for i_, (lb_, v_, sb_, fr_, co_, wd_, ic_) in enumerate(tl):
             x_ = (i_ % cols_t) * (tw_ + tg)
             y_ = y + (i_ // cols_t) * (th_ + tg)
-            draw_tile(x_, y_, tw_, th_, lb_, v_, sb_, fr_, co_, wd_, ic_)
+            base_ = draw_tile(x_, y_, tw_, th_, lb_, v_, sb_, fr_, co_, wd_, ic_)
+            if acts[i_]:
+                hits.append(((x_, y_, x_ + tw_, y_ + th_), "tile", (i_, base_, co_ or (ICO if DK else UI_ACCENT),
+                                                                     acts[i_])))
         y += ((len(tl) + cols_t - 1) // cols_t) * (th_ + tg) + px(4)
         # tarjetas de acción (3 por fila, 2 o 1 si la ventana es angosta)
         n_ = len(cards)
@@ -11847,8 +11900,8 @@ def build_ui():
         DECK_RS["size"] = sz_
         if DECK_RS["job"]:
             deck.after_cancel(DECK_RS["job"])
-        DECK_RS["job"] = deck.after(80, lambda: (DECK_RS.update(job=None), deck_bg(DECK["w"] or e.width,
-                                                                               max(e.height, DECK.get("H", 0)))))
+        glow_place()                                      # el alto solo corre la luz rosa (instantáneo)
+        DECK_RS["job"] = deck.after(80, lambda: (DECK_RS.update(job=None), deck_bg(DECK["w"] or e.width)))
     deck.bind("<Configure>", deck_on_configure, add="+")
 
     def deck_wheel(e):
@@ -11858,6 +11911,7 @@ def build_ui():
                 return
             step = -1 if (getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0) else 1
             deck.yview_scroll(step * 3, "units")
+            glow_place()
         except Exception:
             pass
     deck.configure(yscrollincrement=px(20))
