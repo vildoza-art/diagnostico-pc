@@ -65,6 +65,20 @@ def shot(name):
 def go():
     print("go", flush=True)
     card = findcard(root, "Probar la red")
+    if mode == "indet":
+        ps, pset, pd = root._prog
+        stop = []
+        ps("Revisando la PC — 00:12", det=False, cancel=lambda: stop.append(1), detail="Leyendo eventos de Windows")
+        root.after(700, lambda: shot("a"))
+        root.after(1100, lambda: shot("b"))
+        def fin():
+            pd("ok", "Chequeo terminado", "Todo bien")
+            shot("done")
+            ps("Test de memoria RAM — 0 %", det=True, cancel=lambda: 0)
+            pset(pct=37, title="Test de memoria RAM — 37 %")
+            shot("ram"); root.destroy()
+        root.after(1600, fin)
+        return
     if mode == "hover":
         deckw = [w for w in root.winfo_children() if w.winfo_class() == "Canvas"][0]
         root.update()

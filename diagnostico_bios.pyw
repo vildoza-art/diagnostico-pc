@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.56.0 Sin la barra de progreso de abajo: cada tarjeta muestra su propia carga adentro (qué está haciendo, el
+         detalle, una barra fina con el porcentaje o el reloj al costado y, si no hay porcentaje, un tramo de luz que
+         va y viene). La cruz de la tarjeta cancela. Al terminar queda unos segundos con ✓ o el aviso y vuelve sola.
   1.55.2 Los 4 cuadros de estado se pueden tocar (RAM y disco abren PC Manager, Red prueba la red, Último juego abre
          su informe) y brillan al pasar el mouse. La luz rosa queda apoyada sobre la barra de abajo. Abrir o cerrar los
          detalles técnicos ya no recalcula ni encoge las luces: solo se corre la rosa (más liviano).
@@ -374,7 +377,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.55.2"
+VERSION = "1.56.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -11166,6 +11169,9 @@ def build_ui():
     from tkinter import font as tkfont
     F_TITLE = tkfont.Font(root=root, family=base_font, size=11, weight="bold")
     F_DESC = tkfont.Font(root=root, family=base_font, size=9)
+    F_DESCB = tkfont.Font(root=root, family=base_font, size=9, weight="bold")
+    # progreso dentro de la tarjeta que lo lanzó (en vez de una barra abajo de la ventana)
+    PGC = {"card": None, "next": None, "done": None, "anim": None, "hide": None}
     DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#ffffff", "#f6f8fb", "#d5dae2"))
     DECK = {"imgs": {}, "glow": [], "w": 0, "hover": None, "zone": None}
     GLOWS = ((("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40)) if DK else
@@ -11249,14 +11255,24 @@ def build_ui():
             s._items = {}
 
         def _more_shown(s):
-            return s._more is not None and s._state == "normal" and s._text == s._base_text
+            return (s._more is not None and s._state == "normal" and s._text == s._base_text
+                    and PGC["card"] is not s)
+
+        def _prog(s):
+            """'run' (tarea en curso), 'done' (terminó, se ve unos segundos) o None."""
+            if PGC["card"] is not s:
+                return None
+            return "done" if PGC["done"] else "run"
+
+        def _cancel_shown(s):
+            return s._prog() == "run" and bool(PG.get("cancel"))
 
         def _paint(s, hover=None):
             """Redibuja la tarjeta en su lugar (hover: None, 'main' o 'more')."""
             x0, y0, x1, y1 = s._box
             if x1 <= x0:
                 return
-            on = s._state == "normal"
+            on = s._state == "normal" or s._prog() is not None
             w_, h_ = x1 - x0, y1 - y0
             it = s._items
             m_ = px(12)
@@ -11278,12 +11294,15 @@ def build_ui():
             deck.coords(it["ic"], x0 + pad + px(22), y0 + pad + px(22))
             deck.itemconfigure(it["ic"], image=I(ic_, 22, s._color if on else CARD_MUT) if ic_ else "")
             tx = x0 + pad + px(44) + px(14)
-            tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0))
+            cz_ = px(44) if s._cancel_shown() else 0
+            tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0) - cz_)
             deck.coords(it["t"], tx, y0 + px(15))
             deck.itemconfigure(it["t"], text=s._text, width=tw, fill=CARD_FG if on else CARD_MUT)
             tb = deck.bbox(it["t"]) or (0, 0, 0, y0 + px(36))
             deck.coords(it["d"], tx, tb[3] + px(3))
-            deck.itemconfigure(it["d"], text=s._desc, width=tw, fill=CARD_MUT)
+            deck.itemconfigure(it["d"], text=s._desc, width=tw, fill=CARD_MUT,
+                               state="hidden" if s._prog() else "normal")
+            s._paint_prog(tx, tb[3] + px(3), tw, hover)
             if s._more_shown():
                 xs = x1 - s._more_w
                 deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
@@ -11291,9 +11310,80 @@ def build_ui():
                 deck.coords(it["chev"], xs + s._more_w // 2, (y0 + y1) // 2)
                 deck.itemconfigure(it["chev"], state="normal", image=I(
                     "chevron-down-bold", 18, s._color if hover == "more" else CARD_MUT))
+            elif s._cancel_shown():
+                xs = x1 - px(44)
+                deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
+                deck.itemconfigure(it["sep"], fill=DK_FACE[2], state="normal")
+                deck.coords(it["chev"], xs + px(22), (y0 + y1) // 2)
+                deck.itemconfigure(it["chev"], state="normal", image=I(
+                    "x", 18, LVL_COL_MAIN["bad"] if hover == "cancel" else CARD_MUT))
             else:
                 deck.itemconfigure(it["sep"], state="hidden")
                 deck.itemconfigure(it["chev"], state="hidden")
+
+        def _paint_prog(s, tx, ty, tw, hover=None):
+            """Estado de la tarea dentro de la tarjeta: qué hace, el detalle y una barra fina con brillo."""
+            it = s._items
+            mode = s._prog()
+            names = ("pt", "pd", "pr", "tr0", "tr1", "tr2", "f0", "f1", "f2", "g0", "g1", "g2")
+            if not mode:
+                for n_ in names:
+                    if n_ in it:
+                        deck.itemconfigure(it[n_], state="hidden")
+                return
+            if "pt" not in it:
+                it["pt"] = deck.create_text(0, 0, anchor="nw", font=F_DESCB, tags=(s._tag,))
+                it["pd"] = deck.create_text(0, 0, anchor="nw", font=F_DESC, tags=(s._tag,))
+                it["pr"] = deck.create_text(0, 0, anchor="e", font=F_DESCB, tags=(s._tag,))
+                for n_ in ("tr", "f", "g"):
+                    it[n_ + "1"] = deck.create_rectangle(0, 0, 0, 0, width=0, tags=(s._tag,))
+                    it[n_ + "0"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,))
+                    it[n_ + "2"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,))
+            x0, y0, x1, y1 = s._box
+            if mode == "done":
+                st_, msg_, det_ = PGC["done"]
+                col = {"ok": LVL_COL_MAIN["ok"], "cancel": LVL_COL_MAIN["warn"]}.get(st_, LVL_COL_MAIN["bad"])
+                t1 = {"ok": "✓ ", "cancel": "■ "}.get(st_, "✖ ") + (msg_ or "")
+                t2 = det_ or ""
+                frac = 1.0 if st_ == "ok" else 0.0
+                rt = ""
+            else:
+                col = s._color
+                t1, t2 = prog_title.get(), live_var.get()
+                frac = (PGC.get("pct", 0.0) / 100.0) if PG["det"] else None
+                rt = ""
+                if t1.split(" — ")[0].rstrip(". ") == s._base_text:
+                    t1 = "En curso" + ((" — " + t1.split(" — ", 1)[1]) if " — " in t1 else "")
+                if " — " in t1:                            # "Prueba de estabilidad — 01:00 de 05:00": el reloj va
+                    t1, rt = t1.split(" — ", 1)            # al lado de la barra, siempre a la vista
+                elif frac is not None:
+                    rt = "%d %%" % round(frac * 100)
+            deck.coords(it["pt"], tx, ty)
+            deck.itemconfigure(it["pt"], text=fit_txt(t1, F_DESCB, tw), fill=col, state="normal")
+            deck.coords(it["pd"], tx, ty + F_DESC.metrics("linespace") + px(1))
+            deck.itemconfigure(it["pd"], text=fit_txt(t2, F_DESC, tw), fill=CARD_MUT, state="normal")
+            bh = max(4, px(6))
+            by = y1 - px(16) - bh
+            bx1 = tx + tw
+            if rt:
+                deck.coords(it["pr"], bx1, by + bh // 2)
+                deck.itemconfigure(it["pr"], text=rt, fill=CARD_FG, state="normal")
+                bx1 -= F_DESCB.measure(rt) + px(10)
+            else:
+                deck.itemconfigure(it["pr"], state="hidden")
+            s._bar = (tx, by, bx1, bh)
+            seg_set(it, "tr", tx, bx1, by, bh, mix_color(DK_FACE[0], CARD_FG, 0.12 if DK else 0.10))
+            if frac is None:
+                seg_hide(it, "f")
+                pc_anim_start()
+            else:
+                if frac > 0:
+                    seg_set(it, "f", tx, tx + max(bh, int((bx1 - tx) * min(1.0, frac))), by, bh, col)
+                else:
+                    seg_hide(it, "f")
+                seg_hide(it, "g")
+            if frac is None:
+                pc_anim_step()
 
         def _need_h(s, w_):
             """Alto que necesita la tarjeta con ese ancho (título y descripción pueden bajar de renglón)."""
@@ -11314,7 +11404,10 @@ def build_ui():
                 return max(1, n__)
             th = lines(s._text, F_TITLE) * F_TITLE.metrics("linespace")
             dh = lines(s._desc, F_DESC) * F_DESC.metrics("linespace")
-            return max(px(44) + 2 * pad, px(15) + th + px(3) + dh + px(20))
+            hh = max(px(44) + 2 * pad, px(15) + th + px(3) + dh + px(20))
+            if s._prog():
+                hh = max(hh, px(15) + th + px(3) + 2 * F_DESC.metrics("linespace") + px(12) + max(4, px(6)) + px(16))
+            return hh
 
         def invoke(s):
             if s._state == "normal" and s._cmd:
@@ -11345,6 +11438,8 @@ def build_ui():
         for c_ in cards:
             x0, y0, x1, y1 = c_._box
             if x0 <= x < x1 and y0 <= y < y1:
+                if c_._cancel_shown() and x >= x1 - px(44):
+                    return c_, "cancel"
                 return c_, ("more" if c_._more_shown() and x >= x1 - c_._more_w else "main")
         return None, None
 
@@ -11405,7 +11500,7 @@ def build_ui():
             clickable = HEAD["hover"] is not None and not (isinstance(HEAD["hover"], str) and any(
                 ch[0] == HEAD["hover"] and ch[6] == "hw" for ch in chip_list()))
             set_cursor("hand2" if clickable else "")
-        if c_ is not None and c_._state != "normal":
+        if c_ is not None and c_._state != "normal" and z_ != "cancel":
             c_, z_ = None, None
         if (c_, z_) == (DECK["hover"], DECK["zone"]):
             return
@@ -11439,8 +11534,12 @@ def build_ui():
                 upd_corner_click()
             return
         c_, z_ = deck_hit(ex, ey)
+        if z_ == "cancel":
+            on_cancel_click()
+            return
         if c_ is None or c_._state != "normal":
             return
+        PGC["next"] = (c_, time.time() + (120 if z_ == "more" else 5))
         if z_ == "more":
             c_._more_fn(c_._more)
         else:
@@ -11689,6 +11788,7 @@ def build_ui():
     def card_go(name):
         for c_ in cards:
             if c_._base_text == name and c_._state == "normal":
+                PGC["next"] = (c_, time.time() + 5)
                 c_.invoke()
                 return
         if frac is not None:
@@ -11951,11 +12051,107 @@ def build_ui():
     lbl_live.grid(row=2, column=0, columnspan=2, sticky="ew")
     PG = {"det": False, "hide": None, "cancel": None, "running": False}
 
+    def fit_txt(t_, f_, w_):
+        t_ = (t_ or "").replace("\n", " ")
+        if f_.measure(t_) <= w_:
+            return t_
+        while len(t_) > 3 and f_.measure(t_ + "…") > w_:
+            t_ = t_[:-1]
+        return t_.rstrip() + "…"
+
+    def seg_set(it, n_, xa, xb, y_, h_, col):
+        """Barra redondeada: un rectángulo y dos puntas (imágenes chicas con borde suave), sin imagen por ancho."""
+        r_ = h_ // 2
+        xb = max(xb, xa + h_)
+        cap = deck_img(("cap", h_, col), lambda: photo_rgba(*card_rgba(h_, h_, r_, 0, col, col, col, bw=0.0)))
+        deck.coords(it[n_ + "0"], xa, y_)
+        deck.coords(it[n_ + "2"], xb - h_, y_)
+        deck.itemconfigure(it[n_ + "0"], image=cap, state="normal")
+        deck.itemconfigure(it[n_ + "2"], image=cap, state="normal")
+        deck.coords(it[n_ + "1"], xa + r_, y_, xb - r_, y_ + h_)
+        deck.itemconfigure(it[n_ + "1"], fill=col, state="normal" if xb - xa > h_ else "hidden")
+
+    def seg_hide(it, n_):
+        for k_ in ("0", "1", "2"):
+            if n_ + k_ in it:
+                deck.itemconfigure(it[n_ + k_], state="hidden")
+
+    def pc_anim_start():
+        if PGC["anim"] is None:
+            PGC["anim"] = root.after(40, pc_anim_tick)
+
+    def pc_anim_tick():
+        PGC["anim"] = None
+        c_ = PGC["card"]
+        if c_ is None or not PG["running"] or PG["det"] or PGC["done"]:
+            return
+        if root.state() == "iconic":
+            PGC["anim"] = root.after(500, pc_anim_tick)        # minimizada: casi nada
+            return
+        pc_anim_step()
+        PGC["anim"] = root.after(40, pc_anim_tick)
+
+    def pc_anim_step():
+        """Sin porcentaje: un tramo brillante que va y viene suave por la barra (solo mueve 3 objetos)."""
+        c_ = PGC["card"]
+        if c_ is None or not hasattr(c_, "_bar") or "g0" not in c_._items:
+            return
+        xa, y_, xb, h_ = c_._bar
+        sw = max(h_ * 3, int((xb - xa) * 0.28))
+        u = (time.time() * 0.55) % 2.0
+        u = u if u < 1.0 else 2.0 - u
+        u = u * u * (3 - 2 * u)
+        x_ = xa + int((xb - xa - sw) * u)
+        seg_set(c_._items, "g", x_, x_ + sw, y_, h_, c_._color)
+
+    def pc_pick(title):
+        """Qué tarjeta muestra la tarea: la que tocaste; si no, la que corresponde por el nombre."""
+        nx = PGC.get("next")
+        PGC["next"] = None
+        if nx and nx[1] >= time.time():
+            return nx[0]
+        tl = (title or "").lower()
+        if tl.startswith("preparando"):
+            return None
+        for keys, name in ((("partida", "juego", "sensores"), "Medir un juego"),
+                           (("red", "estabilidad", "dns"), "Probar la red"),
+                           (("memoria",), "Test de memoria RAM"),
+                           (("revisando", "chequeo"), "Chequeo de la PC"),
+                           (("informe",), "Ver resultados")):
+            if any(k_ in tl for k_ in keys):
+                for c_ in cards:
+                    if c_._base_text == name:
+                        return c_
+        return None
+
+    def pc_set_card(c_):
+        old = PGC["card"]
+        PGC["card"] = c_
+        if old is not c_ or c_ is not None:
+            deck_render()                         # el alto de la tarjeta cambia: una sola vez al empezar/terminar
+
+    def pc_text(*_a):
+        c_ = PGC["card"]
+        if c_ is not None and not PGC["done"]:
+            c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
+        elif c_ is None and PG["running"]:
+            msg_var.set(prog_title.get())
+
+    def pc_end_view():
+        PGC["hide"] = None
+        if not PG["running"]:
+            PGC["done"] = None
+            pc_set_card(None)
+
     def prog_show(title, det=False, cancel=None, detail=""):
         if PG["hide"]:
             root.after_cancel(PG["hide"])
             PG["hide"] = None
-        prog_fr.grid(row=4, column=0, sticky="ew")
+        if PGC["hide"]:
+            root.after_cancel(PGC["hide"])
+            PGC["hide"] = None
+        PGC["done"] = None
+        PGC["pct"] = 0.0
         prog_title.set(title)
         prog_lbl.configure(image="")
         live_var.set(detail)
@@ -11963,25 +12159,20 @@ def build_ui():
         _mode(det)
         if det:
             anim_pbar(pbar, 0, 0)
+        PG["cancel"] = cancel
+        pc_set_card(pc_pick(title))
         _cancelable(cancel)
 
     def _mode(det):
         """det=True: barra con porcentaje real. det=False: indicador de 'trabajando' (sin porcentaje)."""
-        pbar.stop()
-        if det:
-            pbar.configure(mode="determinate", value=0)
-        else:
-            pbar.configure(mode="indeterminate", value=0)
-            pbar.start(15)
+        pbar.configure(mode="determinate", value=0)
         PG["det"] = det
 
     def _cancelable(cancel):
         PG["cancel"] = cancel
-        if cancel:
-            btn_cancel.configure(state="normal")
-            btn_cancel.grid()
-        else:
-            btn_cancel.grid_remove()
+        c_ = PGC["card"]
+        if c_ is not None:
+            c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
 
     def prog_set(pct=None, title=None, detail=None, det=None):
         if not PG["running"]:
@@ -11989,36 +12180,39 @@ def build_ui():
         if det is not None and det != PG["det"]:
             _mode(det)
         if pct is not None and PG["det"]:
-            anim_pbar(pbar, max(0.0, min(100.0, pct)))
-        if title is not None:
+            PGC["pct"] = max(0.0, min(100.0, pct))
+            pbar.configure(value=PGC["pct"])
+        if title is not None and title != prog_title.get():
             prog_title.set(title)
-        if detail is not None:
+        if detail is not None and detail != live_var.get():
             live_var.set(detail)
+        if pct is not None and title is None and detail is None:
+            pc_text()
 
     def prog_done(status, msg, detail=""):
-        pbar.stop()
         PG["running"] = False
-        if status == "ok":
-            pbar.configure(mode="determinate", value=100)
-        else:
-            pbar.configure(mode="determinate", value=0)
+        pbar.configure(mode="determinate", value=100 if status == "ok" else 0)
         PG["det"] = True
+        PG["cancel"] = None
+        PGC["done"] = (status, msg, detail)
         prog_title.set(msg)
-        ic_ = {"ok": ("circle-check", LVL_COL_MAIN["ok"]), "error": ("circle-x", LVL_COL_MAIN["bad"]),
-               "cancel": ("circle-minus", LVL_COL_MAIN["warn"])}.get(status)
-        prog_lbl.configure(image=I(ic_[0], 16, ic_[1], gap=6) if ic_ else "")
         live_var.set(detail)
-        _cancelable(None)
-        if PG["hide"]:
-            root.after_cancel(PG["hide"])
-        PG["hide"] = root.after(12000, lambda: (prog_fr.grid_remove(), PG.update(hide=None)) if not PG["running"] else None)
+        c_ = PGC["card"]
+        if c_ is None:
+            return
+        deck_render()                                         # sin la cruz de cancelar: vuelve a acomodar
+        if PGC["hide"]:
+            root.after_cancel(PGC["hide"])
+        PGC["hide"] = root.after(8000 if status == "ok" else 15000, pc_end_view)
 
     def on_cancel_click():
         c = PG["cancel"]
         if c:
-            btn_cancel.configure(state="disabled")
             live_var.set("Cancelando...")
             c()
+    root._prog = (prog_show, prog_set, prog_done)
+    prog_title.trace_add("write", pc_text)
+    live_var.trace_add("write", pc_text)
     btn_cancel.configure(command=on_cancel_click)
 
     def P(**kw):
