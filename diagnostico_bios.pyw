@@ -14,6 +14,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.1 Panel sin titileo (pasar de una parte a otra de una tarjeta ya no la apaga y la prende, y si nada cambió
+         de tamaño no se reacomoda). La flechita de opciones se ilumina sola, distinta del botón (panel y ventana).
+         Detalles técnicos: el registro aparece encima de las tarjetas; los botones y la luz rosa quedan donde están.
+         Memoria: las luces ocupan la mitad, y al arrancar se le devuelve a Windows lo que Python usó para leer el
+         programa (unos 25-50 MB que ya no hacían falta).
   1.57.0 Panel de la bandeja con el estilo de la ventana principal: tarjetas redondeadas sobre luces de color,
          RAM y disco con '● Bien' y su ícono, Refrescar PC con borde y brillo, botones con su color, modo juego, red
          y último juego en tarjetas, pie con pastillas. Modo claro más suave: fondo gris en vez de blanco y luces en
@@ -388,7 +393,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.0"
+VERSION = "1.57.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -10823,6 +10828,28 @@ def find_latest_html():
     return best[1] if best else None
 
 
+def trim_memory():
+    """Devuelve al sistema la memoria que quedó libre adentro del proceso (sobre todo la que usó Python para leer
+    este archivo al arrancar: unos 50 MB que ya no se usan). Una sola llamada; no corre nada de fondo."""
+    try:
+        import gc
+        gc.collect()
+        import ctypes
+        if IS_WINDOWS:
+            k32 = ctypes.windll.kernel32
+            k32.GetProcessHeap.restype = ctypes.c_void_p
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.HeapCompact.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            ps_ = ctypes.windll.psapi
+            ps_.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+            k32.HeapCompact(k32.GetProcessHeap(), 0)
+            ps_.EmptyWorkingSet(k32.GetCurrentProcess())
+        elif sys.platform.startswith("linux"):
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 def build_ui():
     import tkinter as tk
     from tkinter import ttk, filedialog
@@ -11362,6 +11389,9 @@ def build_ui():
             deck.itemconfigure(it["d"], text=s._desc, width=tw, fill=CARD_MUT,
                                state="hidden" if s._prog() else "normal")
             s._paint_prog(tx, tb[3] + px(3), tw, hover)
+            if "mh" not in it:
+                it["mh"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,), state="hidden")
+                deck.tag_raise(it["chev"])
             if s._more_shown():
                 xs = x1 - s._more_w
                 deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
@@ -11369,7 +11399,16 @@ def build_ui():
                 deck.coords(it["chev"], xs + s._more_w // 2, (y0 + y1) // 2)
                 deck.itemconfigure(it["chev"], state="normal", image=I(
                     "chevron-down-bold", 18, s._color if hover == "more" else CARD_MUT))
+                if hover == "more":                   # la zona de la flecha se ilumina sola (se distingue del botón)
+                    zw, zh = s._more_w - px(8), (y1 - y0) - px(16)
+                    zc = mix_color(DK_FACE[0], s._color, 0.18 if DK else 0.12)
+                    deck.coords(it["mh"], xs + px(4), y0 + px(8))
+                    deck.itemconfigure(it["mh"], state="normal", image=deck_img(
+                        ("mh", zw, zh, zc), lambda: photo_rgba(*card_rgba(zw, zh, px(10), 0, zc, zc, zc, bw=0.0))))
+                else:
+                    deck.itemconfigure(it["mh"], state="hidden", image="")
             elif s._cancel_shown():
+                deck.itemconfigure(it["mh"], state="hidden", image="")
                 xs = x1 - px(44)
                 deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
                 deck.itemconfigure(it["sep"], fill=DK_FACE[2], state="normal")
@@ -11379,6 +11418,7 @@ def build_ui():
             else:
                 deck.itemconfigure(it["sep"], state="hidden")
                 deck.itemconfigure(it["chev"], state="hidden")
+                deck.itemconfigure(it["mh"], state="hidden", image="")
 
         def _paint_prog(s, tx, ty, tw, hover=None):
             """Estado de la tarea dentro de la tarjeta: qué hace, el detalle y una barra fina con brillo."""
@@ -11654,12 +11694,19 @@ def build_ui():
         detalles solo las corre de lugar: no se recalcula nada."""
         if not DECK["glow"]:
             z = 8
-            specs = [(px(620), px(500), GLOWS[0]), (px(640), px(500), GLOWS[1]), (px(780), px(430), GLOWS[2])]
-            for rx_, ry_, (col_, a_) in specs:
-                w_, h_ = max(4, 2 * rx_ // z), max(4, 2 * ry_ // z)
-                im_ = deck_img(("glowimg", rx_, ry_, col_), lambda w_=w_, h_=h_, col_=col_, a_=a_: photo_rgba(
-                    *deck_bg_rgba(w_, h_, [(0.5, 0.5, 0.5, 0.5, col_, a_)], 1, (0, 0, 0, 0)), zoom=z))
-                DECK["glow"].append(deck.create_image(0, 0, anchor="center", image=im_, tags=("glow",)))
+            # solo la parte que se ve de cada luz (la cian y la violeta asoman desde las esquinas, la rosa desde
+            # abajo): la imagen ocupa un cuarto o la mitad de la elipse entera, mucha menos memoria
+            ox, oy, vx, vy = px(40), px(50), px(30), px(10)
+            specs = [(px(620), px(500), GLOWS[0], px(620) + ox, px(500) + oy, ox, oy, "nw"),
+                     (px(640), px(500), GLOWS[1], px(640) + vx, px(500) + vy, px(640), vy, "ne"),
+                     (px(780), px(430), GLOWS[2], 2 * px(780), px(430), px(780), px(430), "s")]
+            for rx_, ry_, (col_, a_), gw, gh, cx_, cy_, anc in specs:
+                w_, h_ = max(4, gw // z), max(4, gh // z)
+                im_ = deck_img(("glowimg", rx_, ry_, col_, anc), lambda w_=w_, h_=h_, col_=col_, a_=a_, gw=gw, gh=gh,
+                               cx_=cx_, cy_=cy_, rx_=rx_, ry_=ry_: photo_rgba(*deck_bg_rgba(
+                                   w_, h_, [(cx_ / gw, cy_ / gh, rx_ / gw, ry_ / gh, col_, a_)], 1, (0, 0, 0, 0)),
+                                   zoom=z))
+                DECK["glow"].append(deck.create_image(0, 0, anchor=anc, image=im_, tags=("glow",)))
             deck.tag_lower("glow")
         for k_ in [k_ for k_ in DECK["imgs"] if k_[0] == "glowimg"]:
             DECK["use"][k_] = DECK["gen"]
@@ -11671,12 +11718,29 @@ def build_ui():
         if len(DECK["glow"]) > 2:
             try:
                 W = DECK.get("bg_w") or deck.winfo_width()
-                deck.coords(DECK["glow"][0], px(40), px(50))
-                deck.coords(DECK["glow"][1], W - px(30), px(10))
+                deck.coords(DECK["glow"][0], 0, 0)
+                deck.coords(DECK["glow"][1], W, 0)
                 deck.coords(DECK["glow"][2], W // 2, int(deck.canvasy(0)) + deck.winfo_height())
             except Exception:
                 pass
         foot_draw()
+        log_place()
+
+    def log_place():
+        """Recuadro de los detalles técnicos: encima de las tarjetas, arriba de los botones de abajo."""
+        if "logw" not in DECK:
+            return
+        if not ST.get("details"):
+            deck.itemconfigure(DECK["logw"], state="hidden")
+            return
+        try:
+            vis_h = deck.winfo_height()
+            W = DECK.get("bg_w") or deck.winfo_width()
+            lh = int(max(px(150), min(px(340), vis_h * 0.42)))
+            deck.coords(DECK["logw"], px(16), int(deck.canvasy(0)) + vis_h - px(58))
+            deck.itemconfigure(DECK["logw"], width=max(px(200), W - 2 * px(16)), height=lh, state="normal")
+        except Exception:
+            pass
 
     # botones de abajo (opciones, reportar, detalles): dibujados sobre las luces, así la rosa llega hasta el borde
     FOOT = {"items": None}
@@ -11685,7 +11749,7 @@ def build_ui():
         deck.delete("foot")
         DECK["foot_hits"] = []
         its = FOOT["items"]
-        if not its or ST.get("details"):                  # con los detalles abiertos van abajo de todo, en su barra
+        if not its:
             return
         try:
             vb = int(deck.canvasy(0)) + deck.winfo_height()
@@ -12095,7 +12159,7 @@ def build_ui():
         DECK["Hc"] = H
         deck.move("dyn", X0, 0)
         hits = [((b_[0] + X0, b_[1], b_[2] + X0, b_[3]), k_, d_) for b_, k_, d_ in hits]
-        want_h = min(H, px(260)) if ST.get("details") else H
+        want_h = H
         if int(deck.cget("height")) != want_h:          # cambiar el alto reacomoda la ventana: solo si hace falta
             deck.configure(height=want_h)
         try:
@@ -12792,19 +12856,18 @@ def build_ui():
         """El registro de texto (lo técnico) se muestra solo si se pide; abajo a la derecha."""
         on = (not ST.get("details")) if on is None else bool(on)
         ST["details"] = on
-        if on:
-            txt_frame.grid()
-            txt.see("end")
-        else:
-            txt_frame.grid_remove()
-        root.rowconfigure(6, weight=1 if on else 0)
+        # el registro aparece como un recuadro encima de las tarjetas, justo arriba de los botones de abajo: la
+        # ventana no se reacomoda, las luces y los botones quedan donde están
+        txt_frame.grid_remove()
+        root.rowconfigure(6, weight=0)
         root.rowconfigure(3, weight=1)
+        if "logw" not in DECK:
+            DECK["logw"] = deck.create_window(0, 0, anchor="sw", window=txt_frame, state="hidden")
+        if on:
+            txt.see("end")
         det_btn.configure(text="Ocultar detalles" if on else "Detalles técnicos")
-        if DECK.get("H"):
-            deck.configure(height=min(DECK["H"], px(260)) if on else DECK["H"])
+        log_place()
         if FOOT["items"]:
-            for w__ in (adv_toggle, bot_r):
-                w__.grid() if on else w__.grid_remove()
             foot_draw()
     det_btn.configure(command=lambda: details_show())
     details_show(ST.get("details", False))
@@ -13658,9 +13721,8 @@ def build_ui():
             adv.geometry("%dx%d" % (adv.winfo_width(), ht))
     adv.protocol("WM_DELETE_WINDOW", close_adv)
     adv_toggle.configure(command=open_adv)
-    if not ST.get("details"):
-        adv_toggle.grid_remove()
-        bot_r.grid_remove()
+    adv_toggle.grid_remove()
+    bot_r.grid_remove()
     foot_set([("l", lambda: adv_toggle.cget("text"), "settings", adv_toggle.invoke),
               ("r", lambda: det_btn.cget("text"), "file-text", det_btn.invoke),
               ("r", lambda: rep_btn.cget("text"), "bug", rep_btn.invoke)])
@@ -15859,7 +15921,18 @@ def build_ui():
                 w__ = getattr(w__, "master", None)
             return w__
 
+        st_ = {"on": False, "job": None}
+
         def set_(on):
+            if st_["job"] is not None:
+                try:
+                    widgets[0].after_cancel(st_["job"])
+                except Exception:
+                    pass
+                st_["job"] = None
+            if on == st_["on"]:
+                return                                  # ya estaba así: no se toca nada (así no titila)
+            st_["on"] = on
             for x in widgets:
                 try:
                     x.configure(bg=over if on else normal)
@@ -15869,13 +15942,23 @@ def build_ui():
             if o_ is not None:
                 fly_card_hover(o_, on)
 
-        def leave(_e):
+        def leave_check():
+            st_["job"] = None
             try:
                 if FLY.get("win") is not None and FLY["win"].winfo_containing(*FLY["win"].winfo_pointerxy()) in widgets:
                     return
             except Exception:
                 pass
             set_(False)
+
+        def leave(_e):
+            # al pasar de una parte a otra de la misma tarjeta llega "salió" y enseguida "entró": se espera un
+            # instante para no apagar y prender (eso era el titileo)
+            if st_["job"] is None:
+                try:
+                    st_["job"] = widgets[0].after(40, leave_check)
+                except Exception:
+                    set_(False)
         for w__ in widgets:
             w__.bind("<Enter>", lambda e: set_(True), add="+")
             w__.bind("<Leave>", leave, add="+")
@@ -16122,7 +16205,7 @@ def build_ui():
         W_ = px(368)
         cv = tk.Canvas(win, bg=FC["bg"], highlightthickness=0, bd=0, width=W_ - 2, height=px(400))
         cv.pack(fill="both", expand=True, padx=1, pady=1)
-        FLY.update(cv=cv, W=W_ - 2, sects=[], items={}, hov=set(), live=set())
+        FLY.update(cv=cv, W=W_ - 2, sects=[], items={}, hov=set(), live=set(), sig=None)
         body = cv                                     # todo lo de adentro son tarjetas sobre el lienzo
 
         def sect(frames, kind="card", colors=None, key=None, visible=True):
@@ -16211,7 +16294,16 @@ def build_ui():
         arl.pack(side="left", fill="y")
         for w__ in (ar_, arl):
             w__.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
-        fly_hover([gfr, b__, ar_, arl], FC["surf"], FC["hover"])
+        fly_hover([gfr, b__], FC["surf"], FC["hover"])
+        arz = mix_color(FC["surf"], cols4[0], 0.20 if DK else 0.14)
+
+        def ar_on(on):                                # la flecha se ilumina sola: se distingue del botón
+            for w__ in (ar_, arl):
+                w__.configure(bg=arz if on else FC["surf"])
+            arl.configure(image=I("chevron-down-bold", 14, cols4[0] if on else FC["mut"]))
+        for w__ in (ar_, arl):
+            w__.bind("<Enter>", lambda e: ar_on(True), add="+")
+            w__.bind("<Leave>", lambda e: ar_on(False), add="+")
         FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, ar_, None
         btns = [gfr]
         for t_, c_fn, ic_, col_ in (("PC Manager", open_pcm, "adjustments", cols4[1]),
@@ -16634,6 +16726,14 @@ def build_ui():
         W = FLY["W"]
         m, gap, pad = px(12), px(8), px(4)
         it = FLY["items"]
+        try:
+            sig = tuple((s_["visible"] or (s_["key"] == "last" and bool(s_["frames"][0].winfo_children())),
+                         tuple(f_.winfo_reqheight() for f_ in s_["frames"])) for s_ in FLY["sects"])
+        except Exception:
+            sig = None
+        if sig is not None and sig == FLY.get("sig") and "f0" in it:
+            return                                    # nada cambió de tamaño: no se mueve nada (sin titileo)
+        FLY["sig"] = sig
         FLY["live"] = set()
         if "title" not in it:
             if LOGO.get("i32"):
@@ -16749,8 +16849,11 @@ def build_ui():
         W_, x_, y_top, y_bottom = FLY["place"]
         H_ = w_.winfo_reqheight()
         y_ = y_top if y_top is not None else y_bottom - H_
-        w_.geometry("%dx%d+%d+%d" % (W_, H_, x_, max(0, y_)))
-        FLY["geo"] = (W_, H_, x_, max(0, y_))
+        geo_ = (W_, H_, x_, max(0, y_))
+        if geo_ != FLY.get("geo") or FLY.get("win_geo_set") is not w_:
+            w_.geometry("%dx%d+%d+%d" % geo_)
+            FLY["win_geo_set"] = w_
+        FLY["geo"] = geo_
 
     # ---- test de red rápido (desde el panel)
     NET = {"busy": False, "last": None, "prog": None, "note": "", "cancel": None}
@@ -17007,7 +17110,8 @@ def build_ui():
         fly_game_refresh()
         try:
             if t_:
-                st_l.configure(text=t_)
+                if st_l.cget("text") != t_:
+                    st_l.configure(text=t_)
                 if not FLY.get("st_on"):
                     FLY["st_on"] = True
                     fly_sect_vis("status", True)
@@ -17081,6 +17185,7 @@ def build_ui():
         if autostart_var.get() and TRAY["icon"] is not None:
             save_settings(current_settings())
             root.withdraw()
+            root.after(1500, trim_memory)
             if not AUTO["told"]:
                 AUTO["told"] = True
                 log_event("INFO", "Ventana oculta en la bandeja con la X (modo inicio con Windows)")
@@ -17476,6 +17581,7 @@ def build_ui():
                     pass
                 root.iconify()
         root.after(45000, _fallback)
+    root.after(6000, trim_memory)                  # ya arrancó: se suelta lo que quedó de leer el programa
     return root
 
 

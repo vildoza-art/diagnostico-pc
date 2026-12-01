@@ -23,13 +23,14 @@ def go():
     t0 = time.perf_counter(); root._fly_open(); root.update(); R["open_ms"] = (time.perf_counter() - t0) * 1000
     root.after(600, step)
 def step():
+    print("step", flush=True)
     p = panel(); cv = [c for c in p.winfo_children() if c.winfo_class() == "Canvas"][0]
     lab = find(p, "Modo juego")
     before = {i: cv.itemcget(i, "image") for i in cv.find_withtag("card")}
     lab.event_generate("<Enter>"); root.update()
     after = {i: cv.itemcget(i, "image") for i in cv.find_withtag("card")}
     R["changed"] = sum(1 for i in before if before[i] != after[i])
-    lab.event_generate("<Leave>"); root.update()
+    lab.event_generate("<Leave>"); root.update(); root.after(120); root.update()
     R["restored"] = before == {i: cv.itemcget(i, "image") for i in cv.find_withtag("card")}
     subprocess.run(["import", "-window", "root", "/tmp/p1570.png"])
     root._fly_open(); root.update()                   # cierra
