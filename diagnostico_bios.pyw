@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.7 El espacio libre del disco se califica igual en la ventana, el panel y PC Manager (antes cada uno tenía su
+         regla y uno decía "Bien" y otro "Poco"): cuenta el porcentaje y los GB, así en un disco grande 13 % libre
+         (más de 100 GB) está bien; poco espacio es menos de 10 % o de 30 GB. El cuadro "Red" de la ventana se pone
+         al día apenas termina una prueba hecha desde el panel.
   1.57.6 Cancelar desde el panel sin ventanita (se cerraba junto con el panel y la medición seguía): primer toque en
          la cruz → el botón dice "¿Cancelar?"; el segundo, dentro de 4 s, cancela. Al iniciar con Windows, si algo
          muestra la ventana grande en el primer minuto sin que la pidas, vuelve a la bandeja (y el registro anota qué
@@ -415,7 +419,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.6"
+VERSION = "1.57.7"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -8301,15 +8305,15 @@ def pcm_analyze(d, prev=None, own_pid=None, top=6):
     c = next((x for x in disks if x["letter"].upper() == "C:"), disks[0] if disks else None)
     if c and c.get("total_gb"):
         fp = 100.0 * c["free_gb"] / c["total_gb"]
-        lvl = "bad" if fp < 10 else ("warn" if fp < 15 else "ok")
-        sub = {"bad": "Muy poco espacio", "warn": "%.0f %%, justo el límite" % fp, "ok": "%.0f %% libre" % fp}[lvl]
+        lvl = disk_level(c["free_gb"], c["total_gb"])
+        sub = {"bad": "Casi lleno (%.0f %%)" % fp, "warn": "Poco espacio (%.0f %%)" % fp, "ok": "%.0f %% libre" % fp}[lvl]
         tiles.append(("Libre en %s" % c["letter"], "%.0f GB" % c["free_gb"], sub, lvl, 100 - fp))
     else:
         tiles.append(("Libre en C:", "—", "No se pudo leer", "na", None))
     for x in disks:
         fp = 100.0 * x["free_gb"] / x["total_gb"] if x.get("total_gb") else 100
-        if fp < 15:
-            advice.append("En %s quedan %.0f GB (%.0f %%): dejá al menos 10-15 %% libre (un SSD casi lleno escribe más "
+        if x.get("total_gb") and disk_level(x["free_gb"], x["total_gb"]) != "ok":
+            advice.append("En %s quedan %.0f GB (%.0f %%): dejá al menos 10 %% o 30 GB libres (un SSD casi lleno escribe más "
                           "lento y Windows necesita lugar). Mirá qué ocupa en Configuración → Sistema → Almacenamiento."
                           % (x["letter"], x["free_gb"], fp))
     stp = d.get("startup")
@@ -10977,6 +10981,20 @@ def hang_ok():
             pass
 
 
+DISK_WORD = {"ok": "Bien", "warn": "Poco espacio", "bad": "Casi lleno"}
+
+
+def disk_level(free_gb, total_gb):
+    """Cómo está el espacio libre del disco: la misma regla en la ventana y en el panel. Cuenta el porcentaje y
+    también los GB (en un disco grande, 13 % libre son más de 100 GB: está bien)."""
+    fr = free_gb / total_gb if total_gb else 1.0
+    if fr < 0.05 or free_gb < 15:
+        return "bad"
+    if fr < 0.10 or free_gb < 30:
+        return "warn"
+    return "ok"
+
+
 def trim_memory():
     """Devuelve al sistema la memoria que quedó libre adentro del proceso (sobre todo la que usó Python para leer
     este archivo al arrancar: unos 50 MB que ya no se usan). Una sola llamada; no corre nada de fondo."""
@@ -12036,9 +12054,9 @@ def build_ui():
         c_ = q_.get("c")
         if c_ and c_.get("total_gb"):
             fr_ = c_["free_gb"] / c_["total_gb"]
-            lv_ = "bad" if fr_ < 0.05 else ("warn" if fr_ < 0.10 else "ok")
+            lv_ = disk_level(c_["free_gb"], c_["total_gb"])
             d_["c"] = ("%.0f GB" % c_["free_gb"], "%.0f %% libre de %.0f GB" % (fr_ * 100, c_["total_gb"]),
-                       1.0 - fr_, LVL_COL_MAIN[lv_], {"ok": "Bien", "warn": "Poco espacio", "bad": "Casi lleno"}[lv_])
+                       1.0 - fr_, LVL_COL_MAIN[lv_], DISK_WORD[lv_])
             d_["c_letter"] = c_.get("letter") or "C:"
         try:
             nl = NET.get("last")
@@ -16156,7 +16174,7 @@ def build_ui():
     def fly_tile(parent, label, value, sub, frac, lvl, ico):
         """Cuadro de estado (RAM, disco): etiqueta, valor grande, '● Bien' en su color, barra fina e ícono."""
         col = LVL_COL.get(lvl, LVL_COL["na"])
-        word = {"ok": "Bien", "warn": "Poco" if ico == "database" else "Alta", "bad": "Muy poco" if ico == "database"
+        word = {"ok": "Bien", "warn": DISK_WORD["warn"] if ico == "database" else "Alta", "bad": DISK_WORD["bad"] if ico == "database"
                 else "Muy alta"}.get(lvl, "")
         f = tk.Frame(parent, bg=FC["surf"], padx=px(8), pady=px(5))
         top = tk.Frame(f, bg=FC["surf"])
@@ -16394,7 +16412,7 @@ def build_ui():
         c_ = d_.get("c")
         if c_ and c_.get("total_gb"):
             fp = 100.0 * c_["free_gb"] / c_["total_gb"]
-            lvl = "bad" if fp < 10 else ("warn" if fp < 15 else "ok")
+            lvl = disk_level(c_["free_gb"], c_["total_gb"])
             dt_ = fly_tile(cv, "Libre en %s" % c_["letter"], "%.0f GB" % c_["free_gb"], "%.0f %% libre" % fp,
                            1 - fp / 100, lvl, "database")
             dt_._parts.update(total_gb=c_["total_gb"], free_gb=c_["free_gb"], letter=c_["letter"])
@@ -17226,6 +17244,7 @@ def build_ui():
             tray_notify(NET["note"])
         else:
             NET["last"] = r
+            tiles_refresh(True)                      # el cuadro "Red" de la ventana muestra lo mismo que el panel
             txt_, tip_ = net_summary(r)
             say("Test de red: " + txt_ + ((" " + tip_) if tip_ else ""))
             tray_notify("Red: " + txt_[:200])

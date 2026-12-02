@@ -9,7 +9,7 @@ procs += [{"N": "steamwebhelper", "I": 100, "W": int(0.5 * G), "P": int(0.4 * G)
           {"N": "Idle", "I": 0, "W": 0, "P": 0, "S": None}]
 data = {"when": now, "uptime_s": 6 * 86400 + 4 * 3600, "fast_startup": True,
         "ram": {"total_mb": 31892, "used_mb": 12700, "commit_mb": 19000, "commit_limit_mb": 37000},
-        "disks": [{"letter": "C:", "total_gb": 998, "free_gb": 137}, {"letter": "E:", "total_gb": 240, "free_gb": 120}],
+        "disks": [{"letter": "C:", "total_gb": 998, "free_gb": 70}, {"letter": "E:", "total_gb": 240, "free_gb": 120}],
         "procs": procs, "startup": [("a", True)] * 9 + [("b", False)] * 3, "errors": []}
 r = d.pcm_analyze(data, None, 555)
 t = {x[0]: x for x in r["tiles"]}
