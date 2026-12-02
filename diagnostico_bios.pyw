@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.5 Panel: mientras medís un juego, a la derecha del botón aparece una cruz para cancelar la medición (pregunta
+         antes). Ícono de la bandeja: un aviso de "soltó el clic" repetido sin su "apretó" ya no cuenta como segundo
+         clic (eso abría el programa completo con un solo clic) y, si se abre el programa completo, el registro anota
+         por qué. El vigía de cuelgues ya no escribe una línea cada vez que se abre el panel.
   1.57.4 Panel: la flechita de Medir un juego y de Refrescar PC va en un cuadradito redondeado del mismo tamaño y a la
          misma distancia del borde que el ícono de la izquierda (simétrico, centrado); con el color del botón al pasar
          el mouse. Inicio con Windows más rápido: la tarea esperaba 30 s después de iniciar sesión, ahora 5 s y con
@@ -407,7 +411,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.4"
+VERSION = "1.57.5"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1527,6 +1531,18 @@ def tray_icon_class(base, on_event):
         _last_up_real = 0.0
         _skip_up = False
         _timer = None
+        _down_ok = False          # Windows avisa "apretó" antes de cada "soltó": si llega un "soltó" sin su "apretó"
+        _down_seen = False        # es un aviso repetido (pasa en los íconos ocultos de la flecha ^) y no cuenta
+        _hist = None
+
+        def _note(self, lp):
+            if self._hist is None:
+                self._hist = []
+            self._hist.append((hex(lp), round(time.monotonic(), 3)))
+            del self._hist[:-8]
+
+        def _why_open(self, why):
+            log_event("INFO", "Bandeja: se abrió el programa completo (%s)" % why, context=str(self._hist))
 
         def _dbl_ms(self):
             try:
@@ -1566,10 +1582,15 @@ def tray_icon_class(base, on_event):
             t_.start()
 
         def _on_notify(self, wparam, lparam):
+            if lparam in (0x0201, 0x0204, 0x0202, 0x0205, 0x0203, 0x0206):
+                self._note(lparam)
+            if lparam in (0x0201, 0x0204):                         # WM_LBUTTONDOWN / WM_RBUTTONDOWN
+                self._down_ok = self._down_seen = True
             if lparam in (0x0203, 0x0206):                         # doble clic que avisa Windows (izq./der.)
                 self._cancel()
                 self._skip_up, self._last_up = True, None
                 self._front()
+                self._why_open("doble clic avisado por Windows")
                 on_event("open")
                 return None
             if lparam in (0x0202, 0x0205):                         # WM_LBUTTONUP, WM_RBUTTONUP
@@ -1582,6 +1603,9 @@ def tray_icon_class(base, on_event):
                 if self._skip_up:                                  # el "soltar" del doble clic ya atendido
                     self._skip_up = False
                     return None
+                if self._down_ok and not self._down_seen:          # "soltó" repetido, sin un "apretó" nuevo
+                    return None
+                self._down_seen = False
                 t_ms = self._msg_ms()                      # hora del clic según Windows (vale aunque la PC esté ocupada)
                 now = time.monotonic()
                 self._front()
@@ -1591,6 +1615,7 @@ def tray_icon_class(base, on_event):
                         and now - self._last_up_real <= self._dbl_ms() / 1000.0 + 0.6:
                     self._cancel()                                 # segundo clic a tiempo: programa completo
                     self._last_up = None
+                    self._why_open("dos clics seguidos")
                     on_event("open")
                 else:
                     self._last_up, self._last_up_real = t_ms, now
@@ -10927,10 +10952,7 @@ def hang_watch(seconds, where):
         hang_ok()
         if not LOG_PATH:
             return
-        f = open(LOG_PATH, "a", encoding="utf-8")
-        f.write("[%s] [INFO] Vigilando que responda: %s (si en %d s no responde, abajo queda dónde se trabó)\n"
-                % (time.strftime("%Y-%m-%d %H:%M:%S"), where, seconds))
-        f.flush()
+        f = open(LOG_PATH, "a", encoding="utf-8")       # abrir no escribe nada: solo si se traba
         HANG["f"] = f
         faulthandler.dump_traceback_later(seconds, repeat=False, file=f, exit=False)
     except Exception:
@@ -11341,6 +11363,7 @@ def build_ui():
     root._deck_cards = cards
     root._deck_hits = lambda: DECK.get("hits", ())
     root._fly_zones = lambda: list(FLY.get("zones", {}).values())
+    root._state = S
     root._deck_render = lambda w_=None: deck_render(w_)
 
     ICO = DARK["neon"] if DK else UI_ACCENT              # color de los íconos de los botones
@@ -15370,8 +15393,9 @@ def build_ui():
         pm_ = S["pm"]
         if pm_ is None:
             return
+        par_ = FLY["win"] if (FLY.get("win") is not None and root.state() != "normal") else root
         if not messagebox.askyesno(APP_TITLE, "¿Cancelar la medición?\n\nLos datos grabados hasta ahora quedan guardados sin analizar.",
-                                   parent=root):
+                                   parent=par_):
             btn_cancel.configure(state="normal")
             return
 
@@ -16405,7 +16429,8 @@ def build_ui():
         # la flechita se dibuja en el lienzo, dentro de la misma tarjeta (mismo fondo, zona redondeada propia)
         gfr._more = {"fn": lambda a_=gfr: meas_menu(a_, topmost=True), "icon": "chevron-down-bold", "col": cols4[0],
                      "rest": FC["mut"], "show": lambda: bool(FLY.get("game_more_on"))}
-        FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, None, fly_game_state()[0] == "Medir un juego"
+        FLY["game_btn"], FLY["game_more"], FLY["game_fr"] = b__, None, gfr
+        FLY["game_more_on"], FLY["game_mode"] = None, "?"         # fly_game_refresh decide flecha o cruz
         btns = [gfr]
         for t_, c_fn, ic_, col_ in (("PC Manager", open_pcm, "adjustments", cols4[1]),
                                     ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope", cols4[2]),
@@ -17231,7 +17256,7 @@ def build_ui():
     def fly_game_state():
         """Botón de medir en el panel: (texto, ícono, se puede tocar). El mismo botón empieza y termina."""
         if S["pm"] is not None or NO["mn"] is not None:
-            return "Terminar medición", "player-stop", True
+            return "Terminar y ver", "player-stop", True
         if S["busy"]:
             return "Esperá…", "player-pause", False
         return "Medir un juego", "player-play", True
@@ -17244,6 +17269,12 @@ def build_ui():
         if FLY.get("win") is not None:
             FLY["win"].after(150, fly_game_refresh)
 
+    def fly_game_cancel():
+        """Cancelar la medición desde el panel (pregunta antes, con la ventanita encima del panel)."""
+        c_ = PG.get("cancel")
+        if c_:
+            on_cancel_click()
+
     def fly_game_refresh():
         gb_ = FLY.get("game_btn")
         if gb_ is None:
@@ -17252,9 +17283,20 @@ def build_ui():
             if not gb_.winfo_exists():
                 return
             gt_, gi_, ge_ = fly_game_state()
-            show_ = bool(gt_ == "Medir un juego" and ge_)
-            if FLY.get("game_more_on") != show_:      # solo si cambió (nada de redibujar seguido)
-                FLY["game_more_on"] = show_
+            # la zona de la derecha: flecha de opciones sin medir; cruz para cancelar mientras se mide
+            mode_ = "menu" if (gt_ == "Medir un juego" and ge_) else (
+                "cancel" if (gt_ == "Terminar y ver" and PG.get("cancel")) else None)
+            if FLY.get("game_mode") != mode_:         # solo si cambió (nada de redibujar seguido)
+                FLY["game_mode"] = mode_
+                FLY["game_more_on"] = mode_ is not None
+                mz_ = getattr(FLY.get("game_fr"), "_more", None)
+                if mz_ is not None:
+                    if mode_ == "cancel":
+                        mz_.update(icon="x", col=LVL_COL["bad"], rest=mix_color(FC["mut"], LVL_COL["bad"], 0.35),
+                                   fn=fly_game_cancel)
+                    else:
+                        mz_.update(icon="chevron-down-bold", col=card_colors[0], rest=FC["mut"],
+                                   fn=lambda a_=FLY["game_fr"]: meas_menu(a_, topmost=True))
                 FLY["sig"] = None
                 fly_relayout()
             if gb_.cget("text") != gt_:

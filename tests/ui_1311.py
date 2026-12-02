@@ -95,7 +95,7 @@ def s2():
     b.event_generate("<Button-1>")
 def s3():
     p = panelwin(); R["abierto"] = bool(p and p.winfo_exists())
-    R["texto"] = [t for t in ("Esperá…", "Terminar medición", "Medir un juego") if lbl(p, t)] if p else None
+    R["texto"] = [t for t in ("Esperá…", "Terminar y ver", "Medir un juego") if lbl(p, t)] if p else None
     shot(pre + "_panel_medir")
 for ms, fn in [(1500, s1), (2600, s2), (3200, s3), (4500, root.destroy)]: root.after(ms, fn)
 root.geometry("%dx720+0+0" % W_)
