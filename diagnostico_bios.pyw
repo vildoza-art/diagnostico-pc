@@ -14,6 +14,12 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.3 Arreglado: con la 1.57.2 el panel podía dejar trabado el programa (ventanas en negro). La flechita del panel
+         ahora se ilumina según dónde está el mouse, sin eventos que puedan rebotar. Si la ventana o el panel dejan de
+         responder al abrirse, error_log.txt anota en qué línea quedó trabado
+         (un aviso con tiempo límite solo al arrancar y al abrir el panel; no corre nada de fondo). La medición de red
+         de partida dejaba un archivo PktMon.etl de hasta 128 MB en la carpeta del programa: ahora va a temporales y
+         se borra al terminar (y el viejo se borra al abrir).
   1.57.2 Panel: la flechita de "Medir un juego" y la de "Refrescar PC" ahora están dentro de la misma tarjeta (mismo
          color, sin el cuadrado de otro tono) y al pasar el mouse se ilumina solo esa zona, redondeada; el botón de
          Medir un juego ya no pierde su ícono al cambiar de estado. Si al Python del programa le falta pip (instalador
@@ -397,7 +403,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.2"
+VERSION = "1.57.3"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -3166,9 +3172,27 @@ def mn_available():
     return True, ""
 
 
+def _pktmon_dir():
+    """pktmon deja un archivo PktMon.etl donde se lo ejecuta: se lo corre en la carpeta de temporales del programa
+    (antes quedaba en la carpeta de instalación, de hasta 128 MB)."""
+    return data_dir("temporales") if DATA_ROOT else None
+
+
+def pktmon_etl_cleanup():
+    """Borra los PktMon.etl que dejó la medición de red (el de temporales y uno viejo en la carpeta del programa)."""
+    for d_ in (_pktmon_dir(), APP_DIR):
+        if not d_:
+            continue
+        try:
+            os.remove(os.path.join(d_, "PktMon.etl"))
+        except OSError:
+            pass
+
+
 def _pktmon(*args, timeout=20):
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PktMon.exe")
-    r_ = subprocess.run([exe] + list(args), capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+    r_ = subprocess.run([exe] + list(args), capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
+                        cwd=_pktmon_dir())
     return r_.returncode, decode_console(r_.stdout + r_.stderr)
 
 
@@ -3425,7 +3449,7 @@ class MatchNet:
             exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PktMon.exe")
             self._proc = subprocess.Popen([exe, "start", "--capture", "--comp", "nics", "--pkt-size", "64",
                                            "-m", "real-time"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                          stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+                                          stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, cwd=_pktmon_dir())
         except Exception as e:
             self.error = "no se pudo iniciar Packet Monitor (%s)" % e
             log_event("ERROR", "No se pudo iniciar pktmon", sys.exc_info())
@@ -3562,6 +3586,7 @@ class MatchNet:
         for t_ in self._ths:
             t_.join(timeout=4)
         self._cleanup()
+        pktmon_etl_cleanup()
 
     def _cleanup(self):
         try:
@@ -10882,6 +10907,41 @@ def find_latest_html():
     return best[1] if best else None
 
 
+HANG = {"f": None}
+
+
+def hang_watch(seconds, where):
+    """Si la interfaz no vuelve a responder en 'seconds', Python anota en error_log.txt en qué línea quedó cada
+    hilo (para encontrar la causa de un cuelgue). Es un solo aviso con tiempo límite, no algo que corre siempre."""
+    try:
+        import faulthandler
+        hang_ok()
+        if not LOG_PATH:
+            return
+        f = open(LOG_PATH, "a", encoding="utf-8")
+        f.write("[%s] [INFO] Vigilando que responda: %s (si en %d s no responde, abajo queda dónde se trabó)\n"
+                % (time.strftime("%Y-%m-%d %H:%M:%S"), where, seconds))
+        f.flush()
+        HANG["f"] = f
+        faulthandler.dump_traceback_later(seconds, repeat=False, file=f, exit=False)
+    except Exception:
+        pass
+
+
+def hang_ok():
+    try:
+        import faulthandler
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
+    f, HANG["f"] = HANG["f"], None
+    if f is not None:
+        try:
+            f.close()
+        except Exception:
+            pass
+
+
 def trim_memory():
     """Devuelve al sistema la memoria que quedó libre adentro del proceso (sobre todo la que usó Python para leer
     este archivo al arrancar: unos 50 MB que ya no se usan). Una sola llamada; no corre nada de fondo."""
@@ -14752,6 +14812,7 @@ def build_ui():
         except Exception:
             log_event("WARN", "No se pudo deshacer un modo juego anterior", sys.exc_info())
         try:
+            pktmon_etl_cleanup()                     # archivo de captura de red que haya quedado (hasta 128 MB)
             if mn_cleanup_leftover():
                 q.put(("log", "Había quedado prendida una medición de red (el programa se cerró mal): se apagó."))
         except Exception:
@@ -16226,6 +16287,8 @@ def build_ui():
             return
         if time.time() - FLY["closed_at"] < 0.4:      # el clic en el ícono que lo cerró no lo vuelve a abrir
             return
+        hang_watch(20, "abrir el panel")
+        root.after(1500, hang_ok)
         d_ = fly_data()
         win = tk.Toplevel(root)
         win.withdraw()
@@ -16238,7 +16301,7 @@ def build_ui():
         W_ = px(368)
         cv = tk.Canvas(win, bg=FC["bg"], highlightthickness=0, bd=0, width=W_ - 2, height=px(400))
         cv.pack(fill="both", expand=True, padx=1, pady=1)
-        FLY.update(cv=cv, W=W_ - 2, sects=[], items={}, hov=set(), live=set(), sig=None)
+        FLY.update(cv=cv, W=W_ - 2, sects=[], items={}, hov=set(), live=set(), sig=None, zones={}, zh=None)
         body = cv                                     # todo lo de adentro son tarjetas sobre el lienzo
 
         def sect(frames, kind="card", colors=None, key=None, visible=True):
@@ -16724,28 +16787,45 @@ def build_ui():
         lc = mix_color(face, mz["col"], 0.45) if kind == "hero" else FC["line"]
         iw, ih = zw - px(8), h - px(14)
         on_im = fly_img(("zone", iw, ih, hc), lambda: photo_rgba(*card_rgba(iw, ih, px(9), 0, hc, hc, hc, bw=0.0)))
-        off_im = fly_img(("zone0", iw, ih), lambda: photo_rgba(iw, ih, bytes(iw * ih * 4)))
-        mz["im"] = (off_im, on_im)
         if "hl" not in z:
-            tg = "zone%d" % id(f_)
-            z["hl"] = cv.create_image(0, 0, anchor="nw", image=off_im, tags=(tg,))
-            z["sep"] = cv.create_line(0, 0, 0, 0, fill=lc, width=1, tags=(tg,))
-            z["ch"] = cv.create_image(0, 0, image=I(mz["icon"], 15, mz["rest"]), tags=(tg,))
-
-            def hov(on):
-                cv.itemconfigure(z["hl"], image=mz["im"][1 if on else 0])
-                cv.itemconfigure(z["ch"], image=I(mz["icon"], 15, mz["col"] if on else mz["rest"]))
-                cv.itemconfigure(z["sep"], state="hidden" if on else "normal")
-                cv.configure(cursor="hand2" if on else "")
-            cv.tag_bind(tg, "<Enter>", lambda e: hov(True))
-            cv.tag_bind(tg, "<Leave>", lambda e: hov(False))
-            cv.tag_bind(tg, "<Button-1>", lambda e: mz["fn"]())
+            z["hl"] = cv.create_image(0, 0, anchor="nw", image=on_im, state="hidden")
+            z["sep"] = cv.create_line(0, 0, 0, 0, fill=lc, width=1)
+            z["ch"] = cv.create_image(0, 0, image=I(mz["icon"], 15, mz["rest"]))
+        cv.itemconfigure(z["hl"], image=on_im)
         cv.coords(z["hl"], zx + px(2), y + px(7))
         cv.coords(z["sep"], zx, y + px(10), zx, y + h - px(10))
         cv.coords(z["ch"], zx + zw // 2, y + h // 2)
+        on_ = FLY.get("zh") is mz
+        cv.itemconfigure(z["hl"], state="normal" if on_ else "hidden")
+        cv.itemconfigure(z["sep"], state="hidden" if on_ else "normal")
+        cv.itemconfigure(z["ch"], state="normal")
         for k_ in ("hl", "sep", "ch"):
-            cv.itemconfigure(z[k_], state="normal")
-        cv.tag_raise("zone%d" % id(f_))
+            cv.tag_raise(z[k_])
+        FLY.setdefault("zones", {})[id(mz)] = ((zx, y, zx + zw, y + h), mz)
+
+    def fly_zone_hover(mz):
+        """Ilumina la zona de la flecha bajo el mouse. Se decide por posición (movimiento del mouse sobre el
+        lienzo), sin eventos de entrar/salir de cada dibujo: cambiar un dibujo bajo el mouse no genera eventos
+        nuevos, así no puede quedar rebotando."""
+        cv = FLY.get("cv")
+        old = FLY.get("zh")
+        if old is mz or cv is None:
+            return
+        FLY["zh"] = mz
+        for m_, on_ in ((old, False), (mz, True)):
+            if m_ is None or "ids" not in m_ or "hl" not in m_["ids"]:
+                continue
+            z = m_["ids"]
+            cv.itemconfigure(z["hl"], state="normal" if on_ else "hidden")
+            cv.itemconfigure(z["sep"], state="hidden" if on_ else "normal")
+            cv.itemconfigure(z["ch"], image=I(m_["icon"], 15, m_["col"] if on_ else m_["rest"]))
+        cv.configure(cursor="hand2" if mz is not None else "")
+
+    def fly_zone_at(x, y):
+        for (x0, y0, x1, y1), mz in FLY.get("zones", {}).values():
+            if x0 <= x <= x1 and y0 <= y <= y1 and mz["show"]():
+                return mz
+        return None
 
     def fly_sect_vis(key, on):
         for s_ in FLY.get("sects", ()):
@@ -16810,6 +16890,9 @@ def build_ui():
             it["xb"] = cv.create_image(W - m - xs, px(12), anchor="nw", image=xb(False), tags=("xbtn",))
             it["xi"] = cv.create_image(W - m - xs // 2, px(12) + xs // 2, image=I("x", 15, FC["mut"]), tags=("xbtn",))
             cv.tag_bind("xbtn", "<Button-1>", fly_close)
+            cv.bind("<Motion>", lambda e: fly_zone_hover(fly_zone_at(e.x, e.y)), add="+")
+            cv.bind("<Leave>", lambda e: fly_zone_hover(None), add="+")
+            cv.bind("<Button-1>", lambda e: (lambda mz: mz and mz["fn"]())(fly_zone_at(e.x, e.y)), add="+")
             cv.tag_bind("xbtn", "<Enter>", lambda e: (cv.itemconfigure(it["xb"], image=xb(True)),
                                                       cv.itemconfigure(it["xi"], image=I("x", 15, FC["fg"]))))
             cv.tag_bind("xbtn", "<Leave>", lambda e: (cv.itemconfigure(it["xb"], image=xb(False)),
@@ -17695,7 +17778,9 @@ def main():
             notify_error(APP_TITLE, "El programa ya está abierto. Buscalo en la barra de tareas.")
         log_event("INFO", "Se intentó abrir una segunda copia; se trajo al frente la existente")
         return
+    hang_watch(45, "arranque")
     root = build_ui()
+    root.after(800, hang_ok)                       # el bucle de la ventana ya responde: se deja de vigilar
     root.mainloop()
 
 
