@@ -1,4 +1,5 @@
-import importlib.machinery, importlib.util, tempfile, subprocess, faulthandler
+# Panel: zona de la flechita (Medir un juego / Refrescar PC) se ilumina por posición del mouse (puntero real) y se apaga
+import importlib.machinery, importlib.util, tempfile, subprocess, faulthandler, sys
 faulthandler.dump_traceback_later(40, exit=True)
 loader = importlib.machinery.SourceFileLoader("diag", "/home/claude/work/diagnostico_bios.pyw")
 spec = importlib.util.spec_from_loader("diag", loader); d = importlib.util.module_from_spec(spec); loader.exec_module(d)
@@ -12,17 +13,14 @@ def go():
 def s2():
     p = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.overrideredirect()][0]
     cv = [c for c in p.winfo_children() if c.winfo_class() == "Canvas"][0]
-    zs = list(d.__dict__.get("x", {}) or [])
-    hl = [i for i in cv.find_all() if cv.type(i) == "image" and cv.itemcget(i, "state") == "hidden"]
-    R["hidden_hl"] = len(hl)
-    # real pointer over each zone (warp)
-    shots = 0
-    for i in hl:
-        cv.itemconfigure(i, state="normal"); b = cv.bbox(i); cv.itemconfigure(i, state="hidden")
-        cv.event_generate("<Motion>", warp=True, x=(b[0]+b[2])//2, y=(b[1]+b[3])//2); root.update()
-        R.setdefault("lit", []).append(cv.itemcget(i, "state"))
-        subprocess.run(["import", "-window", "root", "/tmp/zz%d.png" % shots]); shots += 1
+    zs = root._fly_zones(); R["zones"] = len(zs)
+    for n, ((x0, y0, x1, y1), mz) in enumerate(zs):
+        cv.event_generate("<Motion>", warp=True, x=x1 - 20, y=(y0 + y1) // 2); root.update()
+        R.setdefault("lit", []).append(cv.itemcget(mz["ids"]["hl"], "image") == str(mz["im"][1]))
+        subprocess.run(["import", "-window", "root", "/tmp/zz%d.png" % n])
     cv.event_generate("<Motion>", warp=True, x=5, y=5); root.update()
-    R["after"] = [cv.itemcget(i, "state") for i in hl]
-    root.after(1500, lambda: (print(R, flush=True), root.destroy()))
+    R["off"] = all(cv.itemcget(mz["ids"]["hl"], "image") == str(mz["im"][0]) for _b, mz in zs)
+    root.after(800, lambda: (print(R, flush=True), root.destroy()))
 root.after(2500, go); root.mainloop()
+assert R["zones"] == 2 and all(R["lit"]) and R["off"], R
+print("OK ui_1573")

@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.4 Panel: la flechita de Medir un juego y de Refrescar PC va en un cuadradito redondeado del mismo tamaño y a la
+         misma distancia del borde que el ícono de la izquierda (simétrico, centrado); con el color del botón al pasar
+         el mouse. Inicio con Windows más rápido: la tarea esperaba 30 s después de iniciar sesión, ahora 5 s y con
+         prioridad normal (la tarea ya creada se actualiza sola al abrir). El registro anota cuánto tardó en abrir.
   1.57.3 Arreglado: con la 1.57.2 el panel podía dejar trabado el programa (ventanas en negro). La flechita del panel
          ahora se ilumina según dónde está el mouse, sin eventos que puedan rebotar. Si la ventana o el panel dejan de
          responder al abrirse, error_log.txt anota en qué línea quedó trabado
@@ -403,7 +407,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.3"
+VERSION = "1.57.4"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1290,7 +1294,11 @@ def autostart_command():
     return exe, '"%s" %s' % (script, AUTOSTART_ARG), os.path.dirname(script)
 
 
-def autostart_xml(user, exe, args, wd, delay_s=30):
+AUTOSTART_DELAY_S = 5             # antes 30 s: el programa es liviano y en la bandeja no molesta al iniciar
+AUTOSTART_V = 2                    # cambia si cambia la tarea: al abrir (como administrador) se actualiza sola
+
+
+def autostart_xml(user, exe, args, wd, delay_s=AUTOSTART_DELAY_S):
     """Definición de la tarea. Sin límite de tiempo (por defecto Windows la cortaría a las 72 h) y sin depender de la
     batería (por defecto no arrancaría en una notebook desenchufada)."""
     u = _xml_esc(user)
@@ -1306,7 +1314,7 @@ def autostart_xml(user, exe, args, wd, delay_s=30):
             '<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>'
             '<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>'
             '<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden>'
-            '<RunOnlyIfIdle>false</RunOnlyIfIdle><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\n'
+            '<RunOnlyIfIdle>false</RunOnlyIfIdle><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>6</Priority></Settings>\n'
             '  <Actions Context="Author"><Exec><Command>%s</Command><Arguments>%s</Arguments>'
             '<WorkingDirectory>%s</WorkingDirectory></Exec></Actions>\n'
             '</Task>\n') % (_xml_esc(APP_TITLE), u, delay_s, u, _xml_esc(exe), _xml_esc(args), _xml_esc(wd))
@@ -1352,7 +1360,8 @@ def autostart_enable():
             pass
     if ok:
         log_event("INFO", "Inicio con Windows activado (tarea programada '%s')" % AUTOSTART_TASK, context="%s %s" % (exe, args))
-        return True, "Listo: el programa va a arrancar en la bandeja cada vez que inicies sesión (30 s después)."
+        return True, ("Listo: el programa va a arrancar en la bandeja cada vez que inicies sesión (%d s después)."
+                      % AUTOSTART_DELAY_S)
     log_event("WARN", "No se pudo crear la tarea de inicio", context=out[:500])
     return False, "Windows no dejó crear la tarea de inicio: %s" % out[:200]
 
@@ -11331,6 +11340,7 @@ def build_ui():
     cards = []
     root._deck_cards = cards
     root._deck_hits = lambda: DECK.get("hits", ())
+    root._fly_zones = lambda: list(FLY.get("zones", {}).values())
     root._deck_render = lambda w_=None: deck_render(w_)
 
     ICO = DARK["neon"] if DK else UI_ACCENT              # color de los íconos de los botones
@@ -14827,7 +14837,14 @@ def build_ui():
             log_event("WARN", "No se pudo buscar actualizaciones", sys.exc_info())
         if IS_WINDOWS:
             try:
-                q.put(("autostart_state", autostart_exists()))
+                ex_ = autostart_exists()
+                if ex_ and is_admin() and ST.get("autostart_v") != AUTOSTART_V:
+                    ok_a, _m = autostart_enable()          # tarea vieja (30 s de espera): se actualiza una vez
+                    if ok_a:
+                        ST["autostart_v"] = AUTOSTART_V
+                        log_event("INFO", "Inicio con Windows actualizado: arranca %d s después de iniciar sesión"
+                                  % AUTOSTART_DELAY_S)
+                q.put(("autostart_state", ex_))
             except Exception:
                 log_event("WARN", "No se pudo consultar el inicio con Windows", sys.exc_info())
         if IS_WINDOWS and TRAY["want"]:
@@ -16778,28 +16795,31 @@ def build_ui():
         mz = f_._more
         z = mz.setdefault("ids", {})
         if not zw:
-            for k_ in ("hl", "sep", "ch"):
+            for k_ in ("hl", "ch"):
                 if k_ in z:
                     cv.itemconfigure(z[k_], state="hidden")
             return
         face = FC["hero"] if kind == "hero" else FC["surf"]
-        hc = mix_color(face, mz["col"], 0.26 if DK else 0.16)
-        lc = mix_color(face, mz["col"], 0.45) if kind == "hero" else FC["line"]
-        iw, ih = zw - px(8), h - px(14)
-        on_im = fly_img(("zone", iw, ih, hc), lambda: photo_rgba(*card_rgba(iw, ih, px(9), 0, hc, hc, hc, bw=0.0)))
+        # la flecha va en un cuadradito redondeado del mismo tamaño y a la misma distancia del borde que el ícono de
+        # la izquierda (simétrico): apenas marcado en reposo, con el color del botón al pasar el mouse
+        bs = px(34) if kind == "hero" else px(24)
+        mr = px(12) if kind == "hero" else px(8)
+        hc = mix_color(face, mz["col"], 0.30 if DK else 0.18)
+        rc = mix_color(face, FC["fg"], 0.07 if DK else 0.05)
+        on_im = fly_img(("zbox", bs, hc), lambda: photo_rgba(*card_rgba(bs, bs, px(8), 0, hc, hc, hc, bw=0.0)))
+        off_im = fly_img(("zbox", bs, rc), lambda: photo_rgba(*card_rgba(bs, bs, px(8), 0, rc, rc, rc, bw=0.0)))
+        mz["im"] = (off_im, on_im)
         if "hl" not in z:
-            z["hl"] = cv.create_image(0, 0, anchor="nw", image=on_im, state="hidden")
-            z["sep"] = cv.create_line(0, 0, 0, 0, fill=lc, width=1)
-            z["ch"] = cv.create_image(0, 0, image=I(mz["icon"], 15, mz["rest"]))
-        cv.itemconfigure(z["hl"], image=on_im)
-        cv.coords(z["hl"], zx + px(2), y + px(7))
-        cv.coords(z["sep"], zx, y + px(10), zx, y + h - px(10))
-        cv.coords(z["ch"], zx + zw // 2, y + h // 2)
+            z["hl"] = cv.create_image(0, 0, anchor="nw")
+            z["ch"] = cv.create_image(0, 0)
+        bx0 = zx + zw - mr - bs
+        by0 = y + (h - bs) // 2
         on_ = FLY.get("zh") is mz
-        cv.itemconfigure(z["hl"], state="normal" if on_ else "hidden")
-        cv.itemconfigure(z["sep"], state="hidden" if on_ else "normal")
-        cv.itemconfigure(z["ch"], state="normal")
-        for k_ in ("hl", "sep", "ch"):
+        cv.coords(z["hl"], bx0, by0)
+        cv.coords(z["ch"], bx0 + bs // 2, by0 + bs // 2)
+        cv.itemconfigure(z["hl"], image=on_im if on_ else off_im, state="normal")
+        cv.itemconfigure(z["ch"], image=I(mz["icon"], 14, mz["col"] if on_ else mz["rest"]), state="normal")
+        for k_ in ("hl", "ch"):
             cv.tag_raise(z[k_])
         FLY.setdefault("zones", {})[id(mz)] = ((zx, y, zx + zw, y + h), mz)
 
@@ -16816,9 +16836,8 @@ def build_ui():
             if m_ is None or "ids" not in m_ or "hl" not in m_["ids"]:
                 continue
             z = m_["ids"]
-            cv.itemconfigure(z["hl"], state="normal" if on_ else "hidden")
-            cv.itemconfigure(z["sep"], state="hidden" if on_ else "normal")
-            cv.itemconfigure(z["ch"], image=I(m_["icon"], 15, m_["col"] if on_ else m_["rest"]))
+            cv.itemconfigure(z["hl"], image=m_["im"][1 if on_ else 0])
+            cv.itemconfigure(z["ch"], image=I(m_["icon"], 14, m_["col"] if on_ else m_["rest"]))
         cv.configure(cursor="hand2" if mz is not None else "")
 
     def fly_zone_at(x, y):
@@ -16921,7 +16940,7 @@ def build_ui():
                     ids[i_] = (cv.create_image(0, 0, anchor="nw", tags=("card",)),
                                cv.create_window(0, 0, anchor="nw", window=f_))
                 mz = getattr(f_, "_more", None)
-                zw = (px(34) if s_["kind"] == "hero" else px(28)) if (mz and mz["show"]()) else 0
+                zw = (px(50) if s_["kind"] == "hero" else px(34)) if (mz and mz["show"]()) else 0
                 cv.coords(ids[i_][0], x - mg, y - mg)
                 cv.itemconfigure(ids[i_][0], image=im_, state="normal")
                 cv.coords(ids[i_][1], x + pad, y + pad)
@@ -17781,7 +17800,27 @@ def main():
     hang_watch(45, "arranque")
     root = build_ui()
     root.after(800, hang_ok)                       # el bucle de la ventana ya responde: se deja de vigilar
+    root.after(0, lambda: log_event("INFO", "Listo en %.1f s desde que Windows lo abrió%s" % (
+        proc_age_s(), " (inicio con Windows)" if START_HIDDEN[0] else "")))
     root.mainloop()
+
+
+def proc_age_s():
+    """Segundos desde que se creó este proceso (para saber cuánto tarda en abrir)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        c_, e_, k_, u_ = (wintypes.FILETIME() for _ in range(4))
+        if not k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(c_), ctypes.byref(e_), ctypes.byref(k_),
+                                   ctypes.byref(u_)):
+            return 0.0
+        ft = (c_.dwHighDateTime << 32) | c_.dwLowDateTime
+        return max(0.0, time.time() - (ft / 1e7 - 11644473600))
+    except Exception:
+        return 0.0
 
 
 if __name__ == "__main__":
