@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.2 Panel: la flechita de "Medir un juego" y la de "Refrescar PC" ahora están dentro de la misma tarjeta (mismo
+         color, sin el cuadrado de otro tono) y al pasar el mouse se ilumina solo esa zona, redondeada; el botón de
+         Medir un juego ya no pierde su ícono al cambiar de estado. Si al Python del programa le falta pip (instalador
+         viejo), se baja una vez del sitio oficial para poder sumar el lector de sensores; el instalador nuevo ya lo trae.
   1.57.1 Panel sin titileo (pasar de una parte a otra de una tarjeta ya no la apaga y la prende, y si nada cambió
          de tamaño no se reacomoda). La flechita de opciones se ilumina sola, distinta del botón (panel y ventana).
          Detalles técnicos: el registro aparece encima de las tarjetas; los botones y la luz rosa quedan donde están.
@@ -393,7 +397,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.1"
+VERSION = "1.57.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1415,7 +1419,57 @@ def add_user_site():
         pass
 
 
+GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"      # instalador oficial de pip (PyPA)
+PIP_BOOT = {"tried": False}
+
+
+def pip_ensure(say):
+    """El Python que trae el instalador viejo no tenía pip: si falta, se baja una sola vez el instalador oficial
+    de pip (bootstrap.pypa.io) y se instala para el usuario (no toca Archivos de programa). Devuelve True si quedó."""
+    def has_pip():
+        try:
+            r = subprocess.run([pip_python(), "-m", "pip", "--version"], capture_output=True, text=True, timeout=60,
+                               creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+            return r.returncode == 0
+        except Exception:
+            return False
+    if has_pip():
+        return True
+    if PIP_BOOT["tried"]:
+        return False
+    PIP_BOOT["tried"] = True
+    path = os.path.join(data_dir("temporales"), "get-pip.py")
+    try:
+        say("Falta pip (el instalador de paquetes de Python): bajándolo del sitio oficial (bootstrap.pypa.io)...")
+        data = _http_get(GET_PIP_URL, timeout=60)
+        if len(data) < 100000 or b"pip" not in data[:5000]:
+            raise RuntimeError("la descarga no parece el instalador de pip (%d bytes)" % len(data))
+        with open(path, "wb") as f:
+            f.write(data)
+        r = subprocess.run([pip_python(), path, "--user", "--no-warn-script-location", "--disable-pip-version-check"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+                           creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            tail = (r.stdout + "\n" + r.stderr).strip().splitlines()[-4:]
+            log_event("ERROR", "No se pudo instalar pip", context=" | ".join(tail))
+            return False
+        add_user_site()
+        log_event("INFO", "pip instalado (desde bootstrap.pypa.io) para poder sumar lo que falte")
+        return has_pip()
+    except Exception:
+        log_event("ERROR", "No se pudo bajar o instalar pip", sys.exc_info())
+        return False
+    finally:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+
+
 def pip_install(pkg, say):
+    if not pip_ensure(say):
+        return False, ("no hay pip en este Python y no se pudo instalar (sin internet o bloqueado). Reinstalá el "
+                       "programa con el instalador nuevo, que ya lo trae")
     in_venv = (getattr(sys, "base_prefix", sys.prefix) != sys.prefix)
     cmd = [pip_python(), "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--timeout", "30", "--retries", "3"]
     if not in_venv:
@@ -12534,23 +12588,6 @@ def build_ui():
         LAST["note_gm"] = cmp_ or None
         tiles_refresh(True)
 
-    def fly_hover_main(widgets, normal, over):
-        def enter(_e):
-            for x in widgets:
-                anim_bg(x, over)
-
-        def leave(_e):
-            try:
-                if root.winfo_containing(*root.winfo_pointerxy()) in widgets:
-                    return
-            except Exception:
-                pass
-            for x in widgets:
-                anim_bg(x, normal, 200)
-        for w__ in widgets:
-            w__.bind("<Enter>", enter, add="+")
-            w__.bind("<Leave>", leave, add="+")
-
     def open_last():
         open_report(LAST["dir"])
     root.after(300, refresh_last)
@@ -15974,7 +16011,7 @@ def build_ui():
     def fly_btn(parent, text, cmd, ico, keep=False, col=None):
         col = col or FC["ico"]
         b_ = tk.Label(parent, text=text, bg=FC["surf"], fg=FC["fg"], font=(base_font, 9, "bold"), anchor="w",
-                      padx=px(4), pady=px(5), image=fly_ibox(ico, col, size=26, ipt=14, pad=8), compound="left")
+                      padx=px(2), pady=px(5), image=fly_ibox(ico, col, size=24, ipt=13, pad=6), compound="left")
         fly_click([b_], cmd if keep else (lambda: fly_do(cmd)))
         fly_hover([b_], FC["surf"], FC["hover"])
         return b_
@@ -15996,15 +16033,11 @@ def build_ui():
                       wraplength=px(225))
         t2.pack(fill="x")
         FLY["hero_sub"] = t2
-        more_f = tk.Frame(f, bg=bg_, padx=px(10))
-        more_f.pack(side="right", fill="y")
-        tk.Frame(f, bg=mix_color(bg_, FC["acc"], 0.45), width=1).pack(side="right", fill="y", pady=px(4))
-        ch = tk.Label(more_f, bg=bg_, image=I("chevron-right", 17, FC["acc"]))
-        ch.pack(expand=True)
-        mparts = [main, sq, tx, t1, t2]
+        mparts = [f, main, sq, tx, t1, t2]
         fly_click(mparts, quick)
-        fly_hover([f, main, sq, tx, t1, t2, more_f, ch], bg_, FC["hero_h"])
-        fly_click([more_f, ch], lambda: fly_do(more))
+        fly_hover(mparts, bg_, FC["hero_h"])
+        f._more = {"fn": lambda: fly_do(more), "show": lambda: True, "icon": "chevron-right", "col": FC["acc"],
+                   "rest": FC["acc"]}
         hero_sub_update()
         return f
 
@@ -16288,23 +16321,11 @@ def build_ui():
         gfr = tk.Frame(cv, bg=FC["surf"], padx=px(2), pady=px(2))
         b__ = fly_btn(gfr, gt_, fly_game_click, gi_, keep=True, col=cols4[0])
         b__.pack(side="left", fill="both", expand=True)
-        ar_ = tk.Frame(gfr, bg=FC["surf"], cursor="hand2")          # zona propia: línea + flecha
-        tk.Frame(ar_, bg=FC["line"], width=1).pack(side="left", fill="y", pady=px(4))
-        arl = tk.Label(ar_, bg=FC["surf"], image=I("chevron-down-bold", 14, FC["mut"]), cursor="hand2", width=px(20))
-        arl.pack(side="left", fill="y")
-        for w__ in (ar_, arl):
-            w__.bind("<Button-1>", lambda e, a_=gfr: meas_menu(a_, topmost=True))
         fly_hover([gfr, b__], FC["surf"], FC["hover"])
-        arz = mix_color(FC["surf"], cols4[0], 0.20 if DK else 0.14)
-
-        def ar_on(on):                                # la flecha se ilumina sola: se distingue del botón
-            for w__ in (ar_, arl):
-                w__.configure(bg=arz if on else FC["surf"])
-            arl.configure(image=I("chevron-down-bold", 14, cols4[0] if on else FC["mut"]))
-        for w__ in (ar_, arl):
-            w__.bind("<Enter>", lambda e: ar_on(True), add="+")
-            w__.bind("<Leave>", lambda e: ar_on(False), add="+")
-        FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, ar_, None
+        # la flechita se dibuja en el lienzo, dentro de la misma tarjeta (mismo fondo, zona redondeada propia)
+        gfr._more = {"fn": lambda a_=gfr: meas_menu(a_, topmost=True), "icon": "chevron-down-bold", "col": cols4[0],
+                     "rest": FC["mut"], "show": lambda: bool(FLY.get("game_more_on"))}
+        FLY["game_btn"], FLY["game_more"], FLY["game_more_on"] = b__, None, fly_game_state()[0] == "Medir un juego"
         btns = [gfr]
         for t_, c_fn, ic_, col_ in (("PC Manager", open_pcm, "adjustments", cols4[1]),
                                     ("Chequeo de la PC", lambda: btn_check.invoke(), "stethoscope", cols4[2]),
@@ -16687,6 +16708,45 @@ def build_ui():
         FLY.setdefault("live", set()).add(key)
         return fly_img(key, make), mg
 
+    def fly_zone(f_, zx, y, zw, h, kind):
+        """Zona de la flechita a la derecha de una tarjeta: línea fina, flecha y, al pasar el mouse, un fondo
+        redondeado solo ahí (así se ve clarito si vas a tocar el botón o la flecha)."""
+        cv = FLY["cv"]
+        mz = f_._more
+        z = mz.setdefault("ids", {})
+        if not zw:
+            for k_ in ("hl", "sep", "ch"):
+                if k_ in z:
+                    cv.itemconfigure(z[k_], state="hidden")
+            return
+        face = FC["hero"] if kind == "hero" else FC["surf"]
+        hc = mix_color(face, mz["col"], 0.26 if DK else 0.16)
+        lc = mix_color(face, mz["col"], 0.45) if kind == "hero" else FC["line"]
+        iw, ih = zw - px(8), h - px(14)
+        on_im = fly_img(("zone", iw, ih, hc), lambda: photo_rgba(*card_rgba(iw, ih, px(9), 0, hc, hc, hc, bw=0.0)))
+        off_im = fly_img(("zone0", iw, ih), lambda: photo_rgba(iw, ih, bytes(iw * ih * 4)))
+        mz["im"] = (off_im, on_im)
+        if "hl" not in z:
+            tg = "zone%d" % id(f_)
+            z["hl"] = cv.create_image(0, 0, anchor="nw", image=off_im, tags=(tg,))
+            z["sep"] = cv.create_line(0, 0, 0, 0, fill=lc, width=1, tags=(tg,))
+            z["ch"] = cv.create_image(0, 0, image=I(mz["icon"], 15, mz["rest"]), tags=(tg,))
+
+            def hov(on):
+                cv.itemconfigure(z["hl"], image=mz["im"][1 if on else 0])
+                cv.itemconfigure(z["ch"], image=I(mz["icon"], 15, mz["col"] if on else mz["rest"]))
+                cv.itemconfigure(z["sep"], state="hidden" if on else "normal")
+                cv.configure(cursor="hand2" if on else "")
+            cv.tag_bind(tg, "<Enter>", lambda e: hov(True))
+            cv.tag_bind(tg, "<Leave>", lambda e: hov(False))
+            cv.tag_bind(tg, "<Button-1>", lambda e: mz["fn"]())
+        cv.coords(z["hl"], zx + px(2), y + px(7))
+        cv.coords(z["sep"], zx, y + px(10), zx, y + h - px(10))
+        cv.coords(z["ch"], zx + zw // 2, y + h // 2)
+        for k_ in ("hl", "sep", "ch"):
+            cv.itemconfigure(z[k_], state="normal")
+        cv.tag_raise("zone%d" % id(f_))
+
     def fly_sect_vis(key, on):
         for s_ in FLY.get("sects", ()):
             if s_["key"] == key:
@@ -16777,11 +16837,15 @@ def build_ui():
                 if ids[i_] is None:
                     ids[i_] = (cv.create_image(0, 0, anchor="nw", tags=("card",)),
                                cv.create_window(0, 0, anchor="nw", window=f_))
+                mz = getattr(f_, "_more", None)
+                zw = (px(34) if s_["kind"] == "hero" else px(28)) if (mz and mz["show"]()) else 0
                 cv.coords(ids[i_][0], x - mg, y - mg)
                 cv.itemconfigure(ids[i_][0], image=im_, state="normal")
                 cv.coords(ids[i_][1], x + pad, y + pad)
-                cv.itemconfigure(ids[i_][1], width=cw - 2 * pad, height=h - 2 * pad, state="normal")
+                cv.itemconfigure(ids[i_][1], width=cw - 2 * pad - zw, height=h - 2 * pad, state="normal")
                 s_["boxes"][i_] = (x, y, cw, h)
+                if mz:
+                    fly_zone(f_, x + cw - zw, y, zw, h, s_["kind"])
             y += h + gap
             if s_["kind"] == "hero" and FLY.get("uptime"):
                 t_up, c_up = FLY["uptime"]
@@ -17086,16 +17150,14 @@ def build_ui():
             if not gb_.winfo_exists():
                 return
             gt_, gi_, ge_ = fly_game_state()
-            ar_ = FLY.get("game_more")
-            show_ = gt_ == "Medir un juego" and ge_
-            if ar_ is not None and FLY.get("game_more_on") != show_:      # solo si cambió (nada de redibujar seguido)
+            show_ = bool(gt_ == "Medir un juego" and ge_)
+            if FLY.get("game_more_on") != show_:      # solo si cambió (nada de redibujar seguido)
                 FLY["game_more_on"] = show_
-                if show_:
-                    ar_.pack(side="right", fill="y", before=gb_)       # primero la flecha: siempre tiene su lugar
-                else:
-                    ar_.pack_forget()
+                FLY["sig"] = None
+                fly_relayout()
             if gb_.cget("text") != gt_:
-                gb_.configure(text=gt_, image=I(gi_, 16, FC["ico"] if ge_ else FC["mut"], gap=8),
+                gb_.configure(text=gt_, image=fly_ibox(gi_, card_colors[0] if ge_ else FC["mut"], size=24, ipt=13,
+                                                       pad=6),
                               fg=FC["fg"] if ge_ else FC["mut"], cursor="hand2" if ge_ else "")
         except Exception:
             pass

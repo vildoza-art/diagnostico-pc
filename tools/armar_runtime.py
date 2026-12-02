@@ -1,5 +1,6 @@
 """Arma un Python portátil para el instalador: copia el Python con el que se ejecuta este script (con tkinter),
-sin lo que no hace falta, y le agrega pystray y Pillow. Uso: python tools/armar_runtime.py <carpeta_destino>"""
+sin lo que no hace falta, y le agrega pystray, Pillow y pip (pip hace falta para instalar solo, si se necesita,
+el lector de sensores LibreHardwareMonitor). Uso: python tools/armar_runtime.py <carpeta_destino>"""
 import os
 import shutil
 import subprocess
@@ -29,9 +30,9 @@ def main():
     site = os.path.join(dst, "Lib", "site-packages")
     os.makedirs(site, exist_ok=True)
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-compile", "--disable-pip-version-check",
-                           "--target", site, "pystray", "pillow"])
+                           "--target", site, "pystray", "pillow", "pip"])
     exe = os.path.join(dst, "python.exe")
-    subprocess.check_call([exe, "-c", "import tkinter, pystray, PIL; tkinter.Tcl().eval('info patchlevel'); "
+    subprocess.check_call([exe, "-c", "import tkinter, pystray, PIL, pip; tkinter.Tcl().eval('info patchlevel'); "
                                       "print('runtime ok', __import__('sys').version)"])
     total = sum(os.path.getsize(os.path.join(r, f)) for r, _d, fs in os.walk(dst) for f in fs)
     print("Python portátil listo en %s (%.0f MB)" % (dst, total / 2 ** 20))
