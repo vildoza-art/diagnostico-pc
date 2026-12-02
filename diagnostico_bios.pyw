@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.57.6 Cancelar desde el panel sin ventanita (se cerraba junto con el panel y la medición seguía): primer toque en
+         la cruz → el botón dice "¿Cancelar?"; el segundo, dentro de 4 s, cancela. Al iniciar con Windows, si algo
+         muestra la ventana grande en el primer minuto sin que la pidas, vuelve a la bandeja (y el registro anota qué
+         la mostró). La actualización de la tarea de inicio ya no se repite en cada arranque.
   1.57.5 Panel: mientras medís un juego, a la derecha del botón aparece una cruz para cancelar la medición (pregunta
          antes). Ícono de la bandeja: un aviso de "soltó el clic" repetido sin su "apretó" ya no cuenta como segundo
          clic (eso abría el programa completo con un solo clic) y, si se abre el programa completo, el registro anota
@@ -411,7 +415,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.57.5"
+VERSION = "1.57.6"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -11364,6 +11368,7 @@ def build_ui():
     root._deck_hits = lambda: DECK.get("hits", ())
     root._fly_zones = lambda: list(FLY.get("zones", {}).values())
     root._state = S
+    root._restore = lambda: restore_window()
     root._deck_render = lambda w_=None: deck_render(w_)
 
     ICO = DARK["neon"] if DK else UI_ACCENT              # color de los íconos de los botones
@@ -14865,6 +14870,10 @@ def build_ui():
                     ok_a, _m = autostart_enable()          # tarea vieja (30 s de espera): se actualiza una vez
                     if ok_a:
                         ST["autostart_v"] = AUTOSTART_V
+                        try:
+                            save_settings(dict(ST))           # que no se rehaga en cada inicio
+                        except Exception:
+                            pass
                         log_event("INFO", "Inicio con Windows actualizado: arranca %d s después de iniciar sesión"
                                   % AUTOSTART_DELAY_S)
                 q.put(("autostart_state", ex_))
@@ -15388,14 +15397,14 @@ def build_ui():
                           "juego)" % (S.pop("hud_n"), S.pop("hud_sum", 0.0) / n_, S.pop("hud_slow", 0),
                                       S.pop("hud_ms", 0.0), S.pop("hud_ms2", 0.0)))
 
-    def cancel_game():
+    def cancel_game(confirm=True):
         from tkinter import messagebox
         pm_ = S["pm"]
         if pm_ is None:
             return
-        par_ = FLY["win"] if (FLY.get("win") is not None and root.state() != "normal") else root
-        if not messagebox.askyesno(APP_TITLE, "¿Cancelar la medición?\n\nLos datos grabados hasta ahora quedan guardados sin analizar.",
-                                   parent=par_):
+        if confirm and not messagebox.askyesno(
+                APP_TITLE, "¿Cancelar la medición?\n\nLos datos grabados hasta ahora quedan guardados sin analizar.",
+                parent=root):
             btn_cancel.configure(state="normal")
             return
 
@@ -15961,6 +15970,7 @@ def build_ui():
             say("No se pudo crear el ícono de la bandeja; el programa sigue en la barra de tareas.")
 
     def restore_window():
+        BOOT["user"] = True
         if FIRST_SHOW["pending"]:            # arrancó oculto con Windows: primera vez que se ve, con la barra oscura
             FIRST_SHOW["pending"] = False
             show_dark(root, root.deiconify)
@@ -17270,10 +17280,25 @@ def build_ui():
             FLY["win"].after(150, fly_game_refresh)
 
     def fly_game_cancel():
-        """Cancelar la medición desde el panel (pregunta antes, con la ventanita encima del panel)."""
+        """Cancelar la medición desde el panel. Sin ventanita aparte (el panel se cierra al perder el foco y se
+        llevaba la pregunta con él): el primer toque en la cruz pide confirmar en el mismo botón, el segundo
+        (dentro de 4 s) cancela."""
         c_ = PG.get("cancel")
-        if c_:
-            on_cancel_click()
+        if not c_:
+            return
+        if time.time() - FLY.get("cancel_arm", 0) > 4:
+            FLY["cancel_arm"] = time.time()
+            fly_game_refresh()
+            if FLY.get("win") is not None:
+                FLY["win"].after(4100, fly_game_refresh)
+            return
+        FLY["cancel_arm"] = 0
+        live_var.set("Cancelando...")
+        try:
+            c_(confirm=False)
+        except TypeError:
+            c_()
+        fly_game_refresh()
 
     def fly_game_refresh():
         gb_ = FLY.get("game_btn")
@@ -17299,10 +17324,13 @@ def build_ui():
                                    fn=lambda a_=FLY["game_fr"]: meas_menu(a_, topmost=True))
                 FLY["sig"] = None
                 fly_relayout()
-            if gb_.cget("text") != gt_:
-                gb_.configure(text=gt_, image=fly_ibox(gi_, card_colors[0] if ge_ else FC["mut"], size=24, ipt=13,
-                                                       pad=6),
-                              fg=FC["fg"] if ge_ else FC["mut"], cursor="hand2" if ge_ else "")
+            armed_ = mode_ == "cancel" and time.time() - FLY.get("cancel_arm", 0) <= 4
+            txt_ = "¿Cancelar?" if armed_ else gt_
+            if gb_.cget("text") != txt_:
+                gb_.configure(text=txt_, image=fly_ibox(gi_, card_colors[0] if ge_ else FC["mut"], size=24, ipt=13,
+                                                        pad=6),
+                              fg=LVL_COL["bad"] if armed_ else (FC["fg"] if ge_ else FC["mut"]),
+                              cursor="hand2" if ge_ else "")
         except Exception:
             pass
 
@@ -17750,8 +17778,19 @@ def build_ui():
     root.report_callback_exception = tk_exc
     root.protocol("WM_DELETE_WINDOW", on_close_button)
     # si otra copia (o Windows) muestra la ventana mientras estaba oculta en la bandeja, Tk se pone al día
+    BOOT = {"t0": time.time(), "user": False, "logged": False}
+
     def on_map(e):
         if e.widget is not root:
+            return
+        if START_HIDDEN[0] and not BOOT["user"] and time.time() - BOOT["t0"] < 60:
+            # arrancó con Windows y nadie pidió la ventana: se vuelve a la bandeja (y se anota quién la mostró)
+            if not BOOT["logged"]:
+                BOOT["logged"] = True
+                import traceback
+                log_event("INFO", "Al iniciar con Windows algo mostró la ventana: se volvió a ocultar en la bandeja",
+                          context="".join(traceback.format_stack(limit=8))[-1500:])
+            root.after(10, root.withdraw)
             return
         if root.state() == "withdrawn":
             root.deiconify()

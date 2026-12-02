@@ -12,7 +12,9 @@ def go():
     S = root._state
     ps, pset, pd = root._prog
     S["pm"] = object()
-    ps("Midiendo el juego — 00:05", det=False, cancel=lambda: R.__setitem__("cancel", R["cancel"] + 1))
+    def canc(confirm=True):
+        R["cancel"] += 1; R["confirm"] = confirm
+    ps("Midiendo el juego — 00:05", det=False, cancel=canc)
     root._fly_open(); root.after(1500, s2)
 def s2():
     p = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.overrideredirect()][0]
@@ -23,7 +25,12 @@ def s2():
     cv.event_generate("<Motion>", warp=True, x=x1 - 20, y=(y0 + y1) // 2); root.update()
     subprocess.run(["import", "-window", "root", "/tmp/zcancel.png"])
     cv.event_generate("<Button-1>", x=x1 - 20, y=(y0 + y1) // 2); root.update()
+    R["after1"] = R["cancel"]
+    R["armed_text"] = any(getattr(w, "cget", None) and w.winfo_class() == "Label" and w.cget("text") == "¿Cancelar?"
+                          for w in [x for f in p.winfo_children() for x in f.winfo_children()] + list(p.winfo_children()))
+    subprocess.run(["import", "-window", "root", "/tmp/zarmed.png"])
+    cv.event_generate("<Button-1>", x=x1 - 20, y=(y0 + y1) // 2); root.update()
     root.after(500, lambda: (print(R, flush=True), root.destroy()))
 root.after(2500, go); root.mainloop()
-assert R["xzones"] == 1 and R["cancel"] == 1, R
+assert R["xzones"] == 1 and R["after1"] == 0 and R["cancel"] == 1 and R["confirm"] is False, R
 print("OK ui_1575")
