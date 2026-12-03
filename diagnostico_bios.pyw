@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.58.2 Panel chico gigante al iniciar con Windows: la escala se tomaba de la pantalla donde estaba el mouse (la TV
+         al 150 %); ahora, al iniciar oculto, se usa el monitor principal (el de la bandeja). Ajustes: ya no se olvida
+         que el logo y la tarea de inicio están al día (se rehacían en cada arranque).
   1.58.1 Bandeja: un solo clic ya no abre el programa completo cuando Windows avisa "doble clic" de más (pasaba con el
          ícono en los ocultos de la flecha ^); el programa completo se abre solo con dos clics reales. Conexión de la
          partida: si no la encuentra, el informe dice cuál fue la conexión con más tráfico y por qué se descartó, y
@@ -427,7 +430,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.58.1"
+VERSION = "1.58.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -11019,7 +11022,8 @@ SETTINGS_KEYS = {"theme": "Oscuro", "tray": True, "autostart": False, "ask_admin
                  "hud_mode": HUD_MODES[0], "hud_corner": HUD_CORNERS[0], "hud_size": "Normal",
                  "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True,
                  "details": False, "drv_skip": "", "hz_skip": [],
-                 "meas_net": True}
+                 "meas_net": True,
+                 "icon_v": 0, "autostart_v": 0}
 
 
 def settings_path():
@@ -11208,7 +11212,9 @@ def build_ui():
     # con un ícono en blanco en la barra de tareas. iconphoto (arriba) ya lo pone en todas las ventanas.
     # La escala sale del monitor donde está el mouse al abrir (ahí está mirando el usuario) y la ventana se abre en
     # ese monitor. Con varios monitores a distinta escala, cada uno se ve nítido (antes Windows estiraba la imagen).
-    START_MON = monitor_at() if DPI_MODE in ("pmv2", "pm") else None
+    # Al iniciar con Windows no hay nadie mirando y el mouse puede estar en otra pantalla (p. ej. la TV al 150 %):
+    # ahí se usa el monitor principal, que es donde está la bandeja y se abre el panel chico.
+    START_MON = (monitor_at(0, 0) if START_HIDDEN[0] else monitor_at()) if DPI_MODE in ("pmv2", "pm") else None
     if START_MON and START_MON.get("dpi"):
         try:
             from tkinter import font as tkfont
@@ -11233,6 +11239,8 @@ def build_ui():
     except Exception:
         UI_SCALE = 1.0
     UI_SCALE = max(1.0, min(4.0, UI_SCALE))
+    log_event("INFO", "Escala de pantalla %.0f %%%s" % (UI_SCALE * 100, " (monitor principal, inicio con Windows)"
+                                                          if START_HIDDEN[0] else ""))
 
     def px(n):
         """Tamaño en píxeles reales para un tamaño pensado al 100 % de escalado."""
