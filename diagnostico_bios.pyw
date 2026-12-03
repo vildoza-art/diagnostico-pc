@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.58.3 Panel chico: si la escala con la que arrancó el programa no es la del monitor de la bandeja (pasa con la
+         pantalla virtual de Apollo al jugar desde el celu, o con la TV), al abrir el panel el programa se reabre solo
+         en la bandeja con la escala correcta (salvo que haya algo en curso: medición, modo juego, ventana abierta).
   1.58.2 Panel chico gigante al iniciar con Windows: la escala se tomaba de la pantalla donde estaba el mouse (la TV
          al 150 %); ahora, al iniciar oculto, se usa el monitor principal (el de la bandeja). Ajustes: ya no se olvida
          que el logo y la tarea de inicio están al día (se rehacían en cada arranque).
@@ -430,7 +433,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.58.2"
+VERSION = "1.58.3"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -3105,13 +3108,13 @@ def update_apply(data, target=None, allow_older=False):
     return ver
 
 
-def relaunch_after_update(hidden=False):
+def relaunch_after_update(hidden=False, extra=()):
     """Abre la versión nueva (con los mismos permisos) y la copia actual se cierra después."""
     exe = sys.executable
     w = os.path.join(os.path.dirname(exe), "pythonw.exe")
     if os.path.isfile(w):
         exe = w
-    args = [exe, os.path.abspath(__file__), "--relanzado"] + ([AUTOSTART_ARG] if hidden else [])
+    args = [exe, os.path.abspath(__file__), "--relanzado"] + ([AUTOSTART_ARG] if hidden else []) + list(extra)
     subprocess.Popen(args, cwd=APP_DIR, creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0, close_fds=True)
 
 
@@ -11239,6 +11242,8 @@ def build_ui():
     except Exception:
         UI_SCALE = 1.0
     UI_SCALE = max(1.0, min(4.0, UI_SCALE))
+    if "--panel" in sys.argv:                 # reabierto para ajustar la escala: se muestra el panel que se pidió
+        root.after(500, lambda: (q.put(("tray", "panel")), ensure_poll()))
     log_event("INFO", "Escala de pantalla %.0f %%%s" % (UI_SCALE * 100, " (monitor principal, inicio con Windows)"
                                                           if START_HIDDEN[0] else ""))
 
@@ -16527,11 +16532,41 @@ def build_ui():
             log_event("WARN", "Panel de la bandeja: no se pudieron leer los datos", sys.exc_info())
         return d_
 
+    def fly_scale_restart():
+        """El panel se abre en el monitor de la bandeja. Si la escala con la que arrancó el programa es de otra pantalla
+        (la TV, o la pantalla virtual de Apollo al jugar desde el celu) el panel saldría gigante o chiquito: si no hay
+        nada en curso, el programa se reabre solo en la bandeja con la escala de ese monitor y muestra el panel."""
+        if DPI_MODE not in ("pmv2", "pm"):
+            return False
+        m_ = monitor_at(0, 0)
+        if not m_ or not m_.get("dpi"):
+            return False
+        want = max(1.0, min(4.0, m_["dpi"] / 96.0))
+        if abs(want - UI_SCALE) < 0.05:
+            return False
+        if "--panel" in sys.argv and proc_age_s() < 60:
+            return False                          # recién reabierto por esto: no entrar en un bucle
+        busy_ = activity() or GM["on"] or root.state() == "normal"
+        log_event("INFO", "Panel: la escala del programa (%.0f %%) no es la de la pantalla de la bandeja (%.0f %%)%s"
+                  % (UI_SCALE * 100, want * 100, "; hay algo en curso, no se reabre" if busy_ else "; se reabre"))
+        if busy_:
+            return False
+        try:
+            save_settings(current_settings())
+            relaunch_after_update(True, ["--panel"])
+        except Exception:
+            log_event("ERROR", "No se pudo reabrir el programa para ajustar la escala", sys.exc_info())
+            return False
+        close()
+        return True
+
     def fly_open():
         if FLY["win"] is not None:
             fly_close()
             return
         if time.time() - FLY["closed_at"] < 0.4:      # el clic en el ícono que lo cerró no lo vuelve a abrir
+            return
+        if fly_scale_restart():
             return
         hang_watch(20, "abrir el panel")
         root.after(1500, hang_ok)
