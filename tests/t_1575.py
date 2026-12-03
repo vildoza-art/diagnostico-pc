@@ -28,4 +28,7 @@ assert ev == ["open"], ev
 # dos clics reales seguidos (con sus "apretó"): también el programa completo
 ev.clear(); click(0x0201, 13000); click(0x0202, 13050); click(0x0201, 13150); click(0x0202, 13200); time.sleep(0.5)
 assert ev == ["open"], ev
+# aviso de "doble clic" de Windows con UN solo clic (apretó, soltó, doble sin segundo soltó): solo el panel
+ev.clear(); click(0x0201, 17000); click(0x0202, 17050); i._on_notify(0, 0x0203); time.sleep(0.6)
+assert ev == ["panel"], ev
 print("OK t_1575")

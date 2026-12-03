@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.58.1 Bandeja: un solo clic ya no abre el programa completo cuando Windows avisa "doble clic" de más (pasaba con el
+         ícono en los ocultos de la flecha ^); el programa completo se abre solo con dos clics reales. Conexión de la
+         partida: si no la encuentra, el informe dice cuál fue la conexión con más tráfico y por qué se descartó, y
+         resumen.json guarda las conexiones vistas (para corregir la detección).
   1.58.0 Logo nuevo: pulso con degradado celeste → violeta → rosa (los colores de las luces del programa) sobre barritas
          de colores suaves, en un cuadrado redondeado con borde en degradado. Cambia en la ventana, la barra de tareas,
          la bandeja y el instalador; los accesos directos ya creados toman el logo nuevo solos (se rehace icono.ico
@@ -423,7 +427,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.58.0"
+VERSION = "1.58.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("ram", "Memoria RAM"),
@@ -1711,12 +1715,11 @@ def tray_icon_class(base, on_event):
                 self._note(lparam)
             if lparam in (0x0201, 0x0204):                         # WM_LBUTTONDOWN / WM_RBUTTONDOWN
                 self._down_ok = self._down_seen = True
-            if lparam in (0x0203, 0x0206):                         # doble clic que avisa Windows (izq./der.)
-                self._cancel()
-                self._skip_up, self._last_up = True, None
-                self._front()
-                self._why_open("doble clic avisado por Windows")
-                on_event("open")
+            if lparam in (0x0203, 0x0206):
+                # "doble clic" que avisa Windows: cuenta solo como el segundo "apretó". Lo que abre el programa
+                # completo es el segundo "soltó" a tiempo (más abajo). Windows a veces manda este aviso con un solo
+                # clic (íconos ocultos de la flecha ^): sin un segundo "soltó" no pasa nada y se abre el panel.
+                self._down_seen = True
                 return None
             if lparam in (0x0202, 0x0205):                         # WM_LBUTTONUP, WM_RBUTTONUP
                 try:
@@ -3804,25 +3807,34 @@ def match_net_analyze(flows, owners, game=None, pings=None, t0=None, t1=None):
     """Elige las conexiones de la partida (las del juego, o las de mucho tráfico de un programa que no sea navegador,
     Discord ni Windows) y saca sus números. Lógica pura: se prueba sin Windows."""
     g_ = (game or "").lower()
-    cands = []
-    for (lp, ip, rp), f_ in flows.items():
+    cands, top = [], []
+    for (lp, ip, rp), f_ in sorted(flows.items(), key=lambda kv: -len(kv[1]["in"])):
         proc = owners.get(lp, "")
-        if proc in MN_SKIP_PROCS:
-            continue
-        if g_ and proc and proc != g_:
-            continue
         ins = sorted(f_["in"])
-        if len(ins) < 100:
-            continue
-        dur = ins[-1] - ins[0]
-        if dur < 20:
-            continue
-        cands.append((len(ins), lp, ip, rp, proc, ins, f_["out"]))
+        dur = (ins[-1] - ins[0]) if ins else 0
+        why = ""
+        if proc in MN_SKIP_PROCS:
+            why = "programa que no es el juego"
+        elif g_ and proc and proc != g_:
+            why = "otro programa"
+        elif len(ins) < 100:
+            why = "pocos paquetes"
+        elif dur < 20:
+            why = "duró menos de 20 s"
+        if len(top) < 8:                         # para revisar por qué no se encontró la partida
+            top.append({"ip": ip, "port": rp, "local_port": lp, "proc": proc, "n_in": len(ins), "n_out": f_["out"],
+                        "dur_s": round(dur, 1), "why": why})
+        if not why:
+            cands.append((len(ins), lp, ip, rp, proc, ins, f_["out"]))
     cands.sort(reverse=True)
     peers = []
     for n_, lp, ip, rp, proc, ins, out in cands[:6]:
         st = _gaps_stats(ins)
         if not st or (st["rate"] or 0) < 5:
+            for t_ in top:
+                if (t_["local_port"], t_["ip"], t_["port"]) == (lp, ip, rp):
+                    t_["why"] = "tráfico salteado (%s paquetes/s)" % (round(st["rate"], 1) if st and st["rate"]
+                                                                       else "menos de 5")
             continue
         pv = [v for _t, v in (pings or {}).get(ip, [])]
         ok = sorted(v for v in pv if v >= 0)
@@ -3832,7 +3844,7 @@ def match_net_analyze(flows, owners, game=None, pings=None, t0=None, t1=None):
                           ping_med=ok[len(ok) // 2] if ok else None,
                           ping_p95=ok[int(0.95 * (len(ok) - 1))] if ok else None,
                           ping_loss=(100.0 * (len(pv) - len(ok)) / len(pv)) if pv and ok else None))
-    return {"peers": peers, "t0": t0, "t1": t1, "game": game, "n_flows": len(flows)}
+    return {"peers": peers, "t0": t0, "t1": t1, "game": game, "n_flows": len(flows), "top": top}
 
 
 def ip_geo(ip):
@@ -3934,6 +3946,11 @@ def match_net_lines(mn, inet=None, out_ranges=None):
                "usa TCP?)")
         if mn.get("format_problem"):
             msg = "Packet Monitor respondió en un formato que el programa todavía no reconoce (se guardó una muestra)"
+        t0_ = (mn.get("top") or [None])[0]
+        if t0_ and t0_.get("n_in"):
+            msg += ". La conexión con más tráfico fue %s:%s (%s, %d paquetes en %.0f s%s)" % (
+                t0_["ip"], t0_["port"], t0_.get("proc") or "programa desconocido", t0_["n_in"], t0_.get("dur_s") or 0,
+                (", descartada: " + t0_["why"]) if t0_.get("why") else "")
         F.append((INFO, "Conexión de la partida", msg + ".", ""))
         return F
     main_rate = max((x.get("rate") or 0) for x in peers)
@@ -4002,7 +4019,9 @@ def match_net_summary(mn):
         return None
     keep = ("ip", "port", "proc", "rate", "med_ms", "gaps", "gap_max", "gaps_min", "jit_p95", "play_s", "ping_med",
             "ping_p95", "ping_loss", "geo", "gap_at")
-    return {"peers": [{k: p_.get(k) for k in keep} for p_ in (mn.get("peers") or [])[:4]], "error": mn.get("error")}
+    return {"peers": [{k: p_.get(k) for k in keep} for p_ in (mn.get("peers") or [])[:4]], "error": mn.get("error"),
+            "n_flows": mn.get("n_flows"), "lines": mn.get("lines"), "parsed": mn.get("parsed"),
+            "top": (mn.get("top") or [])[:8]}
 
 
 # ---- Test de red rápido (desde el panel): 10 s quieto + 10 s descargando + 10 s subiendo, con ping a internet.
