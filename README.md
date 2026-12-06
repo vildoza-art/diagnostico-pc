@@ -6,6 +6,8 @@
 
 Programa para Windows 10 y 11 que mide el rendimiento de los juegos (FPS, caídas y tirones, y qué los causa), revisa la estabilidad de la PC (errores de hardware, reinicios, RAM) y trae un PC Manager con limpieza, programas de inicio, "Refrescar PC" y test de red para jugar online.
 
+También tiene un **panel para tablet**: activalo en *Opciones avanzadas → Panel para tablet* y mirá temperaturas, FPS, VRAM y más en vivo desde el navegador de una tablet o celular de tu casa (anda hasta en Android 4.4).
+
 ## Cómo instalarlo
 
 1. Entrá a **[Releases](../../releases/latest)** y bajá `Instalar_DiagnosticoPC_vX.Y.Z.exe`.

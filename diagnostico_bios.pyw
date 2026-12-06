@@ -14,6 +14,13 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.59.0 Panel para tablet (Opciones avanzadas → Panel para tablet, apagado de fábrica): una página para ver la PC en
+         vivo desde el navegador de una tablet, celular o TV de la casa. Medidores de temperatura de CPU y GPU, uso,
+         GHz, consumo, hotspot, VRAM, errores WHEA, FPS del juego con 1 % low (PresentMon de HWiNFO, dice qué juego
+         mide), RAM, latencia y velocidad de red, gráficos de 2 minutos, máximos de la sesión, alertas y pantalla
+         completa. Lee HWiNFO (nombres en español e inglés). Solo responde a la red de la casa, no se despierta mientras
+         nadie mira y todo el dibujo lo hace el aparato que mira. Con administrador abre el firewall solo para la red
+         privada y la red local, y borra esa regla al apagar el panel. Avisa si la red de Windows está como Pública.
   1.58.3 Panel chico: si la escala con la que arrancó el programa no es la del monitor de la bandeja (pasa con la
          pantalla virtual de Apollo al jugar desde el celu, o con la TV), al abrir el panel el programa se reabre solo
          en la bandeja con la escala correcta (salvo que haya algo en curso: medición, modo juego, ventana abierta).
@@ -433,10 +440,10 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.58.3"
+VERSION = "1.59.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
-                ("sens", "Sensores"), ("ram", "Memoria RAM"),
+                ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
                 ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"))
 EXPERT_SECTION = ("cc", "Curve Optimizer por núcleo (CoreCycler)")
 EXPERT_SHOW, EXPERT_HIDE = "▸ Mostrar opciones de experto (overclock)", "▾ Ocultar opciones de experto"
@@ -2502,6 +2509,717 @@ def reanalyze_capture(path, target=165, game=None, progress=None):
     if not frames:
         fp["error"] = note
     return fp
+
+
+# ----------------------------------------------------------------------------------------------
+# PANEL PARA TABLET: una página web liviana que muestra la PC en vivo en el navegador de otro aparato de la casa
+# (tablet, celular, TV). Apagado de fábrica. Solo responde a la red de la casa. No se despierta mientras nadie
+# mira: el servidor espera conexiones bloqueado (sin consultas periódicas) y cada pedido lee HWiNFO una vez.
+# Toda la parte visual (medidores, gráficos) la dibuja el aparato que mira, no la PC.
+# ----------------------------------------------------------------------------------------------
+import socket
+import ipaddress
+PANEL_PORT_DEFAULT = 8765
+PANEL_FW_RULE = "DiagnosticoPC - Panel para tablet"
+PANEL_NO_JUEGOS = ("claude", "dwm.exe", "explorer", "brave", "chrome", "msedge", "firefox", "opera", "discord",
+              "steamwebhelper", "epicgameslauncher", "spotify", "obs64", "hwinfo", "pythonw", "python.exe",
+              "applicationframehost", "searchhost", "shellexperiencehost", "textinputhost", "whatsapp")
+
+
+def _panel_fps_prio(n):
+    """Qué lectura de FPS usar: lo que se ve en pantalla primero (PresentMon dentro de HWiNFO)."""
+    if "displayed" in n or "mostrad" in n:
+        return 3
+    if "presented" in n or "present" in n:
+        return 2
+    return 1
+
+
+def panel_resumir(lecturas):
+    """Saca de todas las lecturas solo lo que muestra el panel (una pasada, sin guardar nada).
+    Reconoce los nombres de HWiNFO en inglés y en español."""
+    r = {}
+    fps = {}  # nombre del sensor -> {"avg": (prioridad, valor), "low": ..., "ft": valor}
+
+    def mayor(clave, v):
+        if clave not in r or v > r[clave]:
+            r[clave] = v
+
+    for sname, tipo, nombre, unidad, v in lecturas:
+        h, n, u = sname.lower(), nombre.lower(), unidad.lower()
+        # --- FPS: PresentMon/RTSS a través de HWiNFO ---
+        if "gpu busy" in n and "avg" in n:
+            fps.setdefault(sname, {})["busy"] = v
+            continue
+        es_fps = u == "fps" or "framerate" in n or "cuadros por segundo" in n
+        es_ft = ("frame time" in n or "frametime" in n) and u == "ms"
+        if es_fps or es_ft:
+            if not 0 <= v < 5000:
+                continue
+            f = fps.setdefault(sname, {})
+            if "0.1%" in n or "99%" in n or "high" in n:
+                continue
+            pr = _panel_fps_prio(n)
+            if es_ft:
+                if "avg" in n or "prom" in n or "(" not in n:
+                    if pr >= f.get("ft", (0, 0))[0]:
+                        f["ft"] = (pr, v)
+            elif "1% low" in n or "1% bajo" in n or ("1%" in n and "(1%)" not in n):
+                if pr >= f.get("low", (0, 0))[0]:
+                    f["low"] = (pr, v)
+            elif "(1%)" in n:
+                continue
+            elif "avg" in n or "prom" in n or "(" not in n:
+                if pr >= f.get("avg", (0, 0))[0]:
+                    f["avg"] = (pr, v)
+            continue
+        # --- CPU ---
+        if h.startswith("cpu"):
+            if tipo == "temperature" and ("tctl" in n or "tdie" in n) and "ccd" not in n:
+                mayor("cpu_temp", v)
+            elif tipo == "power" and ("package" in n or "total cpu power" in n or "potencia total de cpu" in n):
+                mayor("cpu_w", v)
+            elif (tipo == "clock" and n.startswith("core") and ("clock" in n or "reloj" in n)
+                  and "effective" not in n and "efectivo" not in n):
+                mayor("cpu_mhz", v)
+        # --- GPU ---
+        elif h.startswith(("gpu", "dgpu")):
+            limite = "limit" in n or "límite" in n or "limite" in n or "máxim" in n or "max" in n
+            if u in ("mb", "mib") and ("dedicated" in n or "dedicada" in n):
+                mayor("vram_mb", v)
+            elif tipo == "temperature" and ("hot spot" in n or "hotspot" in n or "punto caliente" in n) and not limite:
+                mayor("gpu_hot", v)
+            elif tipo == "temperature" and n in ("gpu temperature", "temperatura de la gpu", "gpu edge temperature"):
+                mayor("gpu_temp", v)
+            elif tipo == "load" and n in ("gpu utilization", "utilización de gpu", "gpu core load", "gpu usage", "uso de gpu"):
+                mayor("gpu_uso", v)
+            elif tipo == "clock" and n in ("gpu clock", "reloj gpu", "reloj de la gpu", "gpu core clock"):
+                mayor("gpu_mhz", v)
+            elif tipo == "power" and not limite and ("total board power" in n or n == "gpu power"
+                                                     or "total board potencia" in n or "potencia total de la placa" in n):
+                mayor("gpu_w", v)
+        # --- Red (la placa con más tráfico) ---
+        elif h.startswith(("network", "red:", "red ")):
+            factor = 1024.0 if u.startswith("mb") else (1.0 / 1024.0 if u in ("b/s", "bytes/s") else 1.0)
+            if "current dl" in n or ("actual" in n and "descarga" in n):
+                mayor("red_down_kbs", v * factor)
+            elif "current up" in n or ("actual" in n and ("subida" in n or "subido" in n)):
+                mayor("red_up_kbs", v * factor)
+        # --- Errores de hardware (WHEA): si suben, el overclock/undervolt está inestable ---
+        elif h.startswith(("windows hardware errors", "errores de hardware")):
+            if n in ("total errors", "errores totales"):
+                mayor("whea", v)
+    # FPS: si hay varios programas medidos, el que más trabajo le da a la GPU (el juego),
+    # dejando de lado programas que no son juegos.
+    mejor = None
+    for sname, f in fps.items():
+        if "avg" not in f or f["avg"][1] <= 0 or any(x in sname.lower() for x in PANEL_NO_JUEGOS):
+            continue
+        clave = (f.get("busy", 0.0), f["avg"][1])
+        if mejor is None or clave > mejor[0]:
+            mejor = (clave, sname)
+    mejor = mejor[1] if mejor else None
+    if mejor is not None:
+        f = fps[mejor]
+        r["fps"] = f["avg"][1]
+        if "low" in f:
+            r["fps_low"] = f["low"][1]
+        if "ft" in f:
+            r["frametime"] = f["ft"][1]
+        if mejor.lower().startswith(("presentmon", "rtss")) and "[" in mejor and "]" in mejor:
+            app = mejor[mejor.index("[") + 1:mejor.rindex("]")]  # "PresentMon [juego.exe]" -> "juego"
+            for basura in (".exe", "-Win64-Shipping", "-WinGDK-Shipping", "_x64", "64"):
+                if app.endswith(basura) and len(app) > len(basura) + 2:
+                    app = app[:-len(basura)]
+            r["fps_app"] = app[:28]
+    for k in ("cpu_temp", "gpu_temp", "gpu_hot"):
+        if k in r and not 0 < r[k] < 150:
+            del r[k]
+    if "vram_mb" in r:
+        r["vram_gb"] = round(r.pop("vram_mb") / 1024.0, 1)
+    for k in ("cpu_mhz", "gpu_mhz"):
+        if k in r:
+            r[k.replace("_mhz", "_ghz")] = round(r.pop(k) / 1000.0, 2)
+    for k in ("red_down_kbs", "red_up_kbs"):  # KB/s -> Mbit/s
+        if k in r:
+            r[k.replace("_kbs", "_mbps")] = round(r.pop(k) * 8.0 / 1000.0, 1)
+    return {k: (v if (k.endswith("_ghz") or k == "fps_app") else round(v, 1)) for k, v in r.items()}
+
+
+
+def panel_lecturas(sensors, entries):
+    """Pasa las lecturas de parse_hwinfo() al formato del panel: (sensor, tipo, nombre, unidad, valor)."""
+    out = []
+    for e in entries:
+        v = e["value"]
+        if v != v or v in (float("inf"), float("-inf")):
+            continue
+        idx = e["sensor_index"]
+        out.append((sensors[idx] if 0 <= idx < len(sensors) else "?", _HW_TYPES.get(e["type"], "Other").lower(),
+                    e["name"], e["unit"], float(v)))
+    return out
+
+
+def panel_ip_permitida(ip):
+    try:
+        d = ipaddress.ip_address(ip)
+        if getattr(d, "ipv4_mapped", None):
+            d = d.ipv4_mapped
+        return d.is_private or d.is_loopback or d.is_link_local
+    except ValueError:
+        return False
+
+
+def panel_ips_locales():
+    """IPv4 privadas de esta PC (sin mandar nada a internet: el socket UDP solo elige la placa de red)."""
+    ips = []
+    try:
+        s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s_.connect(("192.168.0.1", 9))
+        ips.append(s_.getsockname()[0])
+        s_.close()
+    except OSError:
+        pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return [ip for ip in ips if panel_ip_permitida(ip) and not ip.startswith("127.")]
+
+
+_PANEL_DIAS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
+_PANEL_MESES = ("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
+
+
+class PanelMetricas:
+    """Arma los datos de un pedido. Solo trabaja cuando alguien pide; varias pantallas a la vez comparten la lectura."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cpu_prev = None
+        self._cache, self._cache_t = None, 0.0
+        self._lat, self._lat_t = None, 0.0
+        self.estado_hw = "sin consultar"
+
+    def _tiempos_cpu(self):
+        import ctypes
+
+        class FT(ctypes.Structure):
+            _fields_ = [("lo", ctypes.c_uint32), ("hi", ctypes.c_uint32)]
+        a, b_, c = FT(), FT(), FT()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(a), ctypes.byref(b_), ctypes.byref(c)):
+            return None
+        return tuple((f.hi << 32) | f.lo for f in (a, b_, c))
+
+    def _cpu(self):
+        if not IS_WINDOWS:
+            return None
+        act = self._tiempos_cpu()
+        prev, self._cpu_prev = self._cpu_prev, act
+        if act is None:
+            return None
+        if prev is None:
+            time.sleep(0.25)                         # la primera vez hace falta una diferencia de tiempo
+            prev, act = act, self._tiempos_cpu()
+            self._cpu_prev = act
+            if act is None:
+                return None
+        d_idle, d_tot = act[0] - prev[0], (act[1] - prev[1]) + (act[2] - prev[2])
+        return None if d_tot <= 0 else round(max(0.0, min(100.0, 100.0 * (1.0 - d_idle / float(d_tot)))), 1)
+
+    def _ram(self):
+        if not IS_WINDOWS:
+            return None
+        import ctypes
+
+        class MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
+                (n_, ctypes.c_uint64) for n_ in ("tp", "ap", "tpf", "apf", "tv", "av", "aev")]
+        m_ = MS()
+        m_.dwLength = ctypes.sizeof(MS)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m_)):
+            return None
+        return {"porc": float(m_.dwMemoryLoad), "usada_gb": round((m_.tp - m_.ap) / 1024.0 ** 3, 1),
+                "total_gb": round(m_.tp / 1024.0 ** 3, 1)}
+
+    def _latencia(self):
+        """Tiempo de conexión a internet (TCP, 1 s de tope, como mucho cada 3 s). No es el ping del juego."""
+        ahora = time.time()
+        if ahora - self._lat_t < 3.0:
+            return self._lat
+        self._lat_t, res = ahora, None
+        for dest in (("1.1.1.1", 443), ("8.8.8.8", 443)):
+            try:
+                t0 = time.perf_counter()
+                s_ = socket.create_connection(dest, timeout=1.0)
+                res = round((time.perf_counter() - t0) * 1000.0, 1)
+                s_.close()
+                break
+            except OSError:
+                continue
+        self._lat = res
+        return res
+
+    def _hwinfo(self):
+        try:
+            for _ in range(4):
+                buf, err = read_hwinfo_buffer()
+                if buf is None:
+                    self.estado_hw = "HWiNFO no está compartiendo datos"
+                    return {"ok": False, "motivo": self.estado_hw}
+                sensors, entries, _meta = parse_hwinfo(buf)
+                if entries:
+                    d_ = panel_resumir(panel_lecturas(sensors, entries))
+                    d_["ok"] = True
+                    self.estado_hw = "conectado"
+                    return d_
+                time.sleep(0.03)                     # HWiNFO vacía y rellena la sección en cada ciclo
+            self.estado_hw = "HWiNFO no publicó lecturas"
+        except ValueError:
+            self.estado_hw = "formato de HWiNFO no reconocido"
+        except Exception:
+            self.estado_hw = "error al leer HWiNFO"
+            log_event("WARN", "Panel para tablet: falló la lectura de HWiNFO", sys.exc_info())
+        return {"ok": False, "motivo": self.estado_hw}
+
+    def leer(self):
+        with self._lock:
+            ahora = time.time()
+            if self._cache is not None and ahora - self._cache_t < 0.8:
+                return self._cache
+            hoy = datetime.date.today()
+            d_ = {"cpu": self._cpu(), "ram": self._ram(), "lat": self._latencia(), "hw": self._hwinfo(),
+                  "hora": datetime.datetime.now().strftime("%H:%M:%S"),
+                  "fecha": "%s %d %s" % (_PANEL_DIAS[hoy.weekday()], hoy.day, _PANEL_MESES[hoy.month - 1]),
+                  "version": VERSION}
+            self._cache, self._cache_t = d_, ahora
+            return d_
+
+
+PANEL_PAGINA = u"""<!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Panel PC</title>
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#e8eefc}
+body{background:#060912;
+  background-image:-webkit-radial-gradient(12% 0%,circle,rgba(255,110,40,.20),rgba(255,110,40,0) 42%),
+    -webkit-radial-gradient(88% 100%,circle,rgba(0,190,255,.20),rgba(0,190,255,0) 45%),
+    -webkit-radial-gradient(55% 45%,circle,rgba(170,70,255,.12),rgba(170,70,255,0) 55%);
+  background-image:radial-gradient(circle at 12% 0%,rgba(255,110,40,.20),rgba(255,110,40,0) 42%),
+    radial-gradient(circle at 88% 100%,rgba(0,190,255,.20),rgba(0,190,255,0) 45%),
+    radial-gradient(circle at 55% 45%,rgba(170,70,255,.12),rgba(170,70,255,0) 55%)}
+#top{position:absolute;left:0;right:0;top:0;height:7vh;line-height:7vh;padding:0 2.2vmin;font-size:2.8vmin;
+  letter-spacing:.4vmin;text-transform:uppercase;color:#8fa0c4}
+#top b{color:#fff;letter-spacing:.6vmin}
+#estado{float:right;font-weight:bold}
+.ok{color:#4ade80;text-shadow:0 0 1.2vmin rgba(74,222,128,.7)}.mal{color:#f43f5e;text-shadow:0 0 1.2vmin rgba(244,63,94,.7)}
+#full{display:none;margin-left:2vmin;padding:0 1.6vmin;line-height:4.6vh;border:.25vmin solid #2a3550;border-radius:1vmin;color:#c9d6f5;
+  letter-spacing:.2vmin;font-size:2.4vmin;background:rgba(20,28,48,.7)}
+#aviso{display:none;position:absolute;left:30%;right:22%;top:1vh;z-index:5;padding:.8vmin 1.6vmin;border-radius:1.2vmin;background:#3d2e00;
+  color:#facc15;font-size:2.4vmin;text-align:center;box-shadow:0 0 2vmin rgba(250,204,21,.35)}
+#grid{position:absolute;left:0;right:0;top:7vh;bottom:0;padding:0 1vmin 1vmin}
+.card{float:left;width:33.333%;height:50%;box-sizing:border-box;padding:.9vmin}
+.in{position:relative;height:100%;box-sizing:border-box;border-radius:2.2vmin;padding:1.6vmin 2vmin;overflow:hidden;
+  background:rgba(13,18,32,.82);border:.3vmin solid #1d2740;
+  display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-flex-direction:column;flex-direction:column}
+.in:before{content:"";position:absolute;left:0;right:0;top:0;height:.6vmin}
+.cpu .in{border-color:rgba(255,122,48,.45);box-shadow:0 0 2.4vmin rgba(255,122,48,.18),inset 0 0 3vmin rgba(255,122,48,.06)}
+.cpu .in:before{background:#ff7a30;box-shadow:0 0 2vmin #ff7a30}
+.gpu .in{border-color:rgba(34,211,238,.45);box-shadow:0 0 2.4vmin rgba(34,211,238,.18),inset 0 0 3vmin rgba(34,211,238,.06)}
+.gpu .in:before{background:#22d3ee;box-shadow:0 0 2vmin #22d3ee}
+.fps .in{border-color:rgba(192,96,255,.45);box-shadow:0 0 2.4vmin rgba(192,96,255,.18),inset 0 0 3vmin rgba(192,96,255,.06)}
+.fps .in:before{background:#c060ff;box-shadow:0 0 2vmin #c060ff}
+.ram .in{border-color:rgba(74,222,128,.40);box-shadow:0 0 2.4vmin rgba(74,222,128,.15),inset 0 0 3vmin rgba(74,222,128,.05)}
+.ram .in:before{background:#4ade80;box-shadow:0 0 2vmin #4ade80}
+.red .in{border-color:rgba(45,212,191,.40);box-shadow:0 0 2.4vmin rgba(45,212,191,.15),inset 0 0 3vmin rgba(45,212,191,.05)}
+.red .in:before{background:#2dd4bf;box-shadow:0 0 2vmin #2dd4bf}
+.hora .in{border-color:rgba(250,204,21,.38);box-shadow:0 0 2.4vmin rgba(250,204,21,.13),inset 0 0 3vmin rgba(250,204,21,.05)}
+.hora .in:before{background:#facc15;box-shadow:0 0 2vmin #facc15}
+.alerta .in{border-color:#f43f5e;box-shadow:0 0 3.5vmin rgba(244,63,94,.6),inset 0 0 4vmin rgba(244,63,94,.18);
+  -webkit-animation:lat 1s infinite alternate;animation:lat 1s infinite alternate}
+@-webkit-keyframes lat{from{background:rgba(13,18,32,.82)}to{background:rgba(70,12,28,.85)}}
+@keyframes lat{from{background:rgba(13,18,32,.82)}to{background:rgba(70,12,28,.85)}}
+.cab{font-size:2.6vmin;letter-spacing:.5vmin;text-transform:uppercase;font-weight:bold;color:#c9d6f5;white-space:nowrap}
+.cab .max{float:right;letter-spacing:.1vmin;font-weight:normal;color:#8fa0c4;text-transform:none}
+.medio{position:relative;-webkit-box-flex:1;-webkit-flex:1;flex:1;min-height:0}
+.medio canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+.centro{position:absolute;left:0;right:0;top:50%;-webkit-transform:translateY(-46%);transform:translateY(-46%);text-align:center;white-space:nowrap}
+.num{font-size:8.4vmin;font-weight:bold;line-height:1}
+.uni{font-size:3vmin;color:#8fa0c4;font-weight:normal}
+.etq{font-size:2.1vmin;color:#8fa0c4;letter-spacing:.2vmin;margin-top:.4vmin}
+.det{font-size:2.4vmin;color:#dbe4fa;text-align:center;white-space:nowrap;overflow:hidden;line-height:1.45}
+.det2{font-size:2.2vmin;color:#8fa0c4;text-align:center;white-space:nowrap;overflow:hidden;line-height:1.45;min-height:3.2vmin}
+canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
+.grande{font-size:11vmin;font-weight:bold;line-height:1}
+.reloj{font-size:9vmin;font-weight:bold;letter-spacing:.4vmin;line-height:1}
+@media (orientation:portrait){
+  .card{width:50%;height:33.333%}
+  .num{font-size:9.5vmin}.grande{font-size:13vmin}.reloj{font-size:8.6vmin}
+  #top{font-size:2.6vmin}
+}
+</style></head>
+<body>
+<div id="top"><b>PANEL PC</b> <span id="ver"></span><span id="full">&#9974; Pantalla completa</span><span id="estado">Conectando...</span></div>
+<div id="aviso"></div>
+<div id="grid">
+ <div class="card cpu" id="c_cpu"><div class="in">
+  <div class="cab">CPU<span class="max" id="cpu_max"></span></div>
+  <div class="medio"><canvas id="m_cpu"></canvas>
+   <div class="centro"><span class="num" id="cpu_v">--</span><span class="uni" id="cpu_u"></span><div class="etq" id="cpu_e">TEMP</div></div></div>
+  <div class="det" id="cpu_s">&nbsp;</div><div class="det2" id="cpu_s2">&nbsp;</div>
+  <canvas class="spark" id="g_cpu"></canvas></div></div>
+ <div class="card gpu" id="c_gpu"><div class="in">
+  <div class="cab">GPU<span class="max" id="gpu_max"></span></div>
+  <div class="medio"><canvas id="m_gpu"></canvas>
+   <div class="centro"><span class="num" id="gpu_v">--</span><span class="uni" id="gpu_u"></span><div class="etq" id="gpu_e">TEMP</div></div></div>
+  <div class="det" id="gpu_s">&nbsp;</div><div class="det2" id="gpu_s2">&nbsp;</div>
+  <canvas class="spark" id="g_gpu"></canvas></div></div>
+ <div class="card fps" id="c_fps"><div class="in">
+  <div class="cab">FPS<span class="max" id="fps_min"></span></div>
+  <div class="medio"><canvas id="m_fps"></canvas>
+   <div class="centro"><span class="num" id="fps">--</span><div class="etq" id="fps_e">CUADROS/S</div></div></div>
+  <div class="det" id="fps_s">&nbsp;</div><div class="det2" id="fps_s2">&nbsp;</div>
+  <canvas class="spark" id="g_fps"></canvas></div></div>
+ <div class="card ram"><div class="in">
+  <div class="cab">RAM</div>
+  <div class="medio"><canvas id="m_ram"></canvas>
+   <div class="centro"><span class="num" id="ram">--</span><span class="uni"> %</span><div class="etq">EN USO</div></div></div>
+  <div class="det" id="ram_gb">&nbsp;</div><div class="det2">&nbsp;</div></div></div>
+ <div class="card red"><div class="in">
+  <div class="cab">Red</div>
+  <div class="medio"><div class="centro"><span class="grande" id="lat">--</span><span class="uni"> ms</span><div class="etq">LATENCIA A INTERNET</div></div></div>
+  <div class="det" id="red_s">&nbsp;</div><div class="det2">&nbsp;</div></div></div>
+ <div class="card hora"><div class="in">
+  <div class="cab">Hora PC</div>
+  <div class="medio"><div class="centro"><span class="reloj" id="hora">--:--:--</span><div class="etq" id="fecha">&nbsp;</div></div></div>
+  <div class="det" id="sesion">&nbsp;</div><div class="det2">Toc&aacute; CPU, GPU o FPS: reinicia el m&aacute;ximo</div></div></div>
+</div>
+<script>
+var fallos = 0, N = 120, inicio = new Date().getTime(), ultimo = null;
+var hist = {cpu: [], gpu: [], fps: []};
+var maxs = {cpu: null, gpu: null, fps: null};
+var DPR = window.devicePixelRatio || 1;
+function $(id){ return document.getElementById(id); }
+function nulo(v){ return v === null || v === undefined; }
+function r0(v){ return Math.round(v); }
+function nivel(p, a, b){ return p >= b ? '#f43f5e' : (p >= a ? '#facc15' : '#4ade80'); }
+function push(arr, v){ arr.push(nulo(v) ? null : v); if (arr.length > N) arr.shift(); }
+function prep(c){
+  var w = c.offsetWidth, h = c.offsetHeight;
+  if (c.width !== r0(w * DPR) || c.height !== r0(h * DPR)) { c.width = r0(w * DPR); c.height = r0(h * DPR); }
+  return c.getContext('2d');
+}
+function medidor(id, valor, maximo, col, acento){
+  var c = $(id), x = prep(c), w = c.width, h = c.height;
+  x.clearRect(0, 0, w, h);
+  var r = Math.min(w, h) / 2 - 6 * DPR, cx = w / 2, cy = h / 2 + r * 0.08, ini = 0.75 * Math.PI, tot = 1.5 * Math.PI, i, seg = 36;
+  if (r < 10) return;
+  var grosor = Math.max(4 * DPR, r * 0.13);
+  x.lineWidth = grosor; x.lineCap = 'butt';
+  for (i = 0; i < seg; i++) {
+    var a0 = ini + tot * i / seg + 0.012, a1 = ini + tot * (i + 1) / seg - 0.012;
+    x.strokeStyle = 'rgba(120,140,190,.16)'; x.beginPath(); x.arc(cx, cy, r - grosor / 2, a0, a1); x.stroke();
+  }
+  if (nulo(valor)) return;
+  var p = Math.max(0, Math.min(1, valor / maximo)), llenos = Math.round(p * seg);
+  x.shadowColor = col; x.shadowBlur = 12 * DPR;
+  for (i = 0; i < llenos; i++) {
+    var b0 = ini + tot * i / seg + 0.012, b1 = ini + tot * (i + 1) / seg - 0.012;
+    x.strokeStyle = i < llenos - 1 ? acento : col; x.globalAlpha = 0.55 + 0.45 * (i / seg);
+    x.beginPath(); x.arc(cx, cy, r - grosor / 2, b0, b1); x.stroke();
+  }
+  x.globalAlpha = 1; x.shadowBlur = 0;
+  x.strokeStyle = 'rgba(120,140,190,.25)'; x.lineWidth = 1 * DPR;
+  x.beginPath(); x.arc(cx, cy, r - grosor - 5 * DPR, ini, ini + tot); x.stroke();
+}
+function linea(id, arr, col, desdeCero){
+  var c = $(id), x = prep(c), w = c.width, h = c.height, i, v, mx = 0, mn = 1e9, hay = false;
+  x.clearRect(0, 0, w, h);
+  for (i = 0; i < arr.length; i++) { v = arr[i]; if (v !== null) { hay = true; if (v > mx) mx = v; if (v < mn) mn = v; } }
+  if (!hay) return;
+  if (desdeCero) { mn = 0; mx = mx * 1.1; } else { mn = Math.max(0, mn - 4); mx = mx + 4; }
+  if (mx - mn < 1) mx = mn + 1;
+  var pts = [], paso = w / (N - 1);
+  for (i = 0; i < arr.length; i++) { v = arr[i]; if (v === null) { pts.push(null); continue; }
+    pts.push([w - (arr.length - 1 - i) * paso, h - 2 * DPR - (v - mn) / (mx - mn) * (h - 4 * DPR)]); }
+  var g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.globalAlpha = 0.25; x.fillStyle = g; x.beginPath(); var abierto = false, primero = null, ultimoP = null;
+  for (i = 0; i < pts.length; i++) { if (!pts[i]) continue; if (!abierto) { x.moveTo(pts[i][0], h); x.lineTo(pts[i][0], pts[i][1]); abierto = true; primero = pts[i]; }
+    else x.lineTo(pts[i][0], pts[i][1]); ultimoP = pts[i]; }
+  if (ultimoP) { x.lineTo(ultimoP[0], h); x.closePath(); x.fill(); }
+  x.globalAlpha = 1; x.strokeStyle = col; x.lineWidth = 2 * DPR; x.shadowColor = col; x.shadowBlur = 6 * DPR; x.beginPath(); abierto = false;
+  for (i = 0; i < pts.length; i++) { if (!pts[i]) { abierto = false; continue; } if (!abierto) { x.moveTo(pts[i][0], pts[i][1]); abierto = true; } else x.lineTo(pts[i][0], pts[i][1]); }
+  x.stroke(); x.shadowBlur = 0;
+}
+function maxTxt(id, clave, v, pre, suf){
+  if (!nulo(v)) { if (nulo(maxs[clave]) || (clave === 'fps' ? v < maxs[clave] : v > maxs[clave])) maxs[clave] = v; }
+  $(id).innerHTML = nulo(maxs[clave]) ? '' : (pre + r0(maxs[clave]) + suf);
+}
+function partes(arr){ var o = [], i; for (i = 0; i < arr.length; i++) if (arr[i]) o.push(arr[i]); return o.length ? o.join(' &middot; ') : '&nbsp;'; }
+function grande(pre, temp, uso, acento){
+  var col;
+  if (!nulo(temp)) { col = nivel(temp, 80, 90); $(pre + '_v').innerHTML = r0(temp); $(pre + '_u').innerHTML = '&deg;C'; $(pre + '_e').innerHTML = 'TEMP';
+    $(pre + '_v').style.color = col; $(pre + '_v').style.textShadow = '0 0 2vmin ' + col; medidor('m_' + pre, temp, 100, col, acento); }
+  else { col = nulo(uso) ? '#8fa0c4' : acento; $(pre + '_v').innerHTML = nulo(uso) ? '--' : r0(uso); $(pre + '_u').innerHTML = nulo(uso) ? '' : ' %';
+    $(pre + '_e').innerHTML = 'USO'; $(pre + '_v').style.color = '#e8eefc'; $(pre + '_v').style.textShadow = 'none'; medidor('m_' + pre, uso, 100, col, acento); }
+}
+function alerta(id, clase, on){ $(id).className = 'card ' + clase + (on ? ' alerta' : ''); }
+function pintar(d){
+  ultimo = d;
+  var h = d.hw || {};
+  grande('cpu', h.cpu_temp, d.cpu, '#ff7a30');
+  $('cpu_s').innerHTML = partes([nulo(d.cpu) ? '' : 'Uso ' + r0(d.cpu) + ' %', nulo(h.cpu_ghz) ? '' : h.cpu_ghz.toFixed(2) + ' GHz', nulo(h.cpu_w) ? '' : r0(h.cpu_w) + ' W']);
+  if (h.ok === false) { $('cpu_s2').innerHTML = 'Sin temperatura: falta HWiNFO'; $('cpu_s2').style.color = ''; }
+  else if (!nulo(h.whea)) { $('cpu_s2').innerHTML = 'Errores WHEA: ' + r0(h.whea) + (h.whea > 0 ? ' &middot; INESTABLE' : '');
+    $('cpu_s2').style.color = h.whea > 0 ? '#f43f5e' : ''; }
+  else { $('cpu_s2').innerHTML = '&nbsp;'; }
+  maxTxt('cpu_max', 'cpu', h.cpu_temp, 'm&aacute;x ', '&deg;');
+  push(hist.cpu, h.cpu_temp); linea('g_cpu', hist.cpu, '#ff7a30');
+  alerta('c_cpu', 'cpu', (!nulo(h.cpu_temp) && h.cpu_temp >= 90) || (!nulo(h.whea) && h.whea > 0));
+
+  grande('gpu', h.gpu_temp, h.gpu_uso, '#22d3ee');
+  $('gpu_s').innerHTML = partes([nulo(h.gpu_uso) ? '' : 'Uso ' + r0(h.gpu_uso) + ' %', (nulo(h.gpu_ghz) || h.gpu_ghz < 0.05) ? '' : h.gpu_ghz.toFixed(2) + ' GHz',
+    nulo(h.gpu_w) ? '' : r0(h.gpu_w) + ' W']);
+  $('gpu_s2').innerHTML = partes([nulo(h.gpu_hot) ? '' : 'Hotspot ' + r0(h.gpu_hot) + '&deg;', nulo(h.vram_gb) ? '' : 'VRAM ' + h.vram_gb.toFixed(1) + ' GB']);
+  maxTxt('gpu_max', 'gpu', h.gpu_temp, 'm&aacute;x ', '&deg;');
+  push(hist.gpu, h.gpu_temp); linea('g_gpu', hist.gpu, '#22d3ee');
+  alerta('c_gpu', 'gpu', (!nulo(h.gpu_temp) && h.gpu_temp >= 90) || (!nulo(h.gpu_hot) && h.gpu_hot >= 105));
+
+  var hayFps = !nulo(h.fps), fcol = !hayFps ? '#8fa0c4' : (h.fps < 30 ? '#f43f5e' : (h.fps < 55 ? '#facc15' : '#d58bff'));
+  $('fps').innerHTML = hayFps ? r0(h.fps) : '--'; $('fps').style.color = hayFps ? fcol : '#e8eefc';
+  $('fps').style.textShadow = hayFps ? '0 0 2vmin ' + fcol : 'none';
+  medidor('m_fps', hayFps ? h.fps : null, Math.max(165, hayFps ? h.fps : 0), fcol, '#c060ff');
+  if (hayFps) {
+    $('fps_s').innerHTML = partes([nulo(h.fps_low) ? '' : '1% low ' + r0(h.fps_low), nulo(h.frametime) ? '' : h.frametime.toFixed(1) + ' ms']);
+    $('fps_s2').innerHTML = h.fps_app ? h.fps_app : '&nbsp;';
+  } else {
+    $('fps_s').innerHTML = h.ok ? 'Sin juego abierto' : '&nbsp;';
+    $('fps_s2').innerHTML = h.ok ? 'Se mide con HWiNFO (PresentMon)' : '&nbsp;';
+  }
+  maxTxt('fps_min', 'fps', (hayFps && h.fps >= 10) ? h.fps : null, 'm&iacute;n ', '');
+  push(hist.fps, hayFps ? h.fps : null); linea('g_fps', hist.fps, '#c060ff', true);
+
+  if (d.ram) { var rc = nivel(d.ram.porc, 80, 92); $('ram').innerHTML = r0(d.ram.porc); $('ram').style.color = '#e8eefc';
+    medidor('m_ram', d.ram.porc, 100, rc, '#4ade80'); $('ram_gb').innerHTML = d.ram.usada_gb + ' de ' + d.ram.total_gb + ' GB'; }
+  if (nulo(d.lat)) { $('lat').innerHTML = 'sin'; $('lat').style.color = '#f43f5e'; $('lat').style.textShadow = 'none'; }
+  else { var lc = d.lat >= 120 ? '#f43f5e' : (d.lat >= 60 ? '#facc15' : '#2dd4bf'); $('lat').innerHTML = r0(d.lat); $('lat').style.color = lc;
+    $('lat').style.textShadow = '0 0 2.5vmin ' + lc; }
+  $('red_s').innerHTML = (nulo(h.red_down_mbps) && nulo(h.red_up_mbps)) ? '&nbsp;' :
+    ('&darr; ' + (h.red_down_mbps || 0).toFixed(1) + ' Mbps &nbsp;&nbsp; &uarr; ' + (h.red_up_mbps || 0).toFixed(1) + ' Mbps');
+  $('hora').innerHTML = d.hora; $('ver').innerHTML = 'v' + d.version;
+  if (d.fecha) $('fecha').innerHTML = d.fecha;
+  var m = r0((new Date().getTime() - inicio) / 60000);
+  $('sesion').innerHTML = 'Mirando hace ' + (m >= 60 ? (Math.floor(m / 60) + ' h ' + (m % 60) + ' min') : (m + ' min'));
+  var av = $('aviso');
+  if (h.ok === false) { av.style.display = 'block'; av.innerHTML = 'Sin temperaturas: ' + h.motivo + '. Abr&iacute; HWiNFO (Solo sensores).'; }
+  else { av.style.display = 'none'; }
+}
+function reiniciar(clave){ return function(){ maxs[clave] = null; $(clave === 'fps' ? 'fps_min' : clave + '_max').innerHTML = ''; }; }
+$('c_cpu').onclick = reiniciar('cpu'); $('c_gpu').onclick = reiniciar('gpu'); $('c_fps').onclick = reiniciar('fps');
+window.onresize = function(){ if (ultimo) setTimeout(function(){ var u = ultimo; hist.cpu.pop(); hist.gpu.pop(); hist.fps.pop(); pintar(u); }, 150); };
+(function(){
+  var el = document.documentElement, b = $('full');
+  var pedirFull = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen;
+  var salirFull = document.exitFullscreen || document.webkitExitFullscreen || document.webkitCancelFullScreen || document.mozCancelFullScreen;
+  if (!pedirFull) return;
+  b.style.display = 'inline-block';
+  b.onclick = function(){
+    var activo = document.fullscreenElement || document.webkitFullscreenElement || document.webkitIsFullScreen || document.mozFullScreen;
+    try { if (activo) { salirFull.call(document); } else { pedirFull.call(el); } } catch (e) {}
+  };
+})();
+function estado(ok){
+  var e = $('estado');
+  if (ok) { e.className = 'ok'; e.innerHTML = '&#9679; EN L&Iacute;NEA'; }
+  else { e.className = 'mal'; e.innerHTML = '&#9679; SIN CONEXI&Oacute;N'; }
+}
+function pedir(){
+  var x = new XMLHttpRequest();
+  x.open('GET', '/datos?t=' + new Date().getTime(), true);
+  x.timeout = 2500;
+  x.onreadystatechange = function(){
+    if (x.readyState !== 4) return;
+    if (x.status === 200) {
+      try { pintar(JSON.parse(x.responseText)); fallos = 0; estado(true); }
+      catch (e) { fallos++; }
+    } else { fallos++; }
+    if (fallos >= 2) estado(false);
+    setTimeout(pedir, fallos > 5 ? 5000 : 1000);
+  };
+  x.send(null);
+}
+pedir();
+</script>
+</body></html>
+"""
+
+
+class PanelServidor:
+    """Servidor web del panel. Espera bloqueado (cero despertares sin pedidos); para frenarlo se marca la salida y
+    se le hace una conexión a sí mismo para destrabarlo. Cada pedido se atiende en un hilo corto."""
+
+    def __init__(self):
+        self.metricas = PanelMetricas()
+        self.httpd = None
+        self.hilo = None
+        self.puerto = None
+        self._salir = False
+        self.lock = threading.Lock()
+        self.ultimo_acceso, self.ultima_ip = None, None
+
+    def _handler(self):
+        import http.server                           # se carga recién al activar el panel (no frena el arranque)
+        srv = self
+        pagina = PANEL_PAGINA.encode("utf-8")
+
+        class H(http.server.BaseHTTPRequestHandler):
+            server_version = "DiagnosticoPC-Panel"
+            timeout = 10
+
+            def log_message(self, *a_):
+                pass
+
+            def _enviar(self, cod, cuerpo, tipo):
+                self.send_response(cod)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Content-Length", str(len(cuerpo)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(cuerpo)
+
+            def do_GET(self):
+                try:
+                    ip = self.client_address[0]
+                    if not panel_ip_permitida(ip):
+                        self._enviar(403, b"Solo red local", "text/plain; charset=utf-8")
+                        return
+                    ruta = self.path.split("?", 1)[0]
+                    if ruta == "/":
+                        self._enviar(200, pagina, "text/html; charset=utf-8")
+                    elif ruta == "/datos":
+                        d_ = srv.metricas.leer()
+                        with srv.lock:
+                            srv.ultimo_acceso, srv.ultima_ip = time.time(), ip
+                        self._enviar(200, json.dumps(d_).encode("utf-8"), "application/json")
+                    else:
+                        self._enviar(404, b"No encontrado", "text/plain; charset=utf-8")
+                except (ConnectionError, socket.timeout):
+                    pass
+                except Exception:
+                    log_event("WARN", "Panel para tablet: error atendiendo un pedido", sys.exc_info())
+        return H
+
+    def iniciar(self, puerto):
+        import http.server
+        import socketserver
+        self.detener()
+
+        class TS(socketserver.ThreadingMixIn, http.server.HTTPServer):
+            daemon_threads = True
+            block_on_close = False
+            # en Windows, reutilizar la dirección dejaría que otro programa tome el mismo puerto: solo fuera de Windows
+            allow_reuse_address = not IS_WINDOWS
+        self.httpd = TS(("0.0.0.0", int(puerto)), self._handler())
+        self.httpd.timeout = None
+        self.puerto, self._salir = int(puerto), False
+
+        def bucle():
+            httpd = self.httpd
+            while not self._salir:
+                try:
+                    httpd.handle_request()            # bloqueado hasta que llega un pedido
+                except Exception:
+                    if self._salir:
+                        break
+                    log_event("WARN", "Panel para tablet: error en el servidor", sys.exc_info())
+                    time.sleep(1)
+        self.hilo = threading.Thread(target=bucle, name="panel_tablet", daemon=True)
+        self.hilo.start()
+
+    def detener(self):
+        if self.httpd is None:
+            return
+        self._salir = True
+        try:
+            socket.create_connection(("127.0.0.1", self.puerto), timeout=1).close()   # destraba la espera
+        except OSError:
+            pass
+        if self.hilo is not None:
+            self.hilo.join(timeout=3)
+        try:
+            self.httpd.server_close()
+        except Exception:
+            pass
+        self.httpd, self.hilo = None, None
+
+    @property
+    def activo(self):
+        return self.httpd is not None
+
+    def direcciones(self):
+        return ["http://%s:%d" % (ip, self.puerto or PANEL_PORT_DEFAULT) for ip in panel_ips_locales()]
+
+
+def _netsh_fw(args, timeout=20):
+    try:
+        r = subprocess.run(["netsh", "advfirewall", "firewall"] + args, capture_output=True, text=True,
+                           errors="replace", timeout=timeout, creationflags=CREATE_NO_WINDOW)
+        return r.returncode == 0, (r.stdout or r.stderr or "").strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def panel_fw_agregar(puerto):
+    """Regla de entrada SOLO para red privada, SOLO de la red local, SOLO este Python y este puerto.
+    Necesita administrador. Devuelve (ok, mensaje)."""
+    if not IS_WINDOWS:
+        return False, "solo Windows"
+    if not is_admin():
+        return False, ("Sin permiso de administrador no puedo abrir el firewall. Si la tablet no conecta, abrí el "
+                       "programa como administrador y volvé a activar el panel.")
+    _netsh_fw(["delete", "rule", "name=%s" % PANEL_FW_RULE])         # sin duplicados
+    ok, out = _netsh_fw(["add", "rule", "name=%s" % PANEL_FW_RULE, "dir=in", "action=allow", "protocol=TCP",
+                         "localport=%d" % int(puerto), "profile=private", "remoteip=localsubnet",
+                         "program=%s" % sys.executable, "enable=yes"])
+    if not ok:
+        log_event("WARN", "Panel para tablet: no se pudo crear la regla del firewall", context=out[:300])
+        return False, "No se pudo abrir el firewall (detalle en error_log.txt)."
+    log_event("INFO", "Panel para tablet: regla de firewall creada (red privada, puerto %d)" % int(puerto))
+    return True, "Firewall abierto solo para tu red privada (puerto %d)." % int(puerto)
+
+
+def panel_fw_quitar():
+    if not IS_WINDOWS:
+        return True, ""
+    ok, out = _netsh_fw(["delete", "rule", "name=%s" % PANEL_FW_RULE])
+    if ok:
+        log_event("INFO", "Panel para tablet: regla de firewall borrada")
+        return True, "Regla del firewall borrada."
+    if "No rules match" in out or "ninguna regla" in out.lower() or "no hay reglas" in out.lower():
+        return True, ""
+    if not is_admin():
+        return False, "Para borrar la regla del firewall hace falta abrir el programa como administrador."
+    log_event("WARN", "Panel para tablet: no se pudo borrar la regla del firewall", context=out[:300])
+    return False, "No se pudo borrar la regla del firewall (detalle en error_log.txt)."
+
+
+def panel_red_publica():
+    """True si alguna red conectada está como Pública (ahí Windows bloquea la tablet). None si no se pudo saber."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        ok, out = run_ps("(Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -ne 'Disconnected'} | "
+                         "Select-Object -ExpandProperty NetworkCategory) -join ','", timeout=15)
+        if not ok:
+            return None
+        return "public" in (out or "").lower()
+    except Exception:
+        return None
+
 
 
 class Monitor(threading.Thread):
@@ -11026,7 +11744,8 @@ SETTINGS_KEYS = {"theme": "Oscuro", "tray": True, "autostart": False, "ask_admin
                  "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True,
                  "details": False, "drv_skip": "", "hz_skip": [],
                  "meas_net": True,
-                 "icon_v": 0, "autostart_v": 0}
+                 "icon_v": 0, "autostart_v": 0,
+                 "panel_on": False, "panel_port": 8765, "panel_fw": 0}
 
 
 def settings_path():
@@ -13881,6 +14600,158 @@ def build_ui():
     autostart_var = tk.BooleanVar(value=bool(ST.get("autostart", False)))
     opt_check("Iniciar con Windows", autostart_var, "vista").configure(
         command=lambda: on_autostart())
+    # --- Panel para tablet (ver la PC en vivo desde otro aparato de la casa) ---
+    PANEL = {"srv": PanelServidor(), "job": None, "busy": False}
+    panel_var = tk.BooleanVar(value=bool(ST.get("panel_on")))
+    panel_port_var = tk.StringVar(value=str(ST.get("panel_port") or PANEL_PORT_DEFAULT))
+    panel_addr_var = tk.StringVar(value="")
+    panel_st_var = tk.StringVar(value="")
+    pn_fr = ttk.Frame(sections["panel"][0])
+    pn_fr._full = True
+    sections["panel"][1].append(pn_fr)
+    ttk.Checkbutton(pn_fr, text="Activar el panel (ver temperaturas, FPS y más en una tablet o celular de tu casa)",
+                    variable=panel_var, command=lambda: on_panel_toggle()).pack(anchor="w")
+    pn_r1 = ttk.Frame(pn_fr)
+    pn_r1.pack(fill="x", pady=(px(6), 0))
+    ttk.Label(pn_r1, text="En la tablet, abrí el navegador y escribí:").pack(side="left")
+    ttk.Label(pn_r1, textvariable=panel_addr_var, font=("Segoe UI", 11, "bold"), foreground=DARK["neon"] if DK else UI_ACCENT
+              ).pack(side="left", padx=px(8))
+    pn_r2 = ttk.Frame(pn_fr)
+    pn_r2.pack(fill="x", pady=(px(6), 0))
+    ttk.Button(pn_r2, text="Copiar dirección", command=lambda: panel_copy()).pack(side="left", padx=(0, px(8)))
+    ttk.Button(pn_r2, text="Probar en esta PC", command=lambda: panel_try()).pack(side="left", padx=(0, px(18)))
+    ttk.Label(pn_r2, text="Puerto:").pack(side="left")
+    ttk.Spinbox(pn_r2, from_=1024, to=65535, width=6, textvariable=panel_port_var).pack(side="left", padx=px(6))
+    ttk.Button(pn_r2, text="Aplicar", command=lambda: panel_apply_port()).pack(side="left")
+    ttk.Label(pn_fr, textvariable=panel_st_var, wraplength=px(760), justify="left").pack(fill="x", pady=(px(6), 0))
+    ttk.Label(pn_fr, foreground=note_fg, wraplength=px(760), justify="left",
+              text="La tablet tiene que estar en el mismo wifi o router. Temperaturas, VRAM y FPS salen de HWiNFO "
+                   "(abierto, con la memoria compartida activada). Solo responde a tu red de casa y no gasta nada "
+                   "mientras nadie mira. En la tablet, tocá “Pantalla completa” para sacar la barra del "
+                   "navegador.").pack(fill="x", pady=(px(4), 0))
+
+    def panel_port():
+        try:
+            p_ = int(panel_port_var.get().strip())
+            return p_ if 1024 <= p_ <= 65535 else None
+        except Exception:
+            return None
+
+    def panel_refresh():
+        srv_ = PANEL["srv"]
+        if not srv_.activo:
+            panel_addr_var.set("(apagado)")
+            if not panel_var.get():
+                panel_st_var.set("Apagado.")
+            return
+        dirs_ = srv_.direcciones()
+        panel_addr_var.set(dirs_[0] if dirs_ else "(la PC no está conectada a una red)")
+        with srv_.lock:
+            t_, ip_ = srv_.ultimo_acceso, srv_.ultima_ip
+        hw_ = srv_.metricas.estado_hw
+        if t_ is None:
+            vis_ = "Todavía no se conectó ninguna pantalla."
+        elif time.time() - t_ <= 4:
+            vis_ = "Pantalla conectada (%s)." % ip_
+        else:
+            vis_ = "Última conexión de %s hace %s." % (ip_, fmt_dur(time.time() - t_))
+        panel_st_var.set("Encendido. %s %s." % (vis_, hw_ if hw_.startswith("HWiNFO") else "HWiNFO: " + hw_))
+
+    def panel_tick():
+        """Actualiza el estado solo mientras la ventana de opciones está a la vista (si no, no corre nada)."""
+        PANEL["job"] = None
+        try:
+            if adv.state() == "withdrawn":
+                return
+        except Exception:
+            return
+        panel_refresh()
+        PANEL["job"] = adv.after(2000, panel_tick)
+
+    def panel_fw_work(want, port_):
+        def work():
+            try:
+                if want:
+                    ok_, msg_ = panel_fw_agregar(port_)
+                    pub_ = panel_red_publica()
+                    if pub_:
+                        msg_ += (" Ojo: tu red está como “Pública” y así Windows bloquea a la tablet. Cambiala a "
+                                 "“Privada” en Configuración → Red e Internet → tu conexión.")
+                else:
+                    ok_, msg_ = panel_fw_quitar()
+            except Exception:
+                log_event("ERROR", "Panel para tablet: falló el cambio del firewall", sys.exc_info())
+                ok_, msg_ = False, "No se pudo cambiar el firewall (detalle en error_log.txt)."
+            q.put(("panel_fw", want, ok_, msg_, port_))
+        ensure_poll()
+        threading.Thread(target=work, name="panel_firewall", daemon=True).start()
+
+    def panel_start(quiet=False):
+        port_ = panel_port() or PANEL_PORT_DEFAULT
+        try:
+            PANEL["srv"].iniciar(port_)
+        except OSError as e_:
+            log_event("WARN", "Panel para tablet: no se pudo usar el puerto %d" % port_, sys.exc_info())
+            panel_st_var.set("No se pudo usar el puerto %d (%s). Puede que esté abierto PanelPC.pyw u otro programa: "
+                             "cerralo o elegí otro puerto y tocá Aplicar." % (port_, e_.strerror or e_))
+            panel_addr_var.set("(apagado)")
+            if not quiet:
+                say("Panel para tablet: no se pudo usar el puerto %d." % port_)
+            return False
+        panel_refresh()
+        if int(ST.get("panel_fw") or 0) != port_ and IS_WINDOWS:
+            panel_fw_work(True, port_)
+        if not quiet:
+            dirs_ = PANEL["srv"].direcciones()
+            say("Panel para tablet encendido: %s" % (dirs_[0] if dirs_ else "sin red"))
+        return True
+
+    def panel_stop():
+        PANEL["srv"].detener()
+        if int(ST.get("panel_fw") or 0):
+            panel_fw_work(False, 0)                   # se deshace lo que se cambió en Windows
+        panel_refresh()
+
+    def on_panel_toggle():
+        if panel_var.get():
+            if not panel_start():
+                panel_var.set(False)
+        else:
+            panel_stop()
+            say("Panel para tablet apagado.")
+        ST["panel_on"] = bool(panel_var.get())
+        save_settings(current_settings())
+
+    def panel_apply_port():
+        p_ = panel_port()
+        if p_ is None:
+            from tkinter import messagebox
+            messagebox.showwarning(APP_TITLE, "El puerto tiene que ser un número entre 1024 y 65535.", parent=adv)
+            return
+        ST["panel_port"] = p_
+        save_settings(current_settings())
+        if panel_var.get():
+            PANEL["srv"].detener()
+            if not panel_start():
+                panel_var.set(False)
+
+    def panel_copy():
+        dirs_ = PANEL["srv"].direcciones() if PANEL["srv"].activo else []
+        if dirs_:
+            root.clipboard_clear()
+            root.clipboard_append(dirs_[0])
+            panel_st_var.set("Dirección copiada: %s" % dirs_[0])
+
+    def panel_try():
+        if PANEL["srv"].activo:
+            try:
+                import webbrowser
+                webbrowser.open("http://127.0.0.1:%d" % PANEL["srv"].puerto)
+            except Exception:
+                log_event("WARN", "Panel para tablet: no se pudo abrir el navegador", sys.exc_info())
+        else:
+            panel_st_var.set("Primero activá el panel.")
+
     upd_fr = ttk.Frame(sections["upd"][0])
     upd_fr._full = True
     sections["upd"][1].append(upd_fr)
@@ -14040,6 +14911,8 @@ def build_ui():
             else:
                 adv.deiconify()
             adv.after(150, fit_adv)
+        if PANEL["job"] is None:
+            panel_tick()
         adv.lift()
         adv.focus_set()
     def fit_adv():
@@ -14917,6 +15790,8 @@ def build_ui():
         st["ask_admin"] = bool(ask_admin_var.get())
         st["gm_auto"] = bool(gm_auto_var.get())
         st["meas_net"] = bool(meas_net_var.get())
+        st["panel_on"] = bool(panel_var.get())
+        st["panel_port"] = panel_port() or int(ST.get("panel_port") or PANEL_PORT_DEFAULT)
         st["hud_mode"] = hud_var.get()
         st["hud"] = hud_var.get() != HUD_MODES[2]
         st["hud_corner"] = hud_corner_var.get()
@@ -15730,6 +16605,10 @@ def build_ui():
             TRAY["icon"].stop()
             TRAY["icon"] = None
         try:
+            PANEL["srv"].detener()                    # sin hilos ni puertos colgados al salir
+        except Exception:
+            log_event("WARN", "Panel para tablet: error al detener", sys.exc_info())
+        try:
             save_settings(current_settings())
             clean_temporales()
         except Exception:
@@ -15875,6 +16754,20 @@ def build_ui():
                     cl_done(m[1])
                 elif kind == "autostart_state":
                     autostart_var.set(bool(m[1]))
+                elif kind == "panel_fw":
+                    want_, ok_, msg_, port_ = m[1], m[2], m[3], m[4]
+                    if want_ and ok_:
+                        ST["panel_fw"] = int(port_)
+                    elif not want_ and ok_:
+                        ST["panel_fw"] = 0
+                    if msg_:
+                        say("Panel para tablet: " + msg_)
+                        if not ok_ or "Pública" in msg_:
+                            panel_st_var.set(msg_)
+                    try:
+                        save_settings(current_settings())
+                    except Exception:
+                        pass
                 elif kind == "autostart_done":
                     ok_, msg_, want_ = m[1], m[2], m[3]
                     AUTO["busy"] = False
@@ -17620,6 +18513,9 @@ def build_ui():
             fly_close()
 
     root._fly_open = fly_open          # para las pruebas automáticas
+    root._open_adv = open_adv
+    root._panel = {"PANEL": PANEL, "var": panel_var, "toggle": on_panel_toggle, "st": panel_st_var,
+                   "addr": panel_addr_var, "close": close}
     root._rf_open = rf_open
     root._net_start = net_start
 
@@ -18040,6 +18936,8 @@ def build_ui():
     reflow()
     S["poll_id"] = None
     root.after(300, lambda: bg(lambda: task_startup(source_var.get()), "Preparando", done_msg="Listo para usar"))
+    if ST.get("panel_on"):                        # panel para tablet: se prende solo si el usuario lo activó
+        root.after(1500, lambda: panel_start(quiet=True))
     if ST.get("last_version") != VERSION:          # recién actualizado (o primera vez)
         if ST.get("last_version"):
             say("Programa actualizado: %s → %s." % (ST["last_version"], VERSION))
