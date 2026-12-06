@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.60.0 Panel para tablet más "gamer": medidores animados (barren hasta el valor nuevo, los números cuentan) con punta
+         de luz neón y esfera iluminada con marcas; estilo HUD (esquinas tipo mira, grilla y líneas de escaneo, punto
+         "EN LÍNEA" que late); cartel "JUGANDO: <juego>" cuando hay un juego; nombre del CPU y la GPU en sus tarjetas;
+         fondo con brillo e ícono tenue en cada tarjeta; gráfico de latencia en Red y barra de segundos en la hora.
   1.59.1 Panel para tablet: CPU y GPU con dos medidores lado a lado, uso (%) y temperatura (°C).
   1.59.0 Panel para tablet (Opciones avanzadas → Panel para tablet, apagado de fábrica): una página para ver la PC en
          vivo desde el navegador de una tablet, celular o TV de la casa. Medidores de temperatura de CPU y GPU, uso,
@@ -441,7 +445,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.59.1"
+VERSION = "1.60.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -2536,6 +2540,15 @@ def _panel_fps_prio(n):
     return 1
 
 
+def _panel_modelo(sname):
+    """'dGPU [#0]: AMD Radeon RX 9070 XT: Sapphire NITRO+' -> 'Radeon RX 9070 XT' (corto, para el panel)."""
+    m_ = sname.split(": ")[1] if ": " in sname else sname
+    for pre in ("AMD ", "Intel(R) Core(TM) ", "Intel(R) ", "Intel ", "NVIDIA GeForce ", "NVIDIA ", "Radeon ", "GeForce "):
+        if m_.startswith(pre):
+            m_ = m_[len(pre):]
+    return m_.strip()[:26]
+
+
 def panel_resumir(lecturas):
     """Saca de todas las lecturas solo lo que muestra el panel (una pasada, sin guardar nada).
     Reconoce los nombres de HWiNFO en inglés y en español."""
@@ -2548,6 +2561,10 @@ def panel_resumir(lecturas):
 
     for sname, tipo, nombre, unidad, v in lecturas:
         h, n, u = sname.lower(), nombre.lower(), unidad.lower()
+        if "cpu_nombre" not in r and h.startswith("cpu") and ": " in sname:
+            r["cpu_nombre"] = _panel_modelo(sname)
+        elif "gpu_nombre" not in r and h.startswith(("gpu", "dgpu")) and ": " in sname:
+            r["gpu_nombre"] = _panel_modelo(sname)
         # --- FPS: PresentMon/RTSS a través de HWiNFO ---
         if "gpu busy" in n and "avg" in n:
             fps.setdefault(sname, {})["busy"] = v
@@ -2644,7 +2661,8 @@ def panel_resumir(lecturas):
     for k in ("red_down_kbs", "red_up_kbs"):  # KB/s -> Mbit/s
         if k in r:
             r[k.replace("_kbs", "_mbps")] = round(r.pop(k) * 8.0 / 1000.0, 1)
-    return {k: (v if (k.endswith("_ghz") or k == "fps_app") else round(v, 1)) for k, v in r.items()}
+    return {k: (v if (k.endswith("_ghz") or k in ("fps_app", "cpu_nombre", "gpu_nombre")) else round(v, 1))
+            for k, v in r.items()}
 
 
 
@@ -2813,10 +2831,48 @@ body{background:#060912;
   background-image:radial-gradient(circle at 12% 0%,rgba(255,110,40,.20),rgba(255,110,40,0) 42%),
     radial-gradient(circle at 88% 100%,rgba(0,190,255,.20),rgba(0,190,255,0) 45%),
     radial-gradient(circle at 55% 45%,rgba(170,70,255,.12),rgba(170,70,255,0) 55%)}
+#fondo{position:absolute;left:0;top:0;right:0;bottom:0;
+  background-image:linear-gradient(rgba(120,150,230,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(120,150,230,.06) 1px,transparent 1px);
+  background-size:5vmin 5vmin}
+#scan{position:absolute;left:0;top:0;right:0;bottom:0;z-index:9;pointer-events:none;opacity:.35;
+  background-image:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0,rgba(0,0,0,.28) 1px,transparent 1px,transparent 3px)}
 #top{position:absolute;left:0;right:0;top:0;height:7vh;line-height:7vh;padding:0 2.2vmin;font-size:2.8vmin;
   letter-spacing:.4vmin;text-transform:uppercase;color:#8fa0c4}
 #top b{color:#fff;letter-spacing:.6vmin}
 #estado{float:right;font-weight:bold}
+.punto{display:inline-block;-webkit-animation:pulso 1.6s ease-in-out infinite;animation:pulso 1.6s ease-in-out infinite}
+@-webkit-keyframes pulso{0%,100%{opacity:1}50%{opacity:.25}}
+@keyframes pulso{0%,100%{opacity:1}50%{opacity:.25}}
+#jugando{display:none;position:absolute;left:50%;top:1.1vh;-webkit-transform:translateX(-50%);transform:translateX(-50%);
+  line-height:4.8vh;padding:0 2.2vmin;border-radius:3vmin;font-weight:bold;letter-spacing:.25vmin;color:#fff;white-space:nowrap;
+  font-size:2.5vmin;max-width:44%;overflow:hidden;text-overflow:ellipsis;
+  background:-webkit-linear-gradient(left,#7c3aed,#db2777);background:linear-gradient(90deg,#7c3aed,#db2777);
+  box-shadow:0 0 2.5vmin rgba(219,39,119,.65);-webkit-animation:brillo 2.4s ease-in-out infinite;animation:brillo 2.4s ease-in-out infinite}
+@-webkit-keyframes brillo{0%,100%{box-shadow:0 0 1.2vmin rgba(219,39,119,.45)}50%{box-shadow:0 0 3.2vmin rgba(219,39,119,.9)}}
+@keyframes brillo{0%,100%{box-shadow:0 0 1.2vmin rgba(219,39,119,.45)}50%{box-shadow:0 0 3.2vmin rgba(219,39,119,.9)}}
+.hud{position:absolute;left:.8vmin;top:.8vmin;right:.8vmin;bottom:.8vmin;pointer-events:none;opacity:.9;
+  background:linear-gradient(currentColor,currentColor) left top/3.2vmin .35vmin no-repeat,
+    linear-gradient(currentColor,currentColor) left top/.35vmin 3.2vmin no-repeat,
+    linear-gradient(currentColor,currentColor) right top/3.2vmin .35vmin no-repeat,
+    linear-gradient(currentColor,currentColor) right top/.35vmin 3.2vmin no-repeat,
+    linear-gradient(currentColor,currentColor) left bottom/3.2vmin .35vmin no-repeat,
+    linear-gradient(currentColor,currentColor) left bottom/.35vmin 3.2vmin no-repeat,
+    linear-gradient(currentColor,currentColor) right bottom/3.2vmin .35vmin no-repeat,
+    linear-gradient(currentColor,currentColor) right bottom/.35vmin 3.2vmin no-repeat}
+.cpu .hud{color:#ff7a30}.gpu .hud{color:#22d3ee}.fps .hud{color:#c060ff}.ram .hud{color:#4ade80}.red .hud{color:#2dd4bf}.hora .hud{color:#facc15}
+.cpu .in{background-image:-webkit-radial-gradient(50% 42%,circle,rgba(255,122,48,.13),rgba(255,122,48,0) 62%),-webkit-linear-gradient(top,rgba(255,122,48,.09),rgba(255,122,48,0) 45%);background-image:radial-gradient(circle at 50% 42%,rgba(255,122,48,.13),rgba(255,122,48,0) 62%),linear-gradient(180deg,rgba(255,122,48,.09),rgba(255,122,48,0) 45%)}
+.gpu .in{background-image:-webkit-radial-gradient(50% 42%,circle,rgba(34,211,238,.13),rgba(34,211,238,0) 62%),-webkit-linear-gradient(top,rgba(34,211,238,.09),rgba(34,211,238,0) 45%);background-image:radial-gradient(circle at 50% 42%,rgba(34,211,238,.13),rgba(34,211,238,0) 62%),linear-gradient(180deg,rgba(34,211,238,.09),rgba(34,211,238,0) 45%)}
+.fps .in{background-image:-webkit-radial-gradient(50% 42%,circle,rgba(192,96,255,.13),rgba(192,96,255,0) 62%),-webkit-linear-gradient(top,rgba(192,96,255,.09),rgba(192,96,255,0) 45%);background-image:radial-gradient(circle at 50% 42%,rgba(192,96,255,.13),rgba(192,96,255,0) 62%),linear-gradient(180deg,rgba(192,96,255,.09),rgba(192,96,255,0) 45%)}
+.ram .in{background-image:-webkit-radial-gradient(50% 42%,circle,rgba(74,222,128,.13),rgba(74,222,128,0) 62%),-webkit-linear-gradient(top,rgba(74,222,128,.09),rgba(74,222,128,0) 45%);background-image:radial-gradient(circle at 50% 42%,rgba(74,222,128,.13),rgba(74,222,128,0) 62%),linear-gradient(180deg,rgba(74,222,128,.09),rgba(74,222,128,0) 45%)}
+.red .in{background-image:-webkit-radial-gradient(50% 42%,circle,rgba(45,212,191,.13),rgba(45,212,191,0) 62%),-webkit-linear-gradient(top,rgba(45,212,191,.09),rgba(45,212,191,0) 45%);background-image:radial-gradient(circle at 50% 42%,rgba(45,212,191,.13),rgba(45,212,191,0) 62%),linear-gradient(180deg,rgba(45,212,191,.09),rgba(45,212,191,0) 45%)}
+.hora .in{background-image:-webkit-radial-gradient(50% 42%,circle,rgba(250,204,21,.13),rgba(250,204,21,0) 62%),-webkit-linear-gradient(top,rgba(250,204,21,.09),rgba(250,204,21,0) 45%);background-image:radial-gradient(circle at 50% 42%,rgba(250,204,21,.13),rgba(250,204,21,0) 62%),linear-gradient(180deg,rgba(250,204,21,.09),rgba(250,204,21,0) 45%)}
+.marca{position:absolute;right:1.5vmin;bottom:1.5vmin;width:38%;height:62%;opacity:.08;pointer-events:none;z-index:0}
+.cab,.det,.det2,canvas.spark{position:relative;z-index:1}.medio{z-index:1}
+.cpu .marca{color:#ff7a30}.gpu .marca{color:#22d3ee}.fps .marca{color:#c060ff}.ram .marca{color:#4ade80}.red .marca{color:#2dd4bf}.hora .marca{color:#facc15}
+.segs{height:.7vmin;margin:1.2vmin auto 0;width:70%;background:rgba(250,204,21,.15);border-radius:.4vmin;overflow:hidden}
+.segs div{height:100%;width:0;background:#facc15;box-shadow:0 0 1.5vmin #facc15}
+.modelo{display:inline-block;max-width:46%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;
+  font-weight:normal;letter-spacing:.15vmin;color:#8fa0c4;margin-left:1.2vmin;font-size:2.2vmin}
 .ok{color:#4ade80;text-shadow:0 0 1.2vmin rgba(74,222,128,.7)}.mal{color:#f43f5e;text-shadow:0 0 1.2vmin rgba(244,63,94,.7)}
 #full{display:none;margin-left:2vmin;padding:0 1.6vmin;line-height:4.6vh;border:.25vmin solid #2a3550;border-radius:1vmin;color:#c9d6f5;
   letter-spacing:.2vmin;font-size:2.4vmin;background:rgba(20,28,48,.7)}
@@ -2865,14 +2921,18 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
   .num{font-size:9.5vmin}.grande{font-size:13vmin}.reloj{font-size:8.6vmin}
   .mitad .num{font-size:7.4vmin}
   #top{font-size:2.6vmin}
+  #ver{display:none}
+  .jugando #top b{display:none}
+  .modelo{max-width:54%;font-size:2vmin;letter-spacing:.05vmin}
 }
 </style></head>
 <body>
-<div id="top"><b>PANEL PC</b> <span id="ver"></span><span id="full">&#9974; Pantalla completa</span><span id="estado">Conectando...</span></div>
+<div id="fondo"></div><div id="scan"></div>
+<div id="top"><b>PANEL PC</b> <span id="ver"></span><span id="full" title="Pantalla completa">&#9974;</span><span id="jugando"></span><span id="estado">Conectando...</span></div>
 <div id="aviso"></div>
 <div id="grid">
  <div class="card cpu" id="c_cpu"><div class="in">
-  <div class="cab">CPU<span class="max" id="cpu_max"></span></div>
+  <div class="cab">CPU<span class="modelo" id="cpu_mod"></span><span class="max" id="cpu_max"></span></div>
   <div class="medio">
    <div class="mitad izq"><canvas id="m_cpu_u"></canvas>
     <div class="centro"><span class="num" id="cpu_uv">--</span><span class="uni"> %</span><div class="etq">USO</div></div></div>
@@ -2881,7 +2941,7 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
   <div class="det" id="cpu_s">&nbsp;</div><div class="det2" id="cpu_s2">&nbsp;</div>
   <canvas class="spark" id="g_cpu"></canvas></div></div>
  <div class="card gpu" id="c_gpu"><div class="in">
-  <div class="cab">GPU<span class="max" id="gpu_max"></span></div>
+  <div class="cab">GPU<span class="modelo" id="gpu_mod"></span><span class="max" id="gpu_max"></span></div>
   <div class="medio">
    <div class="mitad izq"><canvas id="m_gpu_u"></canvas>
     <div class="centro"><span class="num" id="gpu_uv">--</span><span class="uni"> %</span><div class="etq">USO</div></div></div>
@@ -2903,15 +2963,17 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
  <div class="card red"><div class="in">
   <div class="cab">Red</div>
   <div class="medio"><div class="centro"><span class="grande" id="lat">--</span><span class="uni"> ms</span><div class="etq">LATENCIA A INTERNET</div></div></div>
-  <div class="det" id="red_s">&nbsp;</div><div class="det2">&nbsp;</div></div></div>
+  <div class="det" id="red_s">&nbsp;</div>
+  <canvas class="spark" id="g_lat"></canvas></div></div>
  <div class="card hora"><div class="in">
   <div class="cab">Hora PC</div>
-  <div class="medio"><div class="centro"><span class="reloj" id="hora">--:--:--</span><div class="etq" id="fecha">&nbsp;</div></div></div>
+  <div class="medio"><div class="centro"><span class="reloj" id="hora">--:--:--</span><div class="etq" id="fecha">&nbsp;</div>
+   <div class="segs"><div id="segs"></div></div></div></div>
   <div class="det" id="sesion">&nbsp;</div><div class="det2">Toc&aacute; CPU, GPU o FPS: reinicia el m&aacute;ximo</div></div></div>
 </div>
 <script>
 var fallos = 0, N = 120, inicio = new Date().getTime(), ultimo = null;
-var hist = {cpu: [], gpu: [], fps: []};
+var hist = {cpu: [], gpu: [], fps: [], lat: []};
 var maxs = {cpu: null, gpu: null, fps: null};
 var DPR = window.devicePixelRatio || 1;
 function $(id){ return document.getElementById(id); }
@@ -2930,23 +2992,37 @@ function medidor(id, valor, maximo, col, acento){
   var r = Math.min(w, h) / 2 - 6 * DPR, cx = w / 2, cy = h / 2 + r * 0.08, ini = 0.75 * Math.PI, tot = 1.5 * Math.PI, i, seg = 36;
   if (r < 10) return;
   var grosor = Math.max(4 * DPR, r * 0.13);
+  var ri = r - grosor - 6 * DPR, gr = x.createRadialGradient(cx, cy, ri * 0.1, cx, cy, ri);
+  gr.addColorStop(0, rgba(acento, 0.16)); gr.addColorStop(0.75, rgba(acento, 0.05)); gr.addColorStop(1, rgba(acento, 0));
+  x.fillStyle = gr; x.beginPath(); x.arc(cx, cy, ri, 0, 2 * Math.PI); x.fill();
+  x.strokeStyle = rgba(acento, 0.22); x.lineWidth = 1 * DPR;
+  for (i = 0; i <= 40; i++) { var ta = ini + tot * i / 40, l0 = ri - (i % 5 === 0 ? 7 : 3.5) * DPR;
+    x.beginPath(); x.moveTo(cx + Math.cos(ta) * l0, cy + Math.sin(ta) * l0); x.lineTo(cx + Math.cos(ta) * ri, cy + Math.sin(ta) * ri); x.stroke(); }
+  x.fillStyle = 'rgba(143,160,196,.75)'; x.font = Math.max(9, r * 0.13) + 'px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('0', cx + Math.cos(ini) * (r - grosor / 2), cy + Math.sin(ini) * (r - grosor / 2) + r * 0.2);
+  x.fillText(String(Math.round(maximo)), cx + Math.cos(ini + tot) * (r - grosor / 2), cy + Math.sin(ini + tot) * (r - grosor / 2) + r * 0.2);
   x.lineWidth = grosor; x.lineCap = 'butt';
   for (i = 0; i < seg; i++) {
     var a0 = ini + tot * i / seg + 0.012, a1 = ini + tot * (i + 1) / seg - 0.012;
     x.strokeStyle = 'rgba(120,140,190,.16)'; x.beginPath(); x.arc(cx, cy, r - grosor / 2, a0, a1); x.stroke();
   }
   if (nulo(valor)) return;
-  var p = Math.max(0, Math.min(1, valor / maximo)), llenos = Math.round(p * seg);
+  var p = Math.max(0, Math.min(1, valor / maximo)), llenos = Math.ceil(p * seg - 0.001);
   x.shadowColor = col; x.shadowBlur = 12 * DPR;
   for (i = 0; i < llenos; i++) {
     var b0 = ini + tot * i / seg + 0.012, b1 = ini + tot * (i + 1) / seg - 0.012;
     x.strokeStyle = i < llenos - 1 ? acento : col; x.globalAlpha = 0.55 + 0.45 * (i / seg);
     x.beginPath(); x.arc(cx, cy, r - grosor / 2, b0, b1); x.stroke();
   }
-  x.globalAlpha = 1; x.shadowBlur = 0;
+  x.globalAlpha = 1;
+  var af = ini + tot * p, rr = r - grosor / 2;
+  x.shadowColor = col; x.shadowBlur = 16 * DPR; x.fillStyle = '#ffffff';
+  x.beginPath(); x.arc(cx + Math.cos(af) * rr, cy + Math.sin(af) * rr, grosor * 0.42, 0, 2 * Math.PI); x.fill();
+  x.shadowBlur = 0;
   x.strokeStyle = 'rgba(120,140,190,.25)'; x.lineWidth = 1 * DPR;
   x.beginPath(); x.arc(cx, cy, r - grosor - 5 * DPR, ini, ini + tot); x.stroke();
 }
+function rgba(hex, a){ var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
 function linea(id, arr, col, desdeCero){
   var c = $(id), x = prep(c), w = c.width, h = c.height, i, v, mx = 0, mn = 1e9, hay = false;
   x.clearRect(0, 0, w, h);
@@ -2966,19 +3042,41 @@ function linea(id, arr, col, desdeCero){
   for (i = 0; i < pts.length; i++) { if (!pts[i]) { abierto = false; continue; } if (!abierto) { x.moveTo(pts[i][0], pts[i][1]); abierto = true; } else x.lineTo(pts[i][0], pts[i][1]); }
   x.stroke(); x.shadowBlur = 0;
 }
+var ANIM = {}, ANIM_ON = false;
+var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame || function(cb){ return setTimeout(cb, 33); };
+function ahora(){ return new Date().getTime(); }
+function animar(clave, hacia, dibujar){
+  var a = ANIM[clave];
+  if (nulo(hacia)) { delete ANIM[clave]; dibujar(null); return; }
+  var desde = (a && !nulo(a.actual)) ? a.actual : (hacia * 0.0);
+  ANIM[clave] = {desde: desde, hacia: hacia, t0: ahora(), actual: desde, f: dibujar};
+  if (!ANIM_ON) { ANIM_ON = true; raf(paso); }
+}
+function paso(){
+  var k, a, p, hay = false, t = ahora();
+  for (k in ANIM) { if (!ANIM.hasOwnProperty(k)) continue; a = ANIM[k];
+    p = Math.min(1, (t - a.t0) / 650); p = 1 - Math.pow(1 - p, 3);
+    a.actual = a.desde + (a.hacia - a.desde) * p; a.f(a.actual); if (p < 1) hay = true; }
+  if (hay) raf(paso); else ANIM_ON = false;
+}
+function redibujar(){ var k; for (k in ANIM) if (ANIM.hasOwnProperty(k)) ANIM[k].f(ANIM[k].actual); }
 function maxTxt(id, clave, v, pre, suf){
   if (!nulo(v)) { if (nulo(maxs[clave]) || (clave === 'fps' ? v < maxs[clave] : v > maxs[clave])) maxs[clave] = v; }
   $(id).innerHTML = nulo(maxs[clave]) ? '' : (pre + r0(maxs[clave]) + suf);
 }
 function partes(arr){ var o = [], i; for (i = 0; i < arr.length; i++) if (arr[i]) o.push(arr[i]); return o.length ? o.join(' &middot; ') : '&nbsp;'; }
 function dos(pre, temp, uso, acento){
-  var e = $(pre + '_uv');
-  e.innerHTML = nulo(uso) ? '--' : r0(uso); e.style.color = nulo(uso) ? '#8fa0c4' : '#e8eefc';
-  medidor('m_' + pre + '_u', uso, 100, acento, acento);
-  var t = $(pre + '_tv'), col = nulo(temp) ? '#8fa0c4' : nivel(temp, 80, 90);
-  t.innerHTML = nulo(temp) ? '--' : r0(temp); t.style.color = col;
-  t.style.textShadow = nulo(temp) ? 'none' : '0 0 2vmin ' + col;
-  medidor('m_' + pre + '_t', temp, 100, col, col);
+  animar(pre + '_u', uso, function(v){
+    var e = $(pre + '_uv');
+    e.innerHTML = nulo(v) ? '--' : r0(v); e.style.color = nulo(v) ? '#8fa0c4' : '#e8eefc';
+    medidor('m_' + pre + '_u', v, 100, acento, acento);
+  });
+  animar(pre + '_t', temp, function(v){
+    var t = $(pre + '_tv'), col = nulo(v) ? '#8fa0c4' : nivel(v, 80, 90);
+    t.innerHTML = nulo(v) ? '--' : r0(v); t.style.color = col;
+    t.style.textShadow = nulo(v) ? 'none' : '0 0 2vmin ' + col;
+    medidor('m_' + pre + '_t', v, 100, col, col);
+  });
 }
 function alerta(id, clase, on){ $(id).className = 'card ' + clase + (on ? ' alerta' : ''); }
 function pintar(d){
@@ -3003,9 +3101,13 @@ function pintar(d){
   alerta('c_gpu', 'gpu', (!nulo(h.gpu_temp) && h.gpu_temp >= 90) || (!nulo(h.gpu_hot) && h.gpu_hot >= 105));
 
   var hayFps = !nulo(h.fps), fcol = !hayFps ? '#8fa0c4' : (h.fps < 30 ? '#f43f5e' : (h.fps < 55 ? '#facc15' : '#d58bff'));
-  $('fps').innerHTML = hayFps ? r0(h.fps) : '--'; $('fps').style.color = hayFps ? fcol : '#e8eefc';
-  $('fps').style.textShadow = hayFps ? '0 0 2vmin ' + fcol : 'none';
-  medidor('m_fps', hayFps ? h.fps : null, Math.max(165, hayFps ? h.fps : 0), fcol, '#c060ff');
+  var fmax = Math.max(165, hayFps ? h.fps : 0);
+  animar('fps', hayFps ? h.fps : null, function(v){
+    var e = $('fps'), c = nulo(v) ? '#8fa0c4' : (v < 30 ? '#f43f5e' : (v < 55 ? '#facc15' : '#d58bff'));
+    e.innerHTML = nulo(v) ? '--' : r0(v); e.style.color = nulo(v) ? '#e8eefc' : c;
+    e.style.textShadow = nulo(v) ? 'none' : '0 0 2vmin ' + c;
+    medidor('m_fps', v, fmax, c, '#c060ff');
+  });
   if (hayFps) {
     $('fps_s').innerHTML = partes([nulo(h.fps_low) ? '' : '1% low ' + r0(h.fps_low), nulo(h.frametime) ? '' : h.frametime.toFixed(1) + ' ms']);
     $('fps_s2').innerHTML = h.fps_app ? h.fps_app : '&nbsp;';
@@ -3016,14 +3118,23 @@ function pintar(d){
   maxTxt('fps_min', 'fps', (hayFps && h.fps >= 10) ? h.fps : null, 'm&iacute;n ', '');
   push(hist.fps, hayFps ? h.fps : null); linea('g_fps', hist.fps, '#c060ff', true);
 
-  if (d.ram) { var rc = nivel(d.ram.porc, 80, 92); $('ram').innerHTML = r0(d.ram.porc); $('ram').style.color = '#e8eefc';
-    medidor('m_ram', d.ram.porc, 100, rc, '#4ade80'); $('ram_gb').innerHTML = d.ram.usada_gb + ' de ' + d.ram.total_gb + ' GB'; }
+  if (d.ram) { animar('ram', d.ram.porc, function(v){ $('ram').innerHTML = nulo(v) ? '--' : r0(v);
+      medidor('m_ram', v, 100, nulo(v) ? '#8fa0c4' : nivel(v, 80, 92), '#4ade80'); });
+    $('ram_gb').innerHTML = d.ram.usada_gb + ' de ' + d.ram.total_gb + ' GB'; }
   if (nulo(d.lat)) { $('lat').innerHTML = 'sin'; $('lat').style.color = '#f43f5e'; $('lat').style.textShadow = 'none'; }
-  else { var lc = d.lat >= 120 ? '#f43f5e' : (d.lat >= 60 ? '#facc15' : '#2dd4bf'); $('lat').innerHTML = r0(d.lat); $('lat').style.color = lc;
-    $('lat').style.textShadow = '0 0 2.5vmin ' + lc; }
+  else { var lc = d.lat >= 120 ? '#f43f5e' : (d.lat >= 60 ? '#facc15' : '#2dd4bf'); $('lat').style.color = lc;
+    $('lat').style.textShadow = '0 0 2.5vmin ' + lc; animar('lat', d.lat, function(v){ $('lat').innerHTML = nulo(v) ? '--' : r0(v); }); }
+  push(hist.lat, d.lat); linea('g_lat', hist.lat, '#2dd4bf');
+  if (d.hora) { var sg = parseInt(d.hora.split(':')[2], 10); if (!isNaN(sg)) $('segs').style.width = ((sg + 1) / 60 * 100) + '%'; }
   $('red_s').innerHTML = (nulo(h.red_down_mbps) && nulo(h.red_up_mbps)) ? '&nbsp;' :
     ('&darr; ' + (h.red_down_mbps || 0).toFixed(1) + ' Mbps &nbsp;&nbsp; &uarr; ' + (h.red_up_mbps || 0).toFixed(1) + ' Mbps');
   $('hora').innerHTML = d.hora; $('ver').innerHTML = 'v' + d.version;
+  $('cpu_mod').innerHTML = h.cpu_nombre ? h.cpu_nombre.toUpperCase() : '';
+  $('gpu_mod').innerHTML = h.gpu_nombre ? h.gpu_nombre.toUpperCase() : '';
+  var jg = $('jugando');
+  if (hayFps && h.fps_app) { jg.innerHTML = '&#9654; JUGANDO: ' + h.fps_app.toUpperCase(); jg.style.display = 'inline-block';
+    document.body.className = 'jugando'; }
+  else { jg.style.display = 'none'; document.body.className = ''; }
   if (d.fecha) $('fecha').innerHTML = d.fecha;
   var m = r0((new Date().getTime() - inicio) / 60000);
   $('sesion').innerHTML = 'Mirando hace ' + (m >= 60 ? (Math.floor(m / 60) + ' h ' + (m % 60) + ' min') : (m + ' min'));
@@ -3033,7 +3144,25 @@ function pintar(d){
 }
 function reiniciar(clave){ return function(){ maxs[clave] = null; $(clave === 'fps' ? 'fps_min' : clave + '_max').innerHTML = ''; }; }
 $('c_cpu').onclick = reiniciar('cpu'); $('c_gpu').onclick = reiniciar('gpu'); $('c_fps').onclick = reiniciar('fps');
-window.onresize = function(){ if (ultimo) setTimeout(function(){ var u = ultimo; hist.cpu.pop(); hist.gpu.pop(); hist.fps.pop(); pintar(u); }, 150); };
+window.onresize = function(){ setTimeout(function(){ redibujar(); linea('g_cpu', hist.cpu, '#ff7a30'); linea('g_gpu', hist.gpu, '#22d3ee');
+  linea('g_fps', hist.fps, '#c060ff', true); linea('g_lat', hist.lat, '#2dd4bf'); }, 150); };
+(function(){
+  var S = '<svg class="marca" viewBox="0 0 100 100" preserveAspectRatio="xMaxYMax meet" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round">';
+  var M = {
+    cpu: '<rect x="25" y="25" width="50" height="50" rx="6"/><rect x="38" y="38" width="24" height="24" rx="3"/><path d="M35 25V12M50 25V12M65 25V12M35 75v13M50 75v13M65 75v13M25 35H12M25 50H12M25 65H12M75 35h13M75 50h13M75 65h13"/>',
+    gpu: '<rect x="8" y="28" width="84" height="44" rx="6"/><circle cx="36" cy="50" r="13"/><circle cx="68" cy="50" r="13"/><path d="M14 72v10h30v-10"/>',
+    fps: '<path d="M30 35h40c12 0 18 10 20 25s-2 22-10 22c-6 0-10-8-16-12H36c-6 4-10 12-16 12-8 0-12-7-10-22s8-25 20-25z"/><path d="M30 48v14M23 55h14"/><circle cx="66" cy="50" r="2.5"/><circle cx="74" cy="58" r="2.5"/>',
+    ram: '<rect x="6" y="32" width="88" height="34" rx="4"/><rect x="16" y="40" width="12" height="16"/><rect x="34" y="40" width="12" height="16"/><rect x="54" y="40" width="12" height="16"/><rect x="72" y="40" width="12" height="16"/><path d="M12 66v8M22 66v8M32 66v8M42 66v8M58 66v8M68 66v8M78 66v8M88 66v8"/>',
+    red: '<path d="M12 40a54 54 0 0 1 76 0M24 54a36 36 0 0 1 52 0M36 68a18 18 0 0 1 28 0"/><circle cx="50" cy="80" r="4"/>',
+    hora: '<circle cx="50" cy="50" r="38"/><path d="M50 26v24l16 10"/>'
+  };
+  var cs = document.querySelectorAll('.card'), i, k, inn, e;
+  for (i = 0; i < cs.length; i++) {
+    inn = cs[i].querySelector('.in'); k = cs[i].className.split(' ')[1];
+    if (M[k]) { e = document.createElement('div'); e.innerHTML = S + M[k] + '</svg>'; inn.insertBefore(e.firstChild, inn.firstChild); }
+    e = document.createElement('div'); e.className = 'hud'; inn.appendChild(e);
+  }
+})();
 (function(){
   var el = document.documentElement, b = $('full');
   var pedirFull = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen;
@@ -3047,7 +3176,7 @@ window.onresize = function(){ if (ultimo) setTimeout(function(){ var u = ultimo;
 })();
 function estado(ok){
   var e = $('estado');
-  if (ok) { e.className = 'ok'; e.innerHTML = '&#9679; EN L&Iacute;NEA'; }
+  if (ok) { e.className = 'ok'; e.innerHTML = '<span class="punto">&#9679;</span> EN L&Iacute;NEA'; }
   else { e.className = 'mal'; e.innerHTML = '&#9679; SIN CONEXI&Oacute;N'; }
 }
 function pedir(){

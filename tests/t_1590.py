@@ -48,7 +48,8 @@ L = [
 r = m["panel_resumir"](L)
 esperado = {"cpu_temp": 52.6, "cpu_w": 42.3, "cpu_ghz": 5.2, "gpu_temp": 35.0, "gpu_hot": 38.0, "gpu_w": 29.6,
             "gpu_ghz": 2.91, "gpu_uso": 97.0, "vram_gb": 7.5, "fps": 59.9, "fps_low": 52.1, "frametime": 16.7,
-            "fps_app": "SparkingZERO", "red_down_mbps": 12.0, "red_up_mbps": 1.0, "whea": 0.0}
+            "fps_app": "SparkingZERO", "red_down_mbps": 12.0, "red_up_mbps": 1.0, "whea": 0.0,
+            "cpu_nombre": "Ryzen 5 9600X", "gpu_nombre": "RX 9070 XT"}       # 1.60.0: modelos cortos
 for k, v in esperado.items():
     assert r.get(k) == v, (k, r.get(k), v)
 # sin juego (solo la app de Claude y el 0 FPS de la GPU): no inventa FPS
@@ -63,7 +64,7 @@ ents = [{"type": 1, "sensor_index": 0, "name": "CPU (Tctl/Tdie)", "unit": "°C",
 lec = m["panel_lecturas"](sens, ents)
 assert lec == [("CPU [#0]: X: Enhanced", "temperature", "CPU (Tctl/Tdie)", "°C", 61.0),
                ("dGPU [#0]: Y", "temperature", "Temperatura de la GPU", "°C", 55.0)], lec
-assert m["panel_resumir"](lec) == {"cpu_temp": 61.0, "gpu_temp": 55.0}
+assert m["panel_resumir"](lec) == {"cpu_temp": 61.0, "gpu_temp": 55.0, "cpu_nombre": "X", "gpu_nombre": "Y"}
 
 # --- red local ---
 ok = m["panel_ip_permitida"]
@@ -80,6 +81,7 @@ assert srv.activo
 html = urllib.request.urlopen("http://127.0.0.1:%d/" % puerto, timeout=5).read().decode("utf-8")
 assert "<title>Panel PC</title>" in html and ">TEMP<" in html and "TEMPERATURA" not in html
 assert all(i in html for i in ('id="m_cpu_u"', 'id="m_cpu_t"', 'id="m_gpu_u"', 'id="m_gpu_t"'))   # 1.59.1: uso + temp
+assert all(i in html for i in ('id="jugando"', 'id="g_lat"', 'id="segs"', 'class="marca"', "function animar("))  # 1.60.0
 d = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/datos" % puerto, timeout=5).read())
 assert d["version"] == m["VERSION"] and d["hw"]["ok"] is False and "HWiNFO" in d["hw"]["motivo"], d
 assert d["hora"].count(":") == 2 and d["fecha"].split()[0] in m["_PANEL_DIAS"], d
