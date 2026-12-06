@@ -79,6 +79,7 @@ srv.iniciar(puerto)
 assert srv.activo
 html = urllib.request.urlopen("http://127.0.0.1:%d/" % puerto, timeout=5).read().decode("utf-8")
 assert "<title>Panel PC</title>" in html and ">TEMP<" in html and "TEMPERATURA" not in html
+assert all(i in html for i in ('id="m_cpu_u"', 'id="m_cpu_t"', 'id="m_gpu_u"', 'id="m_gpu_t"'))   # 1.59.1: uso + temp
 d = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/datos" % puerto, timeout=5).read())
 assert d["version"] == m["VERSION"] and d["hw"]["ok"] is False and "HWiNFO" in d["hw"]["motivo"], d
 assert d["hora"].count(":") == 2 and d["fecha"].split()[0] in m["_PANEL_DIAS"], d

@@ -14,6 +14,7 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.59.1 Panel para tablet: CPU y GPU con dos medidores lado a lado, uso (%) y temperatura (°C).
   1.59.0 Panel para tablet (Opciones avanzadas → Panel para tablet, apagado de fábrica): una página para ver la PC en
          vivo desde el navegador de una tablet, celular o TV de la casa. Medidores de temperatura de CPU y GPU, uso,
          GHz, consumo, hotspot, VRAM, errores WHEA, FPS del juego con 1 % low (PresentMon de HWiNFO, dice qué juego
@@ -440,7 +441,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.59.0"
+VERSION = "1.59.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -2847,6 +2848,9 @@ body{background:#060912;
 .cab .max{float:right;letter-spacing:.1vmin;font-weight:normal;color:#8fa0c4;text-transform:none}
 .medio{position:relative;-webkit-box-flex:1;-webkit-flex:1;flex:1;min-height:0}
 .medio canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+.mitad{position:absolute;top:0;bottom:0;width:50%}
+.mitad.izq{left:0}.mitad.der{right:0}
+.mitad .num{font-size:6.6vmin}.mitad .uni{font-size:2.4vmin}.mitad .etq{font-size:1.9vmin}
 .centro{position:absolute;left:0;right:0;top:50%;-webkit-transform:translateY(-46%);transform:translateY(-46%);text-align:center;white-space:nowrap}
 .num{font-size:8.4vmin;font-weight:bold;line-height:1}
 .uni{font-size:3vmin;color:#8fa0c4;font-weight:normal}
@@ -2859,6 +2863,7 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
 @media (orientation:portrait){
   .card{width:50%;height:33.333%}
   .num{font-size:9.5vmin}.grande{font-size:13vmin}.reloj{font-size:8.6vmin}
+  .mitad .num{font-size:7.4vmin}
   #top{font-size:2.6vmin}
 }
 </style></head>
@@ -2868,14 +2873,20 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
 <div id="grid">
  <div class="card cpu" id="c_cpu"><div class="in">
   <div class="cab">CPU<span class="max" id="cpu_max"></span></div>
-  <div class="medio"><canvas id="m_cpu"></canvas>
-   <div class="centro"><span class="num" id="cpu_v">--</span><span class="uni" id="cpu_u"></span><div class="etq" id="cpu_e">TEMP</div></div></div>
+  <div class="medio">
+   <div class="mitad izq"><canvas id="m_cpu_u"></canvas>
+    <div class="centro"><span class="num" id="cpu_uv">--</span><span class="uni"> %</span><div class="etq">USO</div></div></div>
+   <div class="mitad der"><canvas id="m_cpu_t"></canvas>
+    <div class="centro"><span class="num" id="cpu_tv">--</span><span class="uni">&deg;C</span><div class="etq">TEMP</div></div></div></div>
   <div class="det" id="cpu_s">&nbsp;</div><div class="det2" id="cpu_s2">&nbsp;</div>
   <canvas class="spark" id="g_cpu"></canvas></div></div>
  <div class="card gpu" id="c_gpu"><div class="in">
   <div class="cab">GPU<span class="max" id="gpu_max"></span></div>
-  <div class="medio"><canvas id="m_gpu"></canvas>
-   <div class="centro"><span class="num" id="gpu_v">--</span><span class="uni" id="gpu_u"></span><div class="etq" id="gpu_e">TEMP</div></div></div>
+  <div class="medio">
+   <div class="mitad izq"><canvas id="m_gpu_u"></canvas>
+    <div class="centro"><span class="num" id="gpu_uv">--</span><span class="uni"> %</span><div class="etq">USO</div></div></div>
+   <div class="mitad der"><canvas id="m_gpu_t"></canvas>
+    <div class="centro"><span class="num" id="gpu_tv">--</span><span class="uni">&deg;C</span><div class="etq">TEMP</div></div></div></div>
   <div class="det" id="gpu_s">&nbsp;</div><div class="det2" id="gpu_s2">&nbsp;</div>
   <canvas class="spark" id="g_gpu"></canvas></div></div>
  <div class="card fps" id="c_fps"><div class="in">
@@ -2960,19 +2971,21 @@ function maxTxt(id, clave, v, pre, suf){
   $(id).innerHTML = nulo(maxs[clave]) ? '' : (pre + r0(maxs[clave]) + suf);
 }
 function partes(arr){ var o = [], i; for (i = 0; i < arr.length; i++) if (arr[i]) o.push(arr[i]); return o.length ? o.join(' &middot; ') : '&nbsp;'; }
-function grande(pre, temp, uso, acento){
-  var col;
-  if (!nulo(temp)) { col = nivel(temp, 80, 90); $(pre + '_v').innerHTML = r0(temp); $(pre + '_u').innerHTML = '&deg;C'; $(pre + '_e').innerHTML = 'TEMP';
-    $(pre + '_v').style.color = col; $(pre + '_v').style.textShadow = '0 0 2vmin ' + col; medidor('m_' + pre, temp, 100, col, acento); }
-  else { col = nulo(uso) ? '#8fa0c4' : acento; $(pre + '_v').innerHTML = nulo(uso) ? '--' : r0(uso); $(pre + '_u').innerHTML = nulo(uso) ? '' : ' %';
-    $(pre + '_e').innerHTML = 'USO'; $(pre + '_v').style.color = '#e8eefc'; $(pre + '_v').style.textShadow = 'none'; medidor('m_' + pre, uso, 100, col, acento); }
+function dos(pre, temp, uso, acento){
+  var e = $(pre + '_uv');
+  e.innerHTML = nulo(uso) ? '--' : r0(uso); e.style.color = nulo(uso) ? '#8fa0c4' : '#e8eefc';
+  medidor('m_' + pre + '_u', uso, 100, acento, acento);
+  var t = $(pre + '_tv'), col = nulo(temp) ? '#8fa0c4' : nivel(temp, 80, 90);
+  t.innerHTML = nulo(temp) ? '--' : r0(temp); t.style.color = col;
+  t.style.textShadow = nulo(temp) ? 'none' : '0 0 2vmin ' + col;
+  medidor('m_' + pre + '_t', temp, 100, col, col);
 }
 function alerta(id, clase, on){ $(id).className = 'card ' + clase + (on ? ' alerta' : ''); }
 function pintar(d){
   ultimo = d;
   var h = d.hw || {};
-  grande('cpu', h.cpu_temp, d.cpu, '#ff7a30');
-  $('cpu_s').innerHTML = partes([nulo(d.cpu) ? '' : 'Uso ' + r0(d.cpu) + ' %', nulo(h.cpu_ghz) ? '' : h.cpu_ghz.toFixed(2) + ' GHz', nulo(h.cpu_w) ? '' : r0(h.cpu_w) + ' W']);
+  dos('cpu', h.cpu_temp, d.cpu, '#ff7a30');
+  $('cpu_s').innerHTML = partes([nulo(h.cpu_ghz) ? '' : h.cpu_ghz.toFixed(2) + ' GHz', nulo(h.cpu_w) ? '' : r0(h.cpu_w) + ' W']);
   if (h.ok === false) { $('cpu_s2').innerHTML = 'Sin temperatura: falta HWiNFO'; $('cpu_s2').style.color = ''; }
   else if (!nulo(h.whea)) { $('cpu_s2').innerHTML = 'Errores WHEA: ' + r0(h.whea) + (h.whea > 0 ? ' &middot; INESTABLE' : '');
     $('cpu_s2').style.color = h.whea > 0 ? '#f43f5e' : ''; }
@@ -2981,8 +2994,8 @@ function pintar(d){
   push(hist.cpu, h.cpu_temp); linea('g_cpu', hist.cpu, '#ff7a30');
   alerta('c_cpu', 'cpu', (!nulo(h.cpu_temp) && h.cpu_temp >= 90) || (!nulo(h.whea) && h.whea > 0));
 
-  grande('gpu', h.gpu_temp, h.gpu_uso, '#22d3ee');
-  $('gpu_s').innerHTML = partes([nulo(h.gpu_uso) ? '' : 'Uso ' + r0(h.gpu_uso) + ' %', (nulo(h.gpu_ghz) || h.gpu_ghz < 0.05) ? '' : h.gpu_ghz.toFixed(2) + ' GHz',
+  dos('gpu', h.gpu_temp, h.gpu_uso, '#22d3ee');
+  $('gpu_s').innerHTML = partes([(nulo(h.gpu_ghz) || h.gpu_ghz < 0.05) ? '' : h.gpu_ghz.toFixed(2) + ' GHz',
     nulo(h.gpu_w) ? '' : r0(h.gpu_w) + ' W']);
   $('gpu_s2').innerHTML = partes([nulo(h.gpu_hot) ? '' : 'Hotspot ' + r0(h.gpu_hot) + '&deg;', nulo(h.vram_gb) ? '' : 'VRAM ' + h.vram_gb.toFixed(1) + ' GB']);
   maxTxt('gpu_max', 'gpu', h.gpu_temp, 'm&aacute;x ', '&deg;');
