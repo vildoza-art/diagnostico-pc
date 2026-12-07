@@ -14,6 +14,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.61.0 Panel para tablet: la tarjeta Red mide por separado el ping a tu router y a internet (el mismo ping de Windows
+         que el test de red, uno por segundo y solo mientras alguien mira) y muestra promedio, variación y pérdida de
+         los últimos 30 s, con un aviso de dónde está la variación: "estable", "varía el proveedor" o "varía en tu
+         casa" (cable, wifi o router).
   1.60.0 Panel para tablet más "gamer": medidores animados (barren hasta el valor nuevo, los números cuentan) con punta
          de luz neón y esfera iluminada con marcas; estilo HUD (esquinas tipo mira, grilla y líneas de escaneo, punto
          "EN LÍNEA" que late); cartel "JUGANDO: <juego>" cuando hay un juego; nombre del CPU y la GPU en sus tarjetas;
@@ -445,7 +449,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.60.0"
+VERSION = "1.61.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -2524,6 +2528,7 @@ def reanalyze_capture(path, target=165, game=None, progress=None):
 # ----------------------------------------------------------------------------------------------
 import socket
 import ipaddress
+import collections
 PANEL_PORT_DEFAULT = 8765
 PANEL_FW_RULE = "DiagnosticoPC - Panel para tablet"
 PANEL_NO_JUEGOS = ("claude", "dwm.exe", "explorer", "brave", "chrome", "msedge", "firefox", "opera", "discord",
@@ -2712,6 +2717,35 @@ _PANEL_DIAS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
 _PANEL_MESES = ("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
 
 
+def _panel_stats(dq):
+    """Promedio, variación (jitter: diferencia media entre pings seguidos) y % de pérdida de una serie de pings."""
+    vals = list(dq)
+    if not vals:
+        return None, None, None
+    ok = [v for v in vals if v is not None and v >= 0]
+    perd = round(100.0 * (len(vals) - len(ok)) / len(vals), 1)
+    if not ok:
+        return None, None, perd
+    jit = (sum(abs(b - a) for a, b in zip(ok, ok[1:])) / (len(ok) - 1)) if len(ok) > 1 else 0.0
+    return round(sum(ok) / len(ok), 1), round(jit, 1), perd
+
+
+def panel_red_resumen(pr, pi, gw):
+    """Router e internet por separado y en qué tramo está la variación (casa o proveedor)."""
+    ra, rj, rp = _panel_stats(pr)
+    ia, ij, ip_ = _panel_stats(pi)
+    r = {"gw": gw, "router": ra, "router_jit": rj, "router_perd": rp,
+         "inet_prom": ia, "inet_jit": ij, "inet_perd": ip_, "muestras": len(pi), "veredicto": "midiendo"}
+    if len(pi) >= 5:
+        if gw and len(pr) >= 5 and (rp is None or rp > 0 or (rj or 0) > 3 or (ra or 0) > 5):
+            r["veredicto"] = "casa"                  # ya varía dentro de tu casa (cable, wifi o router)
+        elif (ip_ or 0) > 2 or (ij or 0) > 8:
+            r["veredicto"] = "proveedor"             # el router responde parejo: la variación es de ahí para afuera
+        else:
+            r["veredicto"] = "estable"
+    return r
+
+
 class PanelMetricas:
     """Arma los datos de un pedido. Solo trabaja cuando alguien pide; varias pantallas a la vez comparten la lectura."""
 
@@ -2721,6 +2755,8 @@ class PanelMetricas:
         self._cache, self._cache_t = None, 0.0
         self._lat, self._lat_t = None, 0.0
         self.estado_hw = "sin consultar"
+        self._net, self._net_ok, self._net_t = None, IS_WINDOWS, 0.0
+        self._pr, self._pi = collections.deque(maxlen=30), collections.deque(maxlen=30)   # últimos 30 s
 
     def _tiempos_cpu(self):
         import ctypes
@@ -2781,6 +2817,41 @@ class PanelMetricas:
         self._lat = res
         return res
 
+    def _red(self):
+        """Ping al router y a internet, uno por pedido (como mucho 1 por segundo) y SOLO mientras alguien mira.
+        Usa el mismo ping de Windows que el test de red (IcmpSendEcho): sin procesos ni hilos extra."""
+        if self._net_ok and self._net is None:
+            try:
+                self._net = NetSampler()
+            except Exception:
+                self._net_ok = False
+                log_event("WARN", "Panel para tablet: no se pudo preparar el ping; se usa la medición simple",
+                          sys.exc_info())
+        if self._net is None:
+            return self._latencia(), {"router": None}
+        ahora = time.time()
+        if ahora - self._net_t >= 0.9:
+            self._net_t = ahora
+            try:
+                if self._net.gw:
+                    self._pr.append(self._net.ping(self._net.gw, 800))
+                self._pi.append(self._net.ping(self._net.inet, 1000))
+            except Exception:
+                log_event("WARN", "Panel para tablet: falló un ping", sys.exc_info())
+        ult = self._pi[-1] if self._pi else None
+        return (None if ult is None or ult < 0 else ult), panel_red_resumen(self._pr, self._pi, self._net.gw)
+
+    def cerrar(self):
+        if self._net is not None:
+            try:
+                self._net.stop()                     # cierra el manejador del ping (no hay hilo: nunca se inició)
+            except Exception:
+                pass
+            self._net = None
+        self._net_ok = IS_WINDOWS
+        self._pr.clear()
+        self._pi.clear()
+
     def _hwinfo(self):
         try:
             for _ in range(4):
@@ -2809,7 +2880,8 @@ class PanelMetricas:
             if self._cache is not None and ahora - self._cache_t < 0.8:
                 return self._cache
             hoy = datetime.date.today()
-            d_ = {"cpu": self._cpu(), "ram": self._ram(), "lat": self._latencia(), "hw": self._hwinfo(),
+            lat_, red_ = self._red()
+            d_ = {"cpu": self._cpu(), "ram": self._ram(), "lat": lat_, "red": red_, "hw": self._hwinfo(),
                   "hora": datetime.datetime.now().strftime("%H:%M:%S"),
                   "fecha": "%s %d %s" % (_PANEL_DIAS[hoy.weekday()], hoy.day, _PANEL_MESES[hoy.month - 1]),
                   "version": VERSION}
@@ -2961,9 +3033,9 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
    <div class="centro"><span class="num" id="ram">--</span><span class="uni"> %</span><div class="etq">EN USO</div></div></div>
   <div class="det" id="ram_gb">&nbsp;</div><div class="det2">&nbsp;</div></div></div>
  <div class="card red"><div class="in">
-  <div class="cab">Red</div>
-  <div class="medio"><div class="centro"><span class="grande" id="lat">--</span><span class="uni"> ms</span><div class="etq">LATENCIA A INTERNET</div></div></div>
-  <div class="det" id="red_s">&nbsp;</div>
+  <div class="cab">Red<span class="max" id="red_ver"></span></div>
+  <div class="medio"><div class="centro"><span class="grande" id="lat">--</span><span class="uni"> ms</span><div class="etq">PING A INTERNET</div></div></div>
+  <div class="det" id="red_s">&nbsp;</div><div class="det2" id="red_s3">&nbsp;</div><div class="det2" id="red_s2">&nbsp;</div>
   <canvas class="spark" id="g_lat"></canvas></div></div>
  <div class="card hora"><div class="in">
   <div class="cab">Hora PC</div>
@@ -3126,8 +3198,17 @@ function pintar(d){
     $('lat').style.textShadow = '0 0 2.5vmin ' + lc; animar('lat', d.lat, function(v){ $('lat').innerHTML = nulo(v) ? '--' : r0(v); }); }
   push(hist.lat, d.lat); linea('g_lat', hist.lat, '#2dd4bf');
   if (d.hora) { var sg = parseInt(d.hora.split(':')[2], 10); if (!isNaN(sg)) $('segs').style.width = ((sg + 1) / 60 * 100) + '%'; }
-  $('red_s').innerHTML = (nulo(h.red_down_mbps) && nulo(h.red_up_mbps)) ? '&nbsp;' :
+  var rd = d.red || {};
+  $('red_s').innerHTML = partes([nulo(rd.router) ? '' : 'Router ' + r0(rd.router) + ' ms',
+    nulo(rd.inet_prom) ? '' : 'Promedio ' + r0(rd.inet_prom) + ' ms']);
+  $('red_s3').innerHTML = partes([nulo(rd.inet_jit) ? '' : 'Variaci&oacute;n ' + r0(rd.inet_jit) + ' ms',
+    nulo(rd.inet_perd) ? '' : 'P&eacute;rdida ' + rd.inet_perd + ' %']);
+  $('red_s2').innerHTML = (nulo(h.red_down_mbps) && nulo(h.red_up_mbps)) ? '&nbsp;' :
     ('&darr; ' + (h.red_down_mbps || 0).toFixed(1) + ' Mbps &nbsp;&nbsp; &uarr; ' + (h.red_up_mbps || 0).toFixed(1) + ' Mbps');
+  var VER = {estable: ['&#10004; ESTABLE', '#4ade80'], proveedor: ['&#9888; VAR&Iacute;A EL PROVEEDOR', '#facc15'],
+             casa: ['&#9888; VAR&Iacute;A EN TU CASA', '#f43f5e'], midiendo: ['MIDIENDO&hellip;', '#8fa0c4']};
+  var vv = VER[rd.veredicto];
+  $('red_ver').innerHTML = vv ? vv[0] : ''; $('red_ver').style.color = vv ? vv[1] : '';
   $('hora').innerHTML = d.hora; $('ver').innerHTML = 'v' + d.version;
   $('cpu_mod').innerHTML = h.cpu_nombre ? h.cpu_nombre.toUpperCase() : '';
   $('gpu_mod').innerHTML = h.gpu_nombre ? h.gpu_nombre.toUpperCase() : '';
@@ -3296,6 +3377,7 @@ class PanelServidor:
             self.httpd.server_close()
         except Exception:
             pass
+        self.metricas.cerrar()
         self.httpd, self.hilo = None, None
 
     @property
