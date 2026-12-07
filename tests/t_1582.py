@@ -1,7 +1,9 @@
 # 1.58.2: icon_v/autostart_v sobreviven al guardar y leer; al iniciar oculto la escala sale del monitor principal
-import runpy, os, tempfile
-P = os.path.join(os.path.dirname(__file__), "..", "diagnostico_bios.pyw")
-m = runpy.run_path(P, run_name="x")
+import os, tempfile, importlib.machinery, importlib.util
+P = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "diagnostico_bios.pyw")
+_ld = importlib.machinery.SourceFileLoader("diag", P)
+_sp = importlib.util.spec_from_loader("diag", _ld); d = importlib.util.module_from_spec(_sp); _ld.exec_module(d)
+m = d.__dict__
 tmp = tempfile.mkdtemp()
 m["settings_path"] = lambda: os.path.join(tmp, "ajustes.json")
 st = m["load_settings"](); st["icon_v"] = m["ICON_V"]; st["autostart_v"] = m["AUTOSTART_V"]

@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.1 Conexión de la partida: si quedó prendida una captura de red de antes (pktmon decía "ya se ha iniciado" y
+         la partida no se medía), se apaga antes de empezar; si pktmon no confirma que apagó la captura, queda anotado.
+         Si PresentMon hay que cerrarlo a la fuerza, también se apaga su sesión de Windows.
   1.62.0 Panel para tablet: diseños Cockpit (velocímetros de aguja, por defecto), Neón, Terminal y Mosaico, cambiando
          con un toque en el título; ícono del juego en el cartel JUGANDO y en la tarjeta FPS.
   1.61.1 Panel para tablet: nota cuando HWiNFO deja de actualizar los sensores (la versión gratis corta la memoria
@@ -454,7 +457,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.0"
+VERSION = "1.62.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -4837,6 +4840,11 @@ class MatchNet:
             if DATA_ROOT:
                 atomic_write_text(os.path.join(DATA_ROOT, MN_MARKER),
                                   json.dumps({"own_filter": self._own_filter, "when": time.time()}))
+            # si quedó prendida una captura anterior, pktmon no arranca otra ("ya se ha iniciado") y la partida no se
+            # mide: se apaga antes de empezar
+            rc_s, out_s = _pktmon("stop", timeout=15)
+            if rc_s == 0 and out_s.strip():
+                log_event("INFO", "Captura de red anterior apagada antes de medir", context=out_s.strip()[:300])
             exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PktMon.exe")
             self._proc = subprocess.Popen([exe, "start", "--capture", "--comp", "nics", "--pkt-size", "64",
                                            "-m", "real-time"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -4963,7 +4971,10 @@ class MatchNet:
         self._stop.set()
         self.t1 = time.time()
         try:
-            _pktmon("stop", timeout=15)
+            rc_s, out_s = _pktmon("stop", timeout=15)
+            if rc_s != 0:
+                log_event("WARN", "pktmon no confirmó que se apagó la captura (código %s)" % rc_s,
+                          context=out_s.strip()[:300])
         except Exception:
             log_event("WARN", "pktmon stop falló", sys.exc_info())
         if self._proc is not None:
@@ -6103,6 +6114,12 @@ class PresentMonCapture:
             try:
                 self.proc.terminate()
                 self.proc.wait(timeout=5)
+            except Exception:
+                pass
+            try:                               # cerrarlo a la fuerza deja prendida su sesión de Windows: se apaga
+                subprocess.run(["logman", "stop", PM_SESSION, "-ets"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                               creationflags=CREATE_NO_WINDOW)
             except Exception:
                 pass
         self._close_log()
