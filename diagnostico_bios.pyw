@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.61.1 Panel para tablet: nota cuando HWiNFO deja de actualizar los sensores (la versión gratis corta la memoria
+         compartida cada 12 horas y deja los últimos valores fijos) y avisa en la tablet que hay que reiniciarlo, en
+         vez de mostrar temperaturas viejas como si fueran actuales.
   1.61.0 Panel para tablet: la tarjeta Red mide por separado el ping a tu router y a internet (el mismo ping de Windows
          que el test de red, uno por segundo y solo mientras alguien mira) y muestra promedio, variación y pérdida de
          los últimos 30 s, con un aviso de dónde está la variación: "estable", "varía el proveedor" o "varía en tu
@@ -449,7 +452,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.61.0"
+VERSION = "1.61.1"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -2746,6 +2749,10 @@ def panel_red_resumen(pr, pi, gw):
     return r
 
 
+PANEL_HW_CONGELADO = ("HWiNFO dej\u00f3 de actualizar los sensores (la versi\u00f3n gratis corta la memoria compartida "
+                      "cada 12 horas). Cerr\u00e1 HWiNFO del todo y abrilo de nuevo")
+
+
 class PanelMetricas:
     """Arma los datos de un pedido. Solo trabaja cuando alguien pide; varias pantallas a la vez comparten la lectura."""
 
@@ -2756,6 +2763,7 @@ class PanelMetricas:
         self._lat, self._lat_t = None, 0.0
         self.estado_hw = "sin consultar"
         self._net, self._net_ok, self._net_t = None, IS_WINDOWS, 0.0
+        self._hw_crc, self._hw_crc_t = None, 0.0     # para notar si HWiNFO dejó de actualizar (datos congelados)
         self._pr, self._pi = collections.deque(maxlen=30), collections.deque(maxlen=30)   # últimos 30 s
 
     def _tiempos_cpu(self):
@@ -2852,6 +2860,21 @@ class PanelMetricas:
         self._pr.clear()
         self._pi.clear()
 
+    def _congelado(self, buf, poll_time, ahora=None):
+        """True si HWiNFO sigue publicando pero ya no actualiza: el bloque no cambia hace 20 s o la hora de su última
+        lectura quedó vieja (la versión gratis corta la memoria compartida cada 12 horas y deja los últimos valores)."""
+        ahora = time.time() if ahora is None else ahora
+        crc = zlib.crc32(buf)
+        if crc != self._hw_crc:
+            self._hw_crc, self._hw_crc_t = crc, ahora
+        if ahora - self._hw_crc_t >= 20:
+            return True
+        try:
+            pt = float(poll_time or 0)
+        except (TypeError, ValueError):
+            pt = 0.0
+        return 1.5e9 < pt < ahora + 86400 and ahora - pt >= 20
+
     def _hwinfo(self):
         try:
             for _ in range(4):
@@ -2859,8 +2882,11 @@ class PanelMetricas:
                 if buf is None:
                     self.estado_hw = "HWiNFO no está compartiendo datos"
                     return {"ok": False, "motivo": self.estado_hw}
-                sensors, entries, _meta = parse_hwinfo(buf)
+                sensors, entries, meta_ = parse_hwinfo(buf)
                 if entries:
+                    if self._congelado(buf, meta_.get("last_update")):
+                        self.estado_hw = "HWiNFO dejó de actualizar los sensores"
+                        return {"ok": False, "congelado": True, "motivo": PANEL_HW_CONGELADO}
                     d_ = panel_resumir(panel_lecturas(sensors, entries))
                     d_["ok"] = True
                     self.estado_hw = "conectado"
@@ -3156,7 +3182,8 @@ function pintar(d){
   var h = d.hw || {};
   dos('cpu', h.cpu_temp, d.cpu, '#ff7a30');
   $('cpu_s').innerHTML = partes([nulo(h.cpu_ghz) ? '' : h.cpu_ghz.toFixed(2) + ' GHz', nulo(h.cpu_w) ? '' : r0(h.cpu_w) + ' W']);
-  if (h.ok === false) { $('cpu_s2').innerHTML = 'Sin temperatura: falta HWiNFO'; $('cpu_s2').style.color = ''; }
+  if (h.ok === false) { $('cpu_s2').innerHTML = h.congelado ? 'HWiNFO congelado: reinicialo' : 'Sin temperatura: falta HWiNFO';
+    $('cpu_s2').style.color = h.congelado ? '#facc15' : ''; }
   else if (!nulo(h.whea)) { $('cpu_s2').innerHTML = 'Errores WHEA: ' + r0(h.whea) + (h.whea > 0 ? ' &middot; INESTABLE' : '');
     $('cpu_s2').style.color = h.whea > 0 ? '#f43f5e' : ''; }
   else { $('cpu_s2').innerHTML = '&nbsp;'; }
@@ -3220,7 +3247,8 @@ function pintar(d){
   var m = r0((new Date().getTime() - inicio) / 60000);
   $('sesion').innerHTML = 'Mirando hace ' + (m >= 60 ? (Math.floor(m / 60) + ' h ' + (m % 60) + ' min') : (m + ' min'));
   var av = $('aviso');
-  if (h.ok === false) { av.style.display = 'block'; av.innerHTML = 'Sin temperaturas: ' + h.motivo + '. Abr&iacute; HWiNFO (Solo sensores).'; }
+  if (h.ok === false) { av.style.display = 'block';
+    av.innerHTML = h.congelado ? ('&#9888; ' + h.motivo + '.') : ('Sin temperaturas: ' + h.motivo + '. Abr&iacute; HWiNFO (Solo sensores).'); }
   else { av.style.display = 'none'; }
 }
 function reiniciar(clave){ return function(){ maxs[clave] = null; $(clave === 'fps' ? 'fps_min' : clave + '_max').innerHTML = ''; }; }
