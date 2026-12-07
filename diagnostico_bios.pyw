@@ -14,6 +14,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.0 Panel para tablet: diseños Cockpit (velocímetros de aguja, por defecto), Neón, Terminal y Mosaico, cambiando
+         con un toque en el título; ícono del juego en el cartel JUGANDO y en la tarjeta FPS.
   1.61.1 Panel para tablet: nota cuando HWiNFO deja de actualizar los sensores (la versión gratis corta la memoria
          compartida cada 12 horas y deja los últimos valores fijos) y avisa en la tablet que hay que reiniciarlo, en
          vez de mostrar temperaturas viejas como si fueran actuales.
@@ -452,7 +454,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.61.1"
+VERSION = "1.62.0"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -2654,6 +2656,7 @@ def panel_resumir(lecturas):
             r["frametime"] = f["ft"][1]
         if mejor.lower().startswith(("presentmon", "rtss")) and "[" in mejor and "]" in mejor:
             app = mejor[mejor.index("[") + 1:mejor.rindex("]")]  # "PresentMon [juego.exe]" -> "juego"
+            r["fps_exe"] = app
             for basura in (".exe", "-Win64-Shipping", "-WinGDK-Shipping", "_x64", "64"):
                 if app.endswith(basura) and len(app) > len(basura) + 2:
                     app = app[:-len(basura)]
@@ -2669,7 +2672,7 @@ def panel_resumir(lecturas):
     for k in ("red_down_kbs", "red_up_kbs"):  # KB/s -> Mbit/s
         if k in r:
             r[k.replace("_kbs", "_mbps")] = round(r.pop(k) * 8.0 / 1000.0, 1)
-    return {k: (v if (k.endswith("_ghz") or k in ("fps_app", "cpu_nombre", "gpu_nombre")) else round(v, 1))
+    return {k: (v if (k.endswith("_ghz") or k in ("fps_app", "fps_exe", "cpu_nombre", "gpu_nombre")) else round(v, 1))
             for k, v in r.items()}
 
 
@@ -2749,6 +2752,90 @@ def panel_red_resumen(pr, pi, gw):
     return r
 
 
+def panel_exe_path(nombre):
+    """Ruta completa del programa que está corriendo con ese nombre de .exe (o None)."""
+    if not IS_WINDOWS or not nombre:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                               ctypes.POINTER(ctypes.c_ulong)]
+    arr = (wintypes.DWORD * 4096)()
+    got = wintypes.DWORD(0)
+    if not k32.K32EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(got)):
+        return None
+    buscado = nombre.lower()
+    for pid in list(arr)[:got.value // ctypes.sizeof(wintypes.DWORD)]:
+        h = k32.OpenProcess(0x1000, False, pid)                   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            continue
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_ulong(1024)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and \
+                    os.path.basename(buf.value).lower() == buscado:
+                return buf.value
+        finally:
+            k32.CloseHandle(h)
+    return None
+
+
+class PanelIconos:
+    """Ícono del juego para el cartel "JUGANDO". Se saca UNA vez por juego (del .exe, como el Explorador), en un hilo
+    corto, y queda guardado en la carpeta del programa para las próximas veces. Si no se puede, se juega sin ícono."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.png = {}                                # clave -> bytes PNG (o None si no se pudo)
+        self._trabajando = set()
+
+    @staticmethod
+    def clave(exe):
+        return _safe(os.path.splitext(exe or "")[0].lower()) or "juego"
+
+    def url(self, exe):
+        k = self.clave(exe)
+        with self._lock:
+            if self.png.get(k):
+                return "/icono/%s.png" % k
+            if k in self.png or k in self._trabajando:
+                return None
+            self._trabajando.add(k)
+        threading.Thread(target=self._cargar, args=(exe, k), name="panel_icono", daemon=True).start()
+        return None
+
+    def get(self, k):
+        with self._lock:
+            return self.png.get(k)
+
+    def _cargar(self, exe, k):
+        datos = None
+        try:
+            archivo = os.path.join(data_dir("panel_iconos"), k + ".png")
+            if not os.path.isfile(archivo):
+                ruta = panel_exe_path(exe)
+                if ruta and os.path.isfile(ruta):
+                    q_ = lambda x: x.replace("'", "''")
+                    ok, msg = run_ps(GAME_ICON_PS % (q_(ruta), q_(archivo)), timeout=20)
+                    if not (ok and os.path.isfile(archivo)):
+                        log_event("WARN", "Panel para tablet: no se pudo sacar el ícono del juego",
+                                  context="%s | %s" % (exe, (msg or "")[:200]))
+            if os.path.isfile(archivo) and os.path.getsize(archivo) < 512 * 1024:
+                with open(archivo, "rb") as f:
+                    datos = f.read()
+                if not datos.startswith(b"\x89PNG"):
+                    datos = None
+        except Exception:
+            log_event("WARN", "Panel para tablet: falló el ícono del juego", sys.exc_info())
+        with self._lock:
+            self.png[k] = datos
+            self._trabajando.discard(k)
+
+
 PANEL_HW_CONGELADO = ("HWiNFO dej\u00f3 de actualizar los sensores (la versi\u00f3n gratis corta la memoria compartida "
                       "cada 12 horas). Cerr\u00e1 HWiNFO del todo y abrilo de nuevo")
 
@@ -2764,6 +2851,7 @@ class PanelMetricas:
         self.estado_hw = "sin consultar"
         self._net, self._net_ok, self._net_t = None, IS_WINDOWS, 0.0
         self._hw_crc, self._hw_crc_t = None, 0.0     # para notar si HWiNFO dejó de actualizar (datos congelados)
+        self.iconos = PanelIconos()
         self._pr, self._pi = collections.deque(maxlen=30), collections.deque(maxlen=30)   # últimos 30 s
 
     def _tiempos_cpu(self):
@@ -2907,7 +2995,12 @@ class PanelMetricas:
                 return self._cache
             hoy = datetime.date.today()
             lat_, red_ = self._red()
-            d_ = {"cpu": self._cpu(), "ram": self._ram(), "lat": lat_, "red": red_, "hw": self._hwinfo(),
+            hw_ = self._hwinfo()
+            if hw_.get("fps_exe"):
+                ico_ = self.iconos.url(hw_["fps_exe"])
+                if ico_:
+                    hw_["fps_icono"] = ico_
+            d_ = {"cpu": self._cpu(), "ram": self._ram(), "lat": lat_, "red": red_, "hw": hw_,
                   "hora": datetime.datetime.now().strftime("%H:%M:%S"),
                   "fecha": "%s %d %s" % (_PANEL_DIAS[hoy.weekday()], hoy.day, _PANEL_MESES[hoy.month - 1]),
                   "version": VERSION}
@@ -2969,6 +3062,77 @@ body{background:#060912;
 .cpu .marca{color:#ff7a30}.gpu .marca{color:#22d3ee}.fps .marca{color:#c060ff}.ram .marca{color:#4ade80}.red .marca{color:#2dd4bf}.hora .marca{color:#facc15}
 .segs{height:.7vmin;margin:1.2vmin auto 0;width:70%;background:rgba(250,204,21,.15);border-radius:.4vmin;overflow:hidden}
 .segs div{height:100%;width:0;background:#facc15;box-shadow:0 0 1.5vmin #facc15}
+
+#tema{display:none;position:absolute;left:50%;top:42%;z-index:8;-webkit-transform:translateX(-50%);transform:translateX(-50%);
+  padding:2vmin 5vmin;border-radius:2vmin;background:rgba(0,0,0,.8);color:#fff;font-size:5vmin;font-weight:bold;letter-spacing:.6vmin}
+#top b{cursor:pointer}
+.card.alerta .in{border-color:#f43f5e!important;-webkit-animation:lat 1s infinite alternate!important;animation:lat 1s infinite alternate!important}
+.t-cockpit body{background:#0c0d10;background-image:-webkit-repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0,rgba(255,255,255,.03) 2px,transparent 2px,transparent 6px);
+  background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0,rgba(255,255,255,.03) 2px,transparent 2px,transparent 6px)}
+.t-cockpit #fondo,.t-cockpit #scan,.t-cockpit .hud{display:none}
+.t-cockpit .card .in{background:#16181c;background-image:-webkit-linear-gradient(top,#1e2026,#111216);background-image:linear-gradient(180deg,#1e2026,#111216);
+  border:.3vmin solid #2c2f36;border-radius:1.2vmin;box-shadow:inset 0 .3vmin 0 rgba(255,255,255,.06),0 .6vmin 1.6vmin rgba(0,0,0,.6)}
+.t-cockpit .card .in:before{background:#e11d1d;box-shadow:none;height:.5vmin}
+.t-cockpit .marca{color:#fff;opacity:.04}
+.t-cockpit .cab,.t-cockpit .num,.t-cockpit .grande,.t-cockpit .reloj{font-style:italic}
+.t-cockpit .cab{color:#f2f2f2;letter-spacing:.3vmin}
+.t-cockpit .centro{top:auto;bottom:0;-webkit-transform:none;transform:none}
+.t-cockpit .num{font-size:5.6vmin}.t-cockpit .mitad .num{font-size:4.4vmin}.t-cockpit .uni{font-size:2vmin}.t-cockpit .etq{font-size:1.6vmin;margin-top:0}
+.t-cockpit #c_fps .num{font-size:8vmin}
+.t-cockpit #c_red .centro,.t-cockpit #c_hora .centro{top:50%;bottom:auto;-webkit-transform:translateY(-46%);transform:translateY(-46%)}
+.t-cockpit #c_hora .det2{display:none}.t-cockpit .reloj{font-size:7.4vmin}
+.t-cockpit #jugando{background:#d61f1f;border-radius:.6vmin;font-style:italic;box-shadow:none;-webkit-animation:none;animation:none}
+.t-cockpit .segs div{background:#ffb000;box-shadow:none}.t-cockpit .segs{background:rgba(255,176,0,.15)}
+.t-cockpit .ok{color:#36d97a;text-shadow:none}
+.t-terminal body{background:#020402;font-family:"Courier New",Courier,monospace}
+.t-terminal #fondo{background-image:none}.t-terminal #scan{opacity:.6}
+.t-terminal .hud,.t-terminal .marca{display:none}
+.t-terminal .card .in{background:rgba(0,22,8,.65);border:.25vmin solid rgba(51,255,102,.45);border-radius:0;
+  box-shadow:0 0 1.5vmin rgba(51,255,102,.15),inset 0 0 3vmin rgba(51,255,102,.07)}
+.t-terminal .card .in:before{display:none}
+.t-terminal .cab,.t-terminal #top b{color:#33ff66;text-shadow:0 0 1vmin rgba(51,255,102,.7)}
+.t-terminal .cab:before{content:"> "}
+.t-terminal #top b:after{content:"_";-webkit-animation:pulso 1s steps(1) infinite;animation:pulso 1s steps(1) infinite}
+.t-terminal .det,.t-terminal .det2,.t-terminal .uni,.t-terminal .etq,.t-terminal .modelo,.t-terminal .cab .max,.t-terminal #top{color:#1fae47}
+.t-terminal .det{color:#5dff85}
+.t-terminal .num,.t-terminal .grande,.t-terminal .reloj{font-weight:normal;letter-spacing:-.3vmin}
+.t-terminal .centro{top:40%}
+.t-terminal #jugando{border-radius:0;background:#33ff66;color:#021;box-shadow:0 0 2vmin rgba(51,255,102,.6);-webkit-animation:none;animation:none}
+.t-terminal .segs{border-radius:0;background:rgba(51,255,102,.15)}.t-terminal .segs div{background:#33ff66;box-shadow:0 0 1vmin #33ff66}
+.t-terminal .ok{color:#33ff66}
+.t-mosaico body{background:#101114}
+.t-mosaico #fondo,.t-mosaico #scan,.t-mosaico .hud{display:none}
+.t-mosaico .card{padding:.5vmin}
+.t-mosaico .card .in{border:none;border-radius:0;box-shadow:none;background-image:none}
+.t-mosaico .card .in:before{display:none}
+.t-mosaico .cpu .in{background-color:#d9480f}.t-mosaico .gpu .in{background-color:#1971c2}.t-mosaico .fps .in{background-color:#6741d9}
+.t-mosaico .ram .in{background-color:#2b8a3e}.t-mosaico .red .in{background-color:#0b7285}.t-mosaico .hora .in{background-color:#343a40}
+.t-mosaico .marca{color:#fff;opacity:.13}
+.t-mosaico .cab{color:#fff;font-weight:normal;letter-spacing:.3vmin}
+.t-mosaico .num,.t-mosaico .reloj{color:#fff!important;text-shadow:none!important}
+.t-mosaico .uni,.t-mosaico .etq,.t-mosaico .det2,.t-mosaico .modelo,.t-mosaico .cab .max{color:rgba(255,255,255,.78)}
+.t-mosaico .det{color:#fff}
+.t-mosaico #jugando{border-radius:0;background:#fff;color:#111;box-shadow:none;-webkit-animation:none;animation:none}
+.t-mosaico .segs{background:rgba(255,255,255,.25);border-radius:0}.t-mosaico .segs div{background:#fff;box-shadow:none}
+.t-mosaico .ok{color:#fff;text-shadow:none}
+@media (orientation:landscape){
+  .t-cockpit .card,.t-mosaico .card{position:absolute;float:none}
+  .t-cockpit #c_cpu{left:0;top:0;width:32%;height:55%}.t-cockpit #c_ram{left:0;top:55%;width:32%;height:45%}
+  .t-cockpit #c_fps{left:32%;top:0;width:36%;height:72%}.t-cockpit #c_hora{left:32%;top:72%;width:36%;height:28%}
+  .t-cockpit #c_gpu{left:68%;top:0;width:32%;height:55%}.t-cockpit #c_red{left:68%;top:55%;width:32%;height:45%}
+  .t-terminal .card{width:50%;height:33.333%;padding:.6vmin}
+  .t-terminal .in{padding:1vmin 1.6vmin}
+  .t-terminal .det,.t-terminal .det2{font-size:2vmin;line-height:1.35;min-height:0}
+  .t-terminal .grande{font-size:8.5vmin}.t-terminal #c_red .centro{top:46%}
+  .t-terminal #c_hora .det2{display:none}
+  .t-terminal canvas.spark{height:4vmin}
+  .t-terminal .num{font-size:7vmin}.t-terminal .mitad .num{font-size:6.4vmin}
+  .t-mosaico #c_cpu{left:0;top:0;width:37.5%;height:55%}.t-mosaico #c_gpu{left:37.5%;top:0;width:37.5%;height:55%}
+  .t-mosaico #c_fps{left:75%;top:0;width:25%;height:55%}.t-mosaico #c_ram{left:0;top:55%;width:25%;height:45%}
+  .t-mosaico #c_red{left:25%;top:55%;width:37.5%;height:45%}.t-mosaico #c_hora{left:62.5%;top:55%;width:37.5%;height:45%}
+}
+#jugando img.ico{height:3.6vh;width:3.6vh;vertical-align:middle;margin:-.4vh 1.2vmin 0 -.6vmin;border-radius:.6vmin}
+img.ico2{height:2.6vmin;width:2.6vmin;vertical-align:middle;margin:-.3vmin .8vmin 0 0;border-radius:.4vmin}
 .modelo{display:inline-block;max-width:46%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;
   font-weight:normal;letter-spacing:.15vmin;color:#8fa0c4;margin-left:1.2vmin;font-size:2.2vmin}
 .ok{color:#4ade80;text-shadow:0 0 1.2vmin rgba(74,222,128,.7)}.mal{color:#f43f5e;text-shadow:0 0 1.2vmin rgba(244,63,94,.7)}
@@ -3027,7 +3191,7 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
 <body>
 <div id="fondo"></div><div id="scan"></div>
 <div id="top"><b>PANEL PC</b> <span id="ver"></span><span id="full" title="Pantalla completa">&#9974;</span><span id="jugando"></span><span id="estado">Conectando...</span></div>
-<div id="aviso"></div>
+<div id="aviso"></div><div id="tema"></div>
 <div id="grid">
  <div class="card cpu" id="c_cpu"><div class="in">
   <div class="cab">CPU<span class="modelo" id="cpu_mod"></span><span class="max" id="cpu_max"></span></div>
@@ -3053,17 +3217,17 @@ canvas.spark{display:block;width:100%;height:5.5vmin;margin-top:.6vmin}
    <div class="centro"><span class="num" id="fps">--</span><div class="etq" id="fps_e">CUADROS/S</div></div></div>
   <div class="det" id="fps_s">&nbsp;</div><div class="det2" id="fps_s2">&nbsp;</div>
   <canvas class="spark" id="g_fps"></canvas></div></div>
- <div class="card ram"><div class="in">
+ <div class="card ram" id="c_ram"><div class="in">
   <div class="cab">RAM</div>
   <div class="medio"><canvas id="m_ram"></canvas>
    <div class="centro"><span class="num" id="ram">--</span><span class="uni"> %</span><div class="etq">EN USO</div></div></div>
   <div class="det" id="ram_gb">&nbsp;</div><div class="det2">&nbsp;</div></div></div>
- <div class="card red"><div class="in">
+ <div class="card red" id="c_red"><div class="in">
   <div class="cab">Red<span class="max" id="red_ver"></span></div>
   <div class="medio"><div class="centro"><span class="grande" id="lat">--</span><span class="uni"> ms</span><div class="etq">PING A INTERNET</div></div></div>
   <div class="det" id="red_s">&nbsp;</div><div class="det2" id="red_s3">&nbsp;</div><div class="det2" id="red_s2">&nbsp;</div>
   <canvas class="spark" id="g_lat"></canvas></div></div>
- <div class="card hora"><div class="in">
+ <div class="card hora" id="c_hora"><div class="in">
   <div class="cab">Hora PC</div>
   <div class="medio"><div class="centro"><span class="reloj" id="hora">--:--:--</span><div class="etq" id="fecha">&nbsp;</div>
    <div class="segs"><div id="segs"></div></div></div></div>
@@ -3085,6 +3249,9 @@ function prep(c){
   return c.getContext('2d');
 }
 function medidor(id, valor, maximo, col, acento){
+  if (ACC.estilo === 'aguja') return aguja(id, valor, maximo, col);
+  if (ACC.estilo === 'barra') return barra(id, valor, maximo, col, acento);
+  if (ACC.estilo === 'relleno') return relleno(id, valor, maximo, col);
   var c = $(id), x = prep(c), w = c.width, h = c.height;
   x.clearRect(0, 0, w, h);
   var r = Math.min(w, h) / 2 - 6 * DPR, cx = w / 2, cy = h / 2 + r * 0.08, ini = 0.75 * Math.PI, tot = 1.5 * Math.PI, i, seg = 36;
@@ -3106,7 +3273,7 @@ function medidor(id, valor, maximo, col, acento){
   }
   if (nulo(valor)) return;
   var p = Math.max(0, Math.min(1, valor / maximo)), llenos = Math.ceil(p * seg - 0.001);
-  x.shadowColor = col; x.shadowBlur = 12 * DPR;
+  x.shadowColor = col; x.shadowBlur = ACC.brillo ? 12 * DPR : 0;
   for (i = 0; i < llenos; i++) {
     var b0 = ini + tot * i / seg + 0.012, b1 = ini + tot * (i + 1) / seg - 0.012;
     x.strokeStyle = i < llenos - 1 ? acento : col; x.globalAlpha = 0.55 + 0.45 * (i / seg);
@@ -3114,11 +3281,61 @@ function medidor(id, valor, maximo, col, acento){
   }
   x.globalAlpha = 1;
   var af = ini + tot * p, rr = r - grosor / 2;
-  x.shadowColor = col; x.shadowBlur = 16 * DPR; x.fillStyle = '#ffffff';
+  x.shadowColor = col; x.shadowBlur = ACC.brillo ? 16 * DPR : 0; x.fillStyle = '#ffffff';
   x.beginPath(); x.arc(cx + Math.cos(af) * rr, cy + Math.sin(af) * rr, grosor * 0.42, 0, 2 * Math.PI); x.fill();
   x.shadowBlur = 0;
   x.strokeStyle = 'rgba(120,140,190,.25)'; x.lineWidth = 1 * DPR;
   x.beginPath(); x.arc(cx, cy, r - grosor - 5 * DPR, ini, ini + tot); x.stroke();
+}
+function clamp01(v){ return Math.max(0, Math.min(1, v)); }
+function aguja(id, valor, maximo, col){
+  var c = $(id), x = prep(c), w = c.width, h = c.height, i, a;
+  x.clearRect(0, 0, w, h);
+  var r = Math.min(w / 2, h * 0.52) - 4 * DPR, cx = w / 2, cy = h * 0.5, ini = 0.75 * Math.PI, tot = 1.5 * Math.PI;
+  if (r < 10) return;
+  var g = x.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+  g.addColorStop(0, '#2a2d34'); g.addColorStop(1, '#0d0e11');
+  x.fillStyle = g; x.beginPath(); x.arc(cx, cy, r, 0, 2 * Math.PI); x.fill();
+  x.strokeStyle = 'rgba(210,210,220,.35)'; x.lineWidth = 2 * DPR; x.stroke();
+  x.lineWidth = r * 0.07; x.strokeStyle = 'rgba(230,30,30,.85)';
+  x.beginPath(); x.arc(cx, cy, r * 0.85, ini + tot * 0.8, ini + tot); x.stroke();
+  for (i = 0; i <= 50; i++) { a = ini + tot * i / 50; var big = i % 5 === 0, l0 = r * (big ? 0.72 : 0.79), l1 = r * 0.89;
+    x.strokeStyle = i >= 40 ? '#ff4040' : 'rgba(235,235,240,.85)'; x.lineWidth = (big ? 2.4 : 1) * DPR;
+    x.beginPath(); x.moveTo(cx + Math.cos(a) * l0, cy + Math.sin(a) * l0); x.lineTo(cx + Math.cos(a) * l1, cy + Math.sin(a) * l1); x.stroke(); }
+  x.fillStyle = 'rgba(235,235,240,.85)'; x.font = 'italic bold ' + Math.max(8, r * 0.14) + 'px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (i = 1; i < 5; i++) { a = ini + tot * i / 5; x.fillText(String(Math.round(maximo * i / 5)), cx + Math.cos(a) * r * 0.57, cy + Math.sin(a) * r * 0.57); }
+  if (!nulo(valor)) {
+    a = ini + tot * clamp01(valor / maximo);
+    x.lineCap = 'round'; x.strokeStyle = col; x.lineWidth = r * 0.04; x.globalAlpha = 0.8;
+    x.beginPath(); x.arc(cx, cy, r * 0.95, ini, a); x.stroke(); x.globalAlpha = 1;
+    x.lineWidth = Math.max(2 * DPR, r * 0.035); x.shadowColor = 'rgba(0,0,0,.8)'; x.shadowBlur = 4 * DPR;
+    x.beginPath(); x.moveTo(cx - Math.cos(a) * r * 0.14, cy - Math.sin(a) * r * 0.14); x.lineTo(cx + Math.cos(a) * r * 0.84, cy + Math.sin(a) * r * 0.84); x.stroke();
+    x.shadowBlur = 0; x.lineCap = 'butt';
+  }
+  x.fillStyle = '#1a1c20'; x.beginPath(); x.arc(cx, cy, r * 0.1, 0, 2 * Math.PI); x.fill();
+  x.strokeStyle = nulo(valor) ? '#555' : col; x.lineWidth = 2 * DPR; x.stroke();
+}
+function barra(id, valor, maximo, col, acento){
+  var c = $(id), x = prep(c), w = c.width, h = c.height, i, n = 20, gap = 2 * DPR;
+  x.clearRect(0, 0, w, h);
+  var bh = Math.max(6 * DPR, Math.min(h * 0.17, 18 * DPR)), y = h - bh - 2 * DPR, bw = (w - 8 * DPR - gap * (n - 1)) / n;
+  var llenos = nulo(valor) ? 0 : Math.round(clamp01(valor / maximo) * n);
+  for (i = 0; i < n; i++) {
+    x.fillStyle = i < llenos ? col : rgba(acento, 0.13);
+    x.shadowColor = col; x.shadowBlur = (i < llenos && ACC.brillo) ? 6 * DPR : 0;
+    x.fillRect(4 * DPR + i * (bw + gap), y, bw, bh);
+  }
+  x.shadowBlur = 0;
+}
+function relleno(id, valor, maximo, col){
+  var c = $(id), x = prep(c), w = c.width, h = c.height;
+  x.clearRect(0, 0, w, h);
+  var m = 3 * DPR;
+  x.fillStyle = 'rgba(0,0,0,.12)'; x.fillRect(m, 0, w - 2 * m, h);
+  if (nulo(valor)) return;
+  var p = clamp01(valor / maximo), y = h * (1 - p), fuerte = (col === '#f43f5e' || col === '#facc15');
+  x.fillStyle = fuerte ? rgba(col, 0.6) : 'rgba(255,255,255,.18)'; x.fillRect(m, y, w - 2 * m, h - y);
+  x.fillStyle = fuerte ? col : 'rgba(255,255,255,.85)'; x.fillRect(m, y, w - 2 * m, Math.max(2 * DPR, h * 0.012));
 }
 function rgba(hex, a){ var n = parseInt(hex.slice(1), 16); return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
 function linea(id, arr, col, desdeCero){
@@ -3136,9 +3353,28 @@ function linea(id, arr, col, desdeCero){
   for (i = 0; i < pts.length; i++) { if (!pts[i]) continue; if (!abierto) { x.moveTo(pts[i][0], h); x.lineTo(pts[i][0], pts[i][1]); abierto = true; primero = pts[i]; }
     else x.lineTo(pts[i][0], pts[i][1]); ultimoP = pts[i]; }
   if (ultimoP) { x.lineTo(ultimoP[0], h); x.closePath(); x.fill(); }
-  x.globalAlpha = 1; x.strokeStyle = col; x.lineWidth = 2 * DPR; x.shadowColor = col; x.shadowBlur = 6 * DPR; x.beginPath(); abierto = false;
+  x.globalAlpha = 1; x.strokeStyle = col; x.lineWidth = 2 * DPR; x.shadowColor = col; x.shadowBlur = ACC.brillo ? 6 * DPR : 0; x.beginPath(); abierto = false;
   for (i = 0; i < pts.length; i++) { if (!pts[i]) { abierto = false; continue; } if (!abierto) { x.moveTo(pts[i][0], pts[i][1]); abierto = true; } else x.lineTo(pts[i][0], pts[i][1]); }
   x.stroke(); x.shadowBlur = 0;
+}
+var TEMAS = {
+  neon: {n: 'NE&Oacute;N', cpu: '#ff7a30', gpu: '#22d3ee', fps: '#c060ff', fps2: '#d58bff', ram: '#4ade80', red: '#2dd4bf', hora: '#facc15', brillo: true, estilo: 'arco'},
+  cockpit: {n: 'COCKPIT', cpu: '#ff4b2b', gpu: '#2b9bff', fps: '#ff2d2d', fps2: '#ffffff', ram: '#ffb000', red: '#36d97a', hora: '#ffb000', brillo: false, estilo: 'aguja'},
+  terminal: {n: 'TERMINAL', cpu: '#33ff66', gpu: '#33ff66', fps: '#33ff66', fps2: '#33ff66', ram: '#33ff66', red: '#33ff66', hora: '#33ff66', brillo: true, estilo: 'barra'},
+  mosaico: {n: 'MOSAICO', cpu: '#ffffff', gpu: '#ffffff', fps: '#ffffff', fps2: '#ffffff', ram: '#ffffff', red: '#ffffff', hora: '#ffffff', brillo: false, estilo: 'relleno'}
+};
+var ORDEN = ['cockpit', 'neon', 'terminal', 'mosaico'], TEMA = 'cockpit', ACC = TEMAS.cockpit;
+function brillo(c, t){ return ACC.brillo ? '0 0 ' + t + ' ' + c : 'none'; }
+function guardarTema(k){ try { window.localStorage.setItem('panel_tema', k); } catch (e) {} }
+function leerTema(){
+  var m = /[?&]tema=([a-z]+)/.exec(location.search); if (m && TEMAS[m[1]]) return m[1];
+  try { var k = window.localStorage.getItem('panel_tema'); if (k && TEMAS[k]) return k; } catch (e) {}
+  return 'cockpit';
+}
+function ponerTema(k){
+  TEMA = k; ACC = TEMAS[k]; document.documentElement.className = 't-' + k;
+  if (typeof redibujar === 'function') { redibujar(); linea('g_cpu', hist.cpu, ACC.cpu); linea('g_gpu', hist.gpu, ACC.gpu);
+    linea('g_fps', hist.fps, ACC.fps, true); linea('g_lat', hist.lat, ACC.red); }
 }
 var ANIM = {}, ANIM_ON = false;
 var raf = window.requestAnimationFrame || window.webkitRequestAnimationFrame || function(cb){ return setTimeout(cb, 33); };
@@ -3172,7 +3408,7 @@ function dos(pre, temp, uso, acento){
   animar(pre + '_t', temp, function(v){
     var t = $(pre + '_tv'), col = nulo(v) ? '#8fa0c4' : nivel(v, 80, 90);
     t.innerHTML = nulo(v) ? '--' : r0(v); t.style.color = col;
-    t.style.textShadow = nulo(v) ? 'none' : '0 0 2vmin ' + col;
+    t.style.textShadow = nulo(v) ? 'none' : brillo(col, '2vmin');
     medidor('m_' + pre + '_t', v, 100, col, col);
   });
 }
@@ -3180,7 +3416,7 @@ function alerta(id, clase, on){ $(id).className = 'card ' + clase + (on ? ' aler
 function pintar(d){
   ultimo = d;
   var h = d.hw || {};
-  dos('cpu', h.cpu_temp, d.cpu, '#ff7a30');
+  dos('cpu', h.cpu_temp, d.cpu, ACC.cpu);
   $('cpu_s').innerHTML = partes([nulo(h.cpu_ghz) ? '' : h.cpu_ghz.toFixed(2) + ' GHz', nulo(h.cpu_w) ? '' : r0(h.cpu_w) + ' W']);
   if (h.ok === false) { $('cpu_s2').innerHTML = h.congelado ? 'HWiNFO congelado: reinicialo' : 'Sin temperatura: falta HWiNFO';
     $('cpu_s2').style.color = h.congelado ? '#facc15' : ''; }
@@ -3188,42 +3424,43 @@ function pintar(d){
     $('cpu_s2').style.color = h.whea > 0 ? '#f43f5e' : ''; }
   else { $('cpu_s2').innerHTML = '&nbsp;'; }
   maxTxt('cpu_max', 'cpu', h.cpu_temp, 'm&aacute;x ', '&deg;');
-  push(hist.cpu, h.cpu_temp); linea('g_cpu', hist.cpu, '#ff7a30');
+  push(hist.cpu, h.cpu_temp); linea('g_cpu', hist.cpu, ACC.cpu);
   alerta('c_cpu', 'cpu', (!nulo(h.cpu_temp) && h.cpu_temp >= 90) || (!nulo(h.whea) && h.whea > 0));
 
-  dos('gpu', h.gpu_temp, h.gpu_uso, '#22d3ee');
+  dos('gpu', h.gpu_temp, h.gpu_uso, ACC.gpu);
   $('gpu_s').innerHTML = partes([(nulo(h.gpu_ghz) || h.gpu_ghz < 0.05) ? '' : h.gpu_ghz.toFixed(2) + ' GHz',
     nulo(h.gpu_w) ? '' : r0(h.gpu_w) + ' W']);
   $('gpu_s2').innerHTML = partes([nulo(h.gpu_hot) ? '' : 'Hotspot ' + r0(h.gpu_hot) + '&deg;', nulo(h.vram_gb) ? '' : 'VRAM ' + h.vram_gb.toFixed(1) + ' GB']);
   maxTxt('gpu_max', 'gpu', h.gpu_temp, 'm&aacute;x ', '&deg;');
-  push(hist.gpu, h.gpu_temp); linea('g_gpu', hist.gpu, '#22d3ee');
+  push(hist.gpu, h.gpu_temp); linea('g_gpu', hist.gpu, ACC.gpu);
   alerta('c_gpu', 'gpu', (!nulo(h.gpu_temp) && h.gpu_temp >= 90) || (!nulo(h.gpu_hot) && h.gpu_hot >= 105));
 
   var hayFps = !nulo(h.fps), fcol = !hayFps ? '#8fa0c4' : (h.fps < 30 ? '#f43f5e' : (h.fps < 55 ? '#facc15' : '#d58bff'));
   var fmax = Math.max(165, hayFps ? h.fps : 0);
   animar('fps', hayFps ? h.fps : null, function(v){
-    var e = $('fps'), c = nulo(v) ? '#8fa0c4' : (v < 30 ? '#f43f5e' : (v < 55 ? '#facc15' : '#d58bff'));
+    var e = $('fps'), c = nulo(v) ? '#8fa0c4' : (v < 30 ? '#f43f5e' : (v < 55 ? '#facc15' : ACC.fps2));
     e.innerHTML = nulo(v) ? '--' : r0(v); e.style.color = nulo(v) ? '#e8eefc' : c;
-    e.style.textShadow = nulo(v) ? 'none' : '0 0 2vmin ' + c;
-    medidor('m_fps', v, fmax, c, '#c060ff');
+    e.style.textShadow = nulo(v) ? 'none' : brillo(c, '2vmin');
+    medidor('m_fps', v, fmax, c, ACC.fps);
   });
   if (hayFps) {
     $('fps_s').innerHTML = partes([nulo(h.fps_low) ? '' : '1% low ' + r0(h.fps_low), nulo(h.frametime) ? '' : h.frametime.toFixed(1) + ' ms']);
-    $('fps_s2').innerHTML = h.fps_app ? h.fps_app : '&nbsp;';
+    var fh = h.fps_app ? ((h.fps_icono ? '<img class="ico2" src="' + h.fps_icono + '">' : '') + h.fps_app) : '&nbsp;';
+    if ($('fps_s2').getAttribute('data-h') !== fh) { $('fps_s2').innerHTML = fh; $('fps_s2').setAttribute('data-h', fh); }
   } else {
     $('fps_s').innerHTML = h.ok ? 'Sin juego abierto' : '&nbsp;';
-    $('fps_s2').innerHTML = h.ok ? 'Se mide con HWiNFO (PresentMon)' : '&nbsp;';
+    $('fps_s2').innerHTML = h.ok ? 'Se mide con HWiNFO (PresentMon)' : '&nbsp;'; $('fps_s2').setAttribute('data-h', '');
   }
   maxTxt('fps_min', 'fps', (hayFps && h.fps >= 10) ? h.fps : null, 'm&iacute;n ', '');
-  push(hist.fps, hayFps ? h.fps : null); linea('g_fps', hist.fps, '#c060ff', true);
+  push(hist.fps, hayFps ? h.fps : null); linea('g_fps', hist.fps, ACC.fps, true);
 
   if (d.ram) { animar('ram', d.ram.porc, function(v){ $('ram').innerHTML = nulo(v) ? '--' : r0(v);
-      medidor('m_ram', v, 100, nulo(v) ? '#8fa0c4' : nivel(v, 80, 92), '#4ade80'); });
+      medidor('m_ram', v, 100, nulo(v) ? '#8fa0c4' : nivel(v, 80, 92), ACC.ram); });
     $('ram_gb').innerHTML = d.ram.usada_gb + ' de ' + d.ram.total_gb + ' GB'; }
   if (nulo(d.lat)) { $('lat').innerHTML = 'sin'; $('lat').style.color = '#f43f5e'; $('lat').style.textShadow = 'none'; }
-  else { var lc = d.lat >= 120 ? '#f43f5e' : (d.lat >= 60 ? '#facc15' : '#2dd4bf'); $('lat').style.color = lc;
-    $('lat').style.textShadow = '0 0 2.5vmin ' + lc; animar('lat', d.lat, function(v){ $('lat').innerHTML = nulo(v) ? '--' : r0(v); }); }
-  push(hist.lat, d.lat); linea('g_lat', hist.lat, '#2dd4bf');
+  else { var lc = d.lat >= 120 ? '#f43f5e' : (d.lat >= 60 ? '#facc15' : ACC.red); $('lat').style.color = lc;
+    $('lat').style.textShadow = brillo(lc, '2.5vmin'); animar('lat', d.lat, function(v){ $('lat').innerHTML = nulo(v) ? '--' : r0(v); }); }
+  push(hist.lat, d.lat); linea('g_lat', hist.lat, ACC.red);
   if (d.hora) { var sg = parseInt(d.hora.split(':')[2], 10); if (!isNaN(sg)) $('segs').style.width = ((sg + 1) / 60 * 100) + '%'; }
   var rd = d.red || {};
   $('red_s').innerHTML = partes([nulo(rd.router) ? '' : 'Router ' + r0(rd.router) + ' ms',
@@ -3240,8 +3477,10 @@ function pintar(d){
   $('cpu_mod').innerHTML = h.cpu_nombre ? h.cpu_nombre.toUpperCase() : '';
   $('gpu_mod').innerHTML = h.gpu_nombre ? h.gpu_nombre.toUpperCase() : '';
   var jg = $('jugando');
-  if (hayFps && h.fps_app) { jg.innerHTML = '&#9654; JUGANDO: ' + h.fps_app.toUpperCase(); jg.style.display = 'inline-block';
-    document.body.className = 'jugando'; }
+  if (hayFps && h.fps_app) {
+    var bh = (h.fps_icono ? '<img class="ico" src="' + h.fps_icono + '">' : '&#9654; ') + 'JUGANDO: ' + h.fps_app.toUpperCase();
+    if (jg.getAttribute('data-h') !== bh) { jg.innerHTML = bh; jg.setAttribute('data-h', bh); }
+    jg.style.display = 'inline-block'; document.body.className = 'jugando'; }
   else { jg.style.display = 'none'; document.body.className = ''; }
   if (d.fecha) $('fecha').innerHTML = d.fecha;
   var m = r0((new Date().getTime() - inicio) / 60000);
@@ -3253,8 +3492,16 @@ function pintar(d){
 }
 function reiniciar(clave){ return function(){ maxs[clave] = null; $(clave === 'fps' ? 'fps_min' : clave + '_max').innerHTML = ''; }; }
 $('c_cpu').onclick = reiniciar('cpu'); $('c_gpu').onclick = reiniciar('gpu'); $('c_fps').onclick = reiniciar('fps');
-window.onresize = function(){ setTimeout(function(){ redibujar(); linea('g_cpu', hist.cpu, '#ff7a30'); linea('g_gpu', hist.gpu, '#22d3ee');
-  linea('g_fps', hist.fps, '#c060ff', true); linea('g_lat', hist.lat, '#2dd4bf'); }, 150); };
+window.onresize = function(){ setTimeout(function(){ redibujar(); linea('g_cpu', hist.cpu, ACC.cpu); linea('g_gpu', hist.gpu, ACC.gpu);
+  linea('g_fps', hist.fps, ACC.fps, true); linea('g_lat', hist.lat, ACC.red); }, 150); };
+ponerTema(leerTema());
+(function(){
+  var t = document.getElementById('top').getElementsByTagName('b')[0];
+  t.onclick = function(){ var i = 0, j; for (j = 0; j < ORDEN.length; j++) if (ORDEN[j] === TEMA) i = j;
+    var k = ORDEN[(i + 1) % ORDEN.length]; ponerTema(k); guardarTema(k);
+    var e = $('tema'); e.innerHTML = 'DISE&Ntilde;O: ' + TEMAS[k].n; e.style.display = 'block';
+    clearTimeout(t.oc); t.oc = setTimeout(function(){ e.style.display = 'none'; }, 1800); };
+})();
 (function(){
   var S = '<svg class="marca" viewBox="0 0 100 100" preserveAspectRatio="xMaxYMax meet" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round">';
   var M = {
@@ -3356,6 +3603,12 @@ class PanelServidor:
                         with srv.lock:
                             srv.ultimo_acceso, srv.ultima_ip = time.time(), ip
                         self._enviar(200, json.dumps(d_).encode("utf-8"), "application/json")
+                    elif ruta.startswith("/icono/") and ruta.endswith(".png"):
+                        png_ = srv.metricas.iconos.get(ruta[len("/icono/"):-4])
+                        if png_:
+                            self._enviar(200, png_, "image/png")
+                        else:
+                            self._enviar(404, b"Sin icono", "text/plain; charset=utf-8")
                     else:
                         self._enviar(404, b"No encontrado", "text/plain; charset=utf-8")
                 except (ConnectionError, socket.timeout):
