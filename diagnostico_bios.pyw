@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.2 Informe en otras PC: si la "RAM esperada" elegida a mano no existe para esa memoria (p. ej. 6000 en DDR4) no
+         se usa y se avisa; reconoce kits Kingston Fury DDR4 (KF3200C16...). Si los sensores no cargan porque falta
+         la librería (Python muy nuevo), el informe lo dice con el motivo en vez de mandar a instalar PawnIO.
   1.62.1 Conexión de la partida: si quedó prendida una captura de red de antes (pktmon decía "ya se ha iniciado" y
          la partida no se medía), se apaga antes de empezar; si pktmon no confirma que apagó la captura, queda anotado.
          Si PresentMon hay que cerrarlo a la fuerza, también se apaga su sesión de Windows.
@@ -457,7 +460,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.1"
+VERSION = "1.62.2"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -1914,7 +1917,8 @@ def rated_ram_speed(part):
     p = (part or "").upper().replace(" ", "")
     for rx, mul in ((r"^F[45]-(\d{4})", 1),                         # G.Skill: F5-6400J3039G16G, F4-3600C16D
                     (r"X[45]M\d[A-Z]?(\d{4})C\d{2}", 1),             # Corsair: CMK32GX5M2B6000C36
-                    (r"^KF[45](\d{2})C\d{2}", 100)):                 # Kingston Fury: KF560C36 = 6000
+                    (r"^KF[45](\d{2})C\d{2}", 100),                 # Kingston Fury: KF560C36 = 6000
+                    (r"^KF(\d{4})C\d{2}", 1)):                       # Kingston Fury DDR4: KF3200C16D4/16GX
         m = re.search(rx, p)
         if m:
             v = int(m.group(1)) * mul
@@ -11742,6 +11746,13 @@ def analyze(sysinfo, events, mon, ctx):
     F = []
     pi = platform_info(sysinfo)
     prof = mem_profile_name(pi)
+    man = ctx.get("expected_mts")
+    if man and ((pi["ram_type"] == "DDR4" and man > 5333) or (pi["ram_type"] == "DDR5" and man < 4000)):
+        # velocidad elegida a mano que no existe para este tipo de memoria (p. ej. 6000 en DDR4): no se usa
+        F.append((INFO, "RAM esperada no corresponde a esta PC",
+                  "Elegiste %d MT/s en Opciones avanzadas, pero esta PC tiene memoria %s." % (man, pi["ram_type"]),
+                  "Se usa la velocidad del kit. Para no ver este aviso, dejá 'RAM esperada' en Automático."))
+        ctx = dict(ctx, expected_mts=None)
     exp = ctx.get("expected_mts") or pi["rated_mts"]          # None = no se sabe a cuánto debería ir
     exp_src = "elegida a mano" if ctx.get("expected_mts") else "según el número de parte del kit"
     if sysinfo:
@@ -11758,7 +11769,15 @@ def analyze(sysinfo, events, mon, ctx):
     cpu_sensors = {k: v for k, v in stats.items()
                    if re.search(r"cpu|ryzen|threadripper|athlon|epyc|core\(tm\)|core i\d|core ultra|xeon|intel", k[0], re.I)}
     if not cpu_sensors and (not ctx.get("sensors_ok") or mon is not None):   # hubo lecturas del CPU: no avisar
-        F.append((WARN, "Sin lecturas de sensores del CPU",
+        hm_err = ctx.get("hm_error") or ""
+        if hm_err and ctx.get("source") in (None, "", "LibreHardwareMonitor"):
+            F.append((WARN, "Sin lecturas de sensores del CPU",
+                      "No se pudo cargar LibreHardwareMonitor: %s" % hm_err[:300],
+                      "Lo más simple es usar el instalador del programa (trae su propio Python con todo lo necesario). "
+                      "Si usás tu Python, que sea 3.12 o 3.13: con versiones más nuevas la librería de sensores puede no "
+                      "estar disponible todavía. También podés usar HWiNFO como fuente (con 'Shared Memory Support')."))
+        else:
+            F.append((WARN, "Sin lecturas de sensores del CPU",
                   "No se obtuvieron temperaturas/consumos del procesador.",
                   "Abrí el programa como administrador (botón 'Abrir como administrador') y, si sigue igual, instalá el "
                   "driver PawnIO desde una consola de administrador con: winget install PawnIO. También podés usar "
@@ -16641,7 +16660,8 @@ def build_ui():
         ctx = {"admin": is_admin(), "sensors_ok": S["sensors_ok"], "window_desc": desc,
                "source": S["reader"].name if S["reader"] else None,
                "ram_test_marked": (S["mark"] is not None) or (S["ram_summary"] is not None),
-               "expected_mts": expected, "ram_test": S["ram_summary"], "fps": S["fps"], "prev_session": S["prev_session"]}
+               "expected_mts": expected, "ram_test": S["ram_summary"], "fps": S["fps"], "prev_session": S["prev_session"],
+               "hm_error": (S.get("deps") or {}).get("hm_error", "")}
         if cc and cc.get("on"):
             ctx.update(cc_on=True, cc_dir=cc.get("dir", ""), co_values=parse_co_values(cc.get("co")))
             try:
