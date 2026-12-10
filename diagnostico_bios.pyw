@@ -14,6 +14,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.3 Conexión de la partida: en juegos que juegan por la red de Steam (Sparking Zero y otros) el tráfico de la
+         partida figura a nombre de steam.exe; ahora se cuenta como del juego en vez de descartarlo.
   1.62.2 Informe en otras PC: si la "RAM esperada" elegida a mano no existe para esa memoria (p. ej. 6000 en DDR4) no
          se usa y se avisa; reconoce kits Kingston Fury DDR4 (KF3200C16...). Si los sensores no cargan porque falta
          la librería (Python muy nuevo), el informe lo dice con el motivo en vez de mandar a instalar PawnIO.
@@ -460,7 +462,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.2"
+VERSION = "1.62.3"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -4516,6 +4518,8 @@ MN_SKIP_PROCS = {"svchost.exe", "system", "chrome.exe", "msedge.exe", "brave.exe
                  "discord.exe", "steamwebhelper.exe", "spotify.exe", "teams.exe", "ms-teams.exe", "zoom.exe",
                  "whatsapp.exe", "telegram.exe", "claude.exe", "lsass.exe", "nvcontainer.exe", "pythonw.exe",
                  "python.exe", "searchhost.exe", "onedrive.exe", "msmpeng.exe", "amdrsserv.exe"}
+MN_GAME_HOSTS = {"steam.exe"}   # juegos de Steam con partidas por la red de Steam (p. ej. Sparking Zero): el tráfico
+                                # de la partida figura a nombre de Steam y no del juego
 MN_GAP_MS = 250.0              # un hueco de 250 ms sin paquetes en medio de la partida se siente como un corte
 MN_PAUSE_S = 5.0               # más de 5 s sin paquetes: pausa (menú, entre rounds), no se cuenta como corte
 MN_GAP_JOIN_S = 2.0            # huecos a menos de 2 s entre sí se cuentan como un solo corte (más largo)
@@ -5059,7 +5063,7 @@ def match_net_analyze(flows, owners, game=None, pings=None, t0=None, t1=None):
         why = ""
         if proc in MN_SKIP_PROCS:
             why = "programa que no es el juego"
-        elif g_ and proc and proc != g_:
+        elif g_ and proc and proc != g_ and proc not in MN_GAME_HOSTS:
             why = "otro programa"
         elif len(ins) < 100:
             why = "pocos paquetes"
