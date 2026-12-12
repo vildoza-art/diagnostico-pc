@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.7 Cuadros de estado del panel grande: vuelve a dibujarse la barra de progreso (había quedado fuera de su
+         función) y un botón del panel que no estaba disponible ya no da error al tocarlo.
   1.62.6 Íconos con emojis de color de Windows (tabla ICONOS): se dibujan una vez al tamaño de la pantalla y quedan
          en caché; sin cuadradito de fondo. Cerrar, flechas, interruptores, nivel de wifi y CPU/GPU siguen con el
          dibujo. Si no se pueden dibujar (sin Pillow o sin la letra), se usan los íconos de antes y se anota una vez.
@@ -475,7 +477,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.6"
+VERSION = "1.62.7"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -6719,13 +6721,6 @@ def classify_frame(ft, cpu_busy, gpu_busy):
     if cpu_busy >= 0.75 * ft:
         return "cpu"
     return "otro"
-
-
-def _pct(sorted_vals, p):
-    if not sorted_vals:
-        return None
-    k = min(len(sorted_vals) - 1, max(0, int(round(p / 100.0 * (len(sorted_vals) - 1)))))
-    return sorted_vals[k]
 
 
 def _hms(w):
@@ -13801,6 +13796,12 @@ def build_ui():
             sx += F_PILL.measure(wt) + px(8)
         if sub:
             deck.create_text(sx, sy, anchor="nw", text=sub, font=F_TLBL, fill=UI_MUT, tags=("dyn",))
+        if frac is not None:
+            bw_, bh_ = w_ - 2 * p_, max(4, px(6))
+            deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(bw_, bh_, PILL_LINE if DK else
+                                                                                   "#e3e7ee"), tags=("dyn",))
+            fw_ = max(bh_, int(bw_ * min(1.0, max(0.0, frac))))
+            deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(fw_, bh_, acc), tags=("dyn",))
         return base_
 
     def tile_hover_img(w, h, col):
@@ -13819,12 +13820,6 @@ def build_ui():
                 PGC["next"] = (c_, time.time() + 5)
                 c_.invoke()
                 return
-        if frac is not None:
-            bw_, bh_ = w_ - 2 * p_, max(4, px(6))
-            deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(bw_, bh_, PILL_LINE if DK else
-                                                                                   "#e3e7ee"), tags=("dyn",))
-            fw_ = max(bh_, int(bw_ * min(1.0, max(0.0, frac))))
-            deck.create_image(x + p_, y + h_ - px(14), anchor="nw", image=bar_img(fw_, bh_, col), tags=("dyn",))
 
     DECK["hits"] = []
     DECK["res"] = False
