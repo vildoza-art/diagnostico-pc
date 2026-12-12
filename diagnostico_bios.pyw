@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 r"""
 Diagnóstico de PC y juegos
-© 2026 Vildoza (github.com/vildoza-art). Uso libre y gratis; no se puede vender ni distribuir modificado (ver LICENSE).
+Autor: Vildoza-art · By: Vildoza-art
+© 2026 Vildoza-art. Todos los derechos reservados.
+ID del programa: SV-6XOZ7P
+Uso libre y gratis; no se puede vender ni distribuir modificado (ver LICENSE). github.com/vildoza-art
 Windows 10/11. Mide el rendimiento de cualquier juego (FPS por cuadro con PresentMon) y la estabilidad de la PC
 (errores WHEA, reinicios, pantallazos azules, test de RAM), con sensores de HWiNFO o LibreHardwareMonitor.
 
@@ -14,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.5 Marca del autor (By: Vildoza-art) en el título, en la cabecera, en la nueva sección "Acerca de" de Opciones
+         avanzadas y en la primera línea de error_log.txt, con el ID fijo del programa. Campos de entrada con
+         límites en una sola tabla: se limpian al escribir o pegar, un valor que no sirve se marca con un mensaje
+         corto y no se guarda; los ajustes leídos de disco también se revisan. El texto del reporte tiene contador.
   1.62.4 Sin temperatura del CPU por falta del driver PawnIO: aparece "Instalar driver de sensores"; con un toque (y
          confirmación) baja el instalador oficial, lo verifica (huella de GitHub y firma digital) y lo abre. Al
          terminar vuelve a buscar los sensores sin reiniciar el programa.
@@ -465,14 +472,18 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.4"
+VERSION = "1.62.5"
+AUTOR = "Vildoza-art"
+CREDITO = "By: " + AUTOR
+PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
-                ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"))
+                ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"),
+                ("acerca", "Acerca de"))
 EXPERT_SECTION = ("cc", "Curve Optimizer por núcleo (CoreCycler)")
 EXPERT_SHOW, EXPERT_HIDE = "▸ Mostrar opciones de experto (overclock)", "▾ Ocultar opciones de experto"
-WINDOW_TITLE = "%s  v%s" % (APP_TITLE, VERSION)
+WINDOW_TITLE = "%s v%s — %s" % (APP_TITLE, VERSION, CREDITO)
 # colores de la interfaz (estilos fijos: no cuestan nada mientras el programa corre)
 UI_ACCENT, UI_ACCENT_SUB = "#1f4e8c", "#c9d8ef"
 LIGHT_BG = "#e2e6ec"                                    # fondo del modo claro (no blanco: encandila menos)
@@ -877,12 +888,33 @@ def _init_log_path():
             p = os.path.join(d, "error_log.txt")
             with open(p, "a", encoding="utf-8"):
                 pass
+            _log_header(p)
             LOG_PATH = p
             LOG_IS_ALTERNATE = not DATA_ROOT or (os.path.normcase(os.path.abspath(d)) != os.path.normcase(os.path.abspath(DATA_ROOT)))
             return
         except Exception:
             continue
     LOG_PATH = None
+
+
+LOG_HEADER = "%s — %s — ID %s" % (APP_TITLE, CREDITO, PROGRAM_ID)
+
+
+def _log_header(p):
+    """La primera línea de error_log.txt identifica al programa. Si falta (registro viejo), se agrega arriba una sola
+    vez, reescribiendo de forma segura (temporal y renombrar). Nunca lanza excepciones."""
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            first = f.readline()
+            if first.startswith(LOG_HEADER):
+                return
+            rest = first + f.read()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(LOG_HEADER + "\n" + rest)
+        os.replace(tmp, p)
+    except Exception:
+        pass
 
 
 def log_event(level, message, exc_info=None, context=None):
@@ -12348,6 +12380,82 @@ def settings_path():
     return os.path.join(data_dir(), "ajustes.json")
 
 
+# ---- CAMPOS DE ENTRADA: límites y formatos en una sola tabla. Ningún valor inválido rompe el programa: se marca el
+# campo con un mensaje corto y se sigue con el valor anterior o el automático.
+TEXTO_LARGO_MAX = 50000          # solo red de seguridad para textos largos (se corta con aviso, no se rechaza)
+CAMPOS = {   # tipo: entero | exe | ruta | co | texto_largo ; largo = caracteres que se aceptan al escribir o pegar
+    "fps":     {"tipo": "entero", "min": 20, "max": 1000, "auto": True, "largo": 12},
+    "ram_mts": {"tipo": "entero", "min": 1600, "max": 12000, "auto": True, "largo": 12},
+    "ram_min": {"tipo": "entero", "min": RAMTEST_MIN_MINUTES, "max": 240, "largo": 4},
+    "ram_pct": {"tipo": "entero", "min": 30, "max": 85, "largo": 3},
+    "dias":    {"tipo": "entero", "min": 1, "max": 90, "largo": 3},
+    "puerto":  {"tipo": "entero", "min": 1024, "max": 65535, "largo": 5},
+    "juego":   {"tipo": "exe", "largo": 64},
+    "carpeta": {"tipo": "ruta", "largo": 260},
+    "co":      {"tipo": "co", "largo": 160},
+    "reporte": {"tipo": "texto_largo", "largo": TEXTO_LARGO_MAX},
+}
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def campo_limpiar(clave, s):
+    """Lo que se escribe, pega, guarda o importa: sin caracteres de control, sin saltos de línea en los campos de
+    una línea, y cortado en el largo de la tabla. Nunca lanza excepciones."""
+    c = CAMPOS.get(clave) or {"tipo": "", "largo": 200}
+    s = "" if s is None else str(s)
+    if c["tipo"] == "texto_largo":
+        s = _CTRL_RE.sub("", s.replace("\r\n", "\n").replace("\r", "\n"))
+    else:
+        s = _CTRL_RE.sub("", re.sub(r"[\r\n\t]+", " ", s))
+    return s[:c["largo"]]
+
+
+def campo_error(clave, s):
+    """'' si el valor sirve; si no, un mensaje corto para mostrar al lado del campo."""
+    c = CAMPOS.get(clave)
+    if not c:
+        return ""
+    s = campo_limpiar(clave, s).strip()
+    t = c["tipo"]
+    if not s or (c.get("auto") and s == TARGET_AUTO_LABEL):
+        return ""
+    if t == "entero":
+        if not s.isdigit() or not c["min"] <= int(s) <= c["max"]:
+            return "De %d a %d" % (c["min"], c["max"])
+    elif t == "exe":
+        if re.search(r'[\\/:*?"<>|]', s):
+            return "Sin carpeta: solo bf6.exe"
+    elif t == "ruta":
+        if re.search(r'[<>"|?*]', s):
+            return "Carpeta no válida"
+    elif t == "co":
+        toks = re.findall(r"[^\s,;]+", s)
+        if not parse_co_values(s) or len(toks) != len(parse_co_values(s)):
+            return "De -60 a 30, con espacios"
+    return ""
+
+
+def campo_valor(clave, s, anterior):
+    """Valor limpio para guardar; si es inválido, se queda el anterior (sin excepción)."""
+    v = campo_limpiar(clave, s).strip()
+    return anterior if campo_error(clave, v) else v
+
+
+def campos_sanear(st):
+    """Ajustes leídos de disco: los campos de texto pasan por la tabla; los números fuera de rango vuelven al
+    valor por defecto."""
+    for k_, clave in (("game", "juego"), ("co_values", "co"), ("cc_dir", "carpeta")):
+        st[k_] = campo_valor(clave, st.get(k_), SETTINGS_KEYS.get(k_, ""))
+    if "expected" in st and st["expected"] != TARGET_AUTO_LABEL and campo_error("ram_mts", st["expected"]):
+        st["expected"] = TARGET_AUTO_LABEL
+    for k_, clave in (("days", "dias"), ("ram_min", "ram_min"), ("ram_pct", "ram_pct"), ("panel_port", "puerto")):
+        if k_ in st and campo_error(clave, str(st[k_])):
+            st[k_] = SETTINGS_KEYS.get(k_, st[k_])
+    if st.get("target") and campo_error("fps", str(st["target"])):
+        st["target"] = 0
+    return st
+
+
 def load_settings():
     """Ajustes guardados. Si el archivo está dañado, prueba el respaldo; si tampoco sirve, usa los valores por defecto."""
     st = dict(SETTINGS_KEYS)
@@ -12367,7 +12475,7 @@ def load_settings():
                     st[k] = data[k]
             if cand != pth:
                 log_event("WARN", "Ajustes dañados: se usó la copia de respaldo", context=cand)
-            return st
+            return campos_sanear(st)
         except Exception:
             log_event("WARN", "No se pudieron leer los ajustes (%s)" % os.path.basename(cand), sys.exc_info())
     return st
@@ -14352,7 +14460,7 @@ def build_ui():
                     highlightthickness=1, highlightbackground=DARK["trough"], highlightcolor=DARK["border"],
                     relief="flat") if DK else dict(relief="solid", bd=1)
         ent = tk.Text(fr, height=4, wrap="word", font=(base_font, 10), **tcol)
-        ent.pack(fill="x", pady=(px(3), px(10)))
+        ent.pack(fill="x", pady=(px(3), 0))
         tk.Label(fr, text="Lo que se va a enviar:", bg=PBG, fg=PFG, font=(base_font, 10, "bold"), anchor="w").pack(
             fill="x")
         pf = tk.Frame(fr, bg=PBG)
@@ -14465,7 +14573,25 @@ def build_ui():
                 win.destroy()
             except Exception:
                 pass
-        ent.bind("<KeyRelease>", later)
+        cnt = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 8), anchor="e")
+        cnt.pack(fill="x", after=ent, pady=(0, px(8)))
+
+        def ent_check(_e=None):
+            """Tope de seguridad del texto largo: si se pasa (por ejemplo, al pegar), se corta con un aviso."""
+            try:
+                n_ = len(ent.get("1.0", "end-1c"))
+                cut_ = n_ > TEXTO_LARGO_MAX
+                if cut_:
+                    ent.delete("1.0 + %d chars" % TEXTO_LARGO_MAX, "end")
+                    log_event("INFO", "Texto del reporte cortado en %d caracteres" % TEXTO_LARGO_MAX)
+                cnt.configure(text=("Se cortó en %s caracteres · " % format(TEXTO_LARGO_MAX, ",").replace(",", ".")
+                                    if cut_ else "") + "%s / %s" % (format(min(n_, TEXTO_LARGO_MAX), ",").replace(",", "."),
+                                                                    format(TEXTO_LARGO_MAX, ",").replace(",", ".")))
+            except Exception:
+                log_event("WARN", "No se pudo revisar el largo del texto", sys.exc_info())
+        ent.bind("<KeyRelease>", lambda e_: (ent_check(), later(e_)))
+        ent.bind("<<Paste>>", lambda e_: ent.after_idle(ent_check), add="+")
+        ent_check()
         bts = tk.Frame(fr, bg=PBG)
         bts.pack(fill="x")
         ttk.Button(bts, text="Cerrar", command=close_).pack(side="right")
@@ -15202,12 +15328,58 @@ def build_ui():
             adv.after(60, fit_adv)
     exp_btn.configure(command=toggle_expert)
 
-    def opt_row(label, widget_fn, sec="juego"):
+    def opt_row(label, widget_fn, sec="juego", campo=None):
         fr = ttk.Frame(sections[sec][0])
         sections[sec][1].append(fr)
         ttk.Label(fr, text=label).pack(side="left")
-        widget_fn(fr).pack(side="left", padx=px(6))
+        w_ = widget_fn(fr)
+        w_.pack(side="left", padx=px(6))
+        if campo:
+            campo_bind(w_, campo[1], campo[0], fr)
         return fr
+
+    CB_LOGGED = {}
+
+    def campo_bind(w_, var, clave, holder):
+        """Limpia al escribir o pegar; al salir del campo, si el valor no sirve lo marca con un mensaje corto."""
+        msg_ = ttk.Label(holder, text="", foreground="#e0533d")
+        msg_.pack(side="left", padx=px(4))
+        lock = [False]
+
+        def on_write(*_a):
+            if lock[0]:
+                return
+            try:
+                s_ = var.get()
+            except Exception:                  # IntVar con texto: se revisa al salir del campo
+                return
+            if isinstance(s_, str):
+                t_ = campo_limpiar(clave, s_)
+                if t_ != s_:
+                    lock[0] = True
+                    try:
+                        var.set(t_)
+                    finally:
+                        lock[0] = False
+                    s_ = t_
+            if msg_.cget("text") and not campo_error(clave, str(s_)):
+                msg_.configure(text="")
+
+        def on_out(_e=None):
+            try:
+                s_ = str(w_.get())
+            except Exception:
+                s_ = ""
+            e_ = campo_error(clave, s_)
+            msg_.configure(text=e_)
+            if e_ and CB_LOGGED.get(clave) != e_:          # una vez por motivo; nunca se anota lo escrito
+                CB_LOGGED[clave] = e_
+                log_event("INFO", "Campo con valor no válido: %s" % clave, context=e_)
+        try:
+            var.trace_add("write", on_write)
+            w_.bind("<FocusOut>", on_out, add="+")
+        except Exception:
+            log_event("WARN", "No se pudo preparar el control del campo %s" % clave, sys.exc_info())
     target_var = tk.StringVar(value=str(ST["target"]) if ST["target"] else TARGET_AUTO_LABEL)
     game_var = tk.StringVar(value=ST["game"])
     source_var = tk.StringVar(value=ST["source"] if ST["source"] in SOURCE_CHOICES else SOURCE_CHOICES[0])
@@ -15231,15 +15403,19 @@ def build_ui():
     opt_items = [
         opt_row("Objetivo de FPS%s:" % (" (monitor: %d Hz)" % monitor_refresh_hz() if monitor_refresh_hz() else ""),
             lambda fr: ttk.Combobox(fr, values=(TARGET_AUTO_LABEL, "60", "75", "120", "144", "165", "240", "360"),
-                                    textvariable=target_var, width=11)),
-        opt_row("Juego (.exe, vacío = automático):", lambda fr: ttk.Entry(fr, textvariable=game_var, width=16)),
+                                    textvariable=target_var, width=11), campo=("fps", target_var)),
+        opt_row("Juego (.exe, vacío = automático):", lambda fr: ttk.Entry(fr, textvariable=game_var, width=16), campo=("juego", game_var)),
         opt_row("Fuente de sensores:", mk_combo, "sens"),
         opt_row("RAM esperada (MT/s):",
                 lambda fr: ttk.Combobox(fr, values=(TARGET_AUTO_LABEL, "2666", "3200", "3600", "4800", "5200", "5600",
-                                                    "6000", "6400", "7200", "8000"), textvariable=exp_var, width=11), "ram"),
-        opt_row("Test de RAM — minutos:", lambda fr: ttk.Spinbox(fr, from_=RAMTEST_MIN_MINUTES, to=240, width=5, textvariable=ramtest_min_var), "ram"),
-        opt_row("Test de RAM — % de la memoria libre:", lambda fr: ttk.Spinbox(fr, from_=30, to=85, width=4, textvariable=ramtest_pct_var), "ram"),
-        opt_row("Días de historial de errores:", lambda fr: ttk.Spinbox(fr, from_=1, to=90, width=4, textvariable=days_var), "hist"),
+                                                    "6000", "6400", "7200", "8000"), textvariable=exp_var, width=11), "ram",
+                campo=("ram_mts", exp_var)),
+        opt_row("Test de RAM — minutos:", lambda fr: ttk.Spinbox(fr, from_=RAMTEST_MIN_MINUTES, to=240, width=5, textvariable=ramtest_min_var), "ram",
+                campo=("ram_min", ramtest_min_var)),
+        opt_row("Test de RAM — % de la memoria libre:", lambda fr: ttk.Spinbox(fr, from_=30, to=85, width=4, textvariable=ramtest_pct_var), "ram",
+                campo=("ram_pct", ramtest_pct_var)),
+        opt_row("Días de historial de errores:", lambda fr: ttk.Spinbox(fr, from_=1, to=90, width=4, textvariable=days_var), "hist",
+                campo=("dias", days_var)),
     ]
 
     def opt_check(text, var, sec):
@@ -15276,7 +15452,9 @@ def build_ui():
     ttk.Button(pn_r2, text="Copiar dirección", command=lambda: panel_copy()).pack(side="left", padx=(0, px(8)))
     ttk.Button(pn_r2, text="Probar en esta PC", command=lambda: panel_try()).pack(side="left", padx=(0, px(18)))
     ttk.Label(pn_r2, text="Puerto:").pack(side="left")
-    ttk.Spinbox(pn_r2, from_=1024, to=65535, width=6, textvariable=panel_port_var).pack(side="left", padx=px(6))
+    pn_sp = ttk.Spinbox(pn_r2, from_=1024, to=65535, width=6, textvariable=panel_port_var)
+    pn_sp.pack(side="left", padx=px(6))
+    campo_bind(pn_sp, panel_port_var, "puerto", pn_r2)
     ttk.Button(pn_r2, text="Aplicar", command=lambda: panel_apply_port()).pack(side="left")
     ttk.Label(pn_fr, textvariable=panel_st_var, wraplength=px(760), justify="left").pack(fill="x", pady=(px(6), 0))
     ttk.Label(pn_fr, foreground=note_fg, wraplength=px(760), justify="left",
@@ -15520,15 +15698,17 @@ def build_ui():
 
     def mk_cc_dir(fr):
         box = ttk.Frame(fr)
-        ttk.Entry(box, textvariable=cc_dir_var, width=22).pack(side="left")
+        e_ = ttk.Entry(box, textvariable=cc_dir_var, width=22)
+        e_.pack(side="left")
         ttk.Button(box, text="Elegir…", command=on_cc_pick).pack(side="left", padx=(px(4), px(0)))
+        campo_bind(e_, cc_dir_var, "carpeta", box)
         return box
     opt_row("Carpeta:", mk_cc_dir, "cc")
     chk_cc = ttk.Checkbutton(sections["cc"][0], text="Leer el registro de CoreCycler en los informes", variable=cc_var,
                              command=on_cc_toggle)
     sections["cc"][1].append(chk_cc)
     opt_row("Tus valores actuales (opcional):",
-            lambda fr: ttk.Entry(fr, textvariable=co_var, width=24), "cc")
+            lambda fr: ttk.Entry(fr, textvariable=co_var, width=24), "cc", campo=("co", co_var))
     btn_cc = ttk.Button(sections["cc"][0], text="Ver resultado de CoreCycler", command=on_cc_view)
     sections["cc"][1].append(btn_cc)
     cc_note = ttk.Label(sections["cc"][0], foreground=note_fg,
@@ -15539,6 +15719,10 @@ def build_ui():
     if ST.get("cc_on"):
         toggle_expert(True)
     opt_check("Carga sintética de CPU en 'Solo sensores' (máx. 30 min)", stress_var, "sens")
+    about_lbl = ttk.Label(sections["acerca"][0], foreground=note_fg, justify="left",
+                          text="%s v%s — %s\nID del programa: %s · © 2026 %s. Todos los derechos reservados." % (
+                              APP_TITLE, VERSION, CREDITO, PROGRAM_ID, AUTOR))
+    sections["acerca"][1].append(about_lbl)
     cmb_source = cmb_holder["c"]
 
     def close_adv():
@@ -16452,14 +16636,17 @@ def build_ui():
         st["hud_corner"] = hud_corner_var.get()
         st["hud_size"] = hud_size_var.get()
         st["cc_on"] = bool(cc_var.get())
-        st["cc_dir"] = cc_dir_var.get().strip()
-        st["co_values"] = co_var.get().strip()
-        for k, var in (("days", days_var), ("ram_min", ramtest_min_var), ("ram_pct", ramtest_pct_var)):
+        st["cc_dir"] = campo_valor("carpeta", cc_dir_var.get(), ST.get("cc_dir", ""))
+        st["co_values"] = campo_valor("co", co_var.get(), ST.get("co_values", ""))
+        for k, var, clave in (("days", days_var, "dias"), ("ram_min", ramtest_min_var, "ram_min"),
+                              ("ram_pct", ramtest_pct_var, "ram_pct")):
             try:
-                st[k] = int(var.get())
+                v_ = str(var.get())
             except Exception:
-                pass
-        st["game"] = game_var.get().strip()
+                continue
+            if not campo_error(clave, v_) and v_.strip():
+                st[k] = int(v_.strip())
+        st["game"] = campo_valor("juego", game_var.get(), ST.get("game", ""))
         st["source"] = source_var.get()
         ev_ = exp_var.get().strip()
         st["expected"] = ev_ if ev_.isdigit() and 1600 <= int(ev_) <= 12000 else TARGET_AUTO_LABEL
