@@ -14,6 +14,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.4 Sin temperatura del CPU por falta del driver PawnIO: aparece "Instalar driver de sensores"; con un toque (y
+         confirmación) baja el instalador oficial, lo verifica (huella de GitHub y firma digital) y lo abre. Al
+         terminar vuelve a buscar los sensores sin reiniciar el programa.
   1.62.3 Conexión de la partida: en juegos que juegan por la red de Steam (Sparking Zero y otros) el tráfico de la
          partida figura a nombre de steam.exe; ahora se cuenta como del juego en vez de descartarlo.
   1.62.2 Informe en otras PC: si la "RAM esperada" elegida a mano no existe para esa memoria (p. ej. 6000 en DDR4) no
@@ -462,7 +465,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.3"
+VERSION = "1.62.4"
 ADV_BUTTON = "Opciones avanzadas"
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
@@ -4411,6 +4414,54 @@ def download_presentmon(say, http_get=None, verify_signature=None, progress=None
             except Exception:
                 pass
     return None, last_err
+
+
+PAWNIO_API = "https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest"
+PAWNIO_ASSET = "PawnIO_setup.exe"
+PAWNIO_PAGE = "https://pawnio.eu"
+
+
+def download_pawnio(say, http_get=None, verify_signature=None, progress=None, cancel=None):
+    """Baja el instalador oficial del driver PawnIO (repositorio del autor en GitHub) y lo verifica: tamaño, huella
+    SHA-256 que publica GitHub y firma digital válida (es un driver: sin firma válida no se usa). (ruta, error)."""
+    if http_get is None:
+        def http_get(url, timeout=60):
+            return _http_get(url, timeout=timeout, progress=progress if url != PAWNIO_API else None, cancel=cancel)
+    verify_signature = verify_signature or authenticode_status
+    try:
+        rel = json.loads(http_get(PAWNIO_API).decode("utf-8"))
+    except Cancelled:
+        raise
+    except Exception as e:
+        log_event("ERROR", "No se pudo consultar la versión de PawnIO en GitHub", sys.exc_info())
+        return None, "no se pudo consultar GitHub (%s)" % e
+    asset = next((a for a in rel.get("assets") or [] if a.get("name") == PAWNIO_ASSET), None)
+    if not asset:
+        return None, "no encontré %s en la última versión publicada" % PAWNIO_ASSET
+    tag, size = rel.get("tag_name") or "?", int(asset.get("size") or 0)
+    digest = (asset.get("digest") or "").lower()
+    say("Descargando el instalador oficial de PawnIO %s (%.1f MB) desde GitHub..." % (tag, size / 1048576.0))
+    data = http_get(asset["browser_download_url"], timeout=300)
+    if size and len(data) != size:
+        return None, "la descarga quedó incompleta (%d de %d bytes)" % (len(data), size)
+    if data[:2] != b"MZ":
+        return None, "el archivo descargado no es un ejecutable de Windows"
+    sha = hashlib.sha256(data).hexdigest()
+    if digest.startswith("sha256:") and digest[7:] != sha:
+        return None, "la huella SHA-256 no coincide con la publicada en GitHub; no se usa"
+    tmp = os.path.join(data_dir("temporales"), PAWNIO_ASSET)
+    with open(tmp, "wb") as f:
+        f.write(data)
+    st, who = verify_signature(tmp)
+    if st != "Valid":
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return None, ("el instalador no tiene una firma digital válida (%s); por seguridad no se abre. "
+                      "Bajalo a mano desde %s." % (st or who, PAWNIO_PAGE))
+    log_event("INFO", "Instalador de PawnIO verificado", context="%s sha256=%s firma=%s" % (tag, sha, who))
+    return tmp, ""
 
 
 def ensure_presentmon(say, progress=None, cancel=None):
@@ -14535,11 +14586,70 @@ def build_ui():
             txt_ = ("HWiNFO está abierto pero no comparte sus datos. La versión gratis apaga la 'memoria compartida' "
                     "cada 12 horas: en HWiNFO abrí Configuración (Settings), tildá 'Compatibilidad con memoria "
                     "compartida' (Shared Memory Support), Aceptar, y tocá 'Probar de nuevo'.")
+        elif S.get("pawnio") is False:
+            txt_ = ("Para leer la temperatura y el consumo del procesador falta el driver PawnIO (gratis, de código "
+                    "abierto y firmado). Tocá 'Instalar driver' y el programa baja su instalador oficial y lo abre.")
+            alert_row("sens", txt_, [("Instalar driver", pawnio_offer), ("Cerrar", lambda: alert_close("sens"))])
+            return
         else:
             txt_ = ("No hay temperatura del CPU. Abrí HWiNFO en 'Solo sensores' con 'Compatibilidad con memoria "
                     "compartida' activada, o dejá que el programa use LibreHardwareMonitor al medir. Después tocá "
                     "'Probar de nuevo'.")
         alert_row("sens", txt_, [("Probar de nuevo", sensors_retry), ("Cerrar", lambda: alert_close("sens"))])
+
+    def pawnio_offer():
+        """Ofrece bajar e instalar el driver PawnIO. El usuario confirma y ve el instalador oficial."""
+        alert_close("sens")
+        if S["busy"]:
+            say("Esperá a que termine lo que está corriendo y probá de nuevo.")
+            return
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+                "Instalar driver de sensores",
+                "Para ver la temperatura y el consumo del procesador hace falta el driver PawnIO.\n\n"
+                "• Es gratis, de código abierto y está firmado digitalmente. Lo usa LibreHardwareMonitor, que es lo que "
+                "este programa usa para leer los sensores.\n"
+                "• Se baja del repositorio oficial de su autor y se verifica antes de abrirlo.\n"
+                "• Vas a ver su instalador: tocá Siguiente / Instalar.\n\n"
+                "Contras: queda instalado como driver de Windows (se puede quitar desde Configuración → Aplicaciones) y "
+                "necesita internet esta vez. No hace más lento el arranque.\n\n¿Lo instalo?", parent=root):
+            return
+        bg(task_pawnio, "Instalando el driver de sensores", done_msg="Driver de sensores: listo")
+
+    def task_pawnio():
+        log_ = lambda m_: q.put(("log", m_))
+        path, err = download_pawnio(log_, cancel=S.get("bg_cancel"))
+        if not path:
+            log_("No se pudo instalar el driver de sensores: %s" % err)
+            return
+        log_("Abriendo el instalador de PawnIO. Seguí sus pasos (Siguiente / Instalar).")
+        try:
+            r = subprocess.run([path], timeout=1800, stdin=subprocess.DEVNULL)
+            rc = r.returncode
+        except Exception:
+            log_event("ERROR", "No se pudo abrir el instalador de PawnIO", sys.exc_info())
+            log_("No se pudo abrir el instalador. Bajalo a mano desde %s." % PAWNIO_PAGE)
+            return
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        ok_ = check_pawnio()
+        log_event("INFO", "Instalador de PawnIO terminó", context="código %s, driver presente: %s" % (rc, ok_))
+        if not ok_:
+            log_("El driver no quedó instalado (código %s). Si cancelaste el instalador, podés volver a intentarlo." % rc)
+            return
+        log_("Driver PawnIO instalado. Buscando los sensores de nuevo...")
+        if S["lhm_open"]:                         # LibreHardwareMonitor carga el driver al abrir: se reabre
+            try:
+                S["lhm"].close()
+            except Exception:
+                log_event("WARN", "No se pudo cerrar LibreHardwareMonitor", sys.exc_info())
+            S["lhm_open"] = False
+        task_sources(False, source_var.get(), need_lhm=True, quiet=False)
+        if not S["sensors_ok"]:
+            log_("Los sensores todavía no aparecen. Si Windows pide reiniciar, reiniciá la PC y volvé a abrir el programa.")
 
     def sensors_retry():
         alert_close("sens")
@@ -16383,6 +16493,8 @@ def build_ui():
             items.append(("Sensores: %s" % S["reader"].name, "ok", "circle-check", None))
         elif S.get("hw_proc") and not S.get("hw_open"):
             items.append(("HWiNFO sin memoria compartida", "warn", "alert-triangle", sensors_help))
+        elif S.get("pawnio") is False:
+            items.append(("Instalar driver de sensores", "warn", "download", pawnio_offer))
         elif S.get("lhm_pending"):
             items.append(("Sensores al medir", "info", "clock", sensors_help))
         else:
@@ -16546,6 +16658,7 @@ def build_ui():
                     q.put(("log", "LibreHardwareMonitor no disponible: %s" % S["deps"]["hm_error"]))
             lhm = _probe(S["lhm"], S["lhm_open"])
         key, valid, msg = choose_source(pref, lhm, hw)
+        S["pawnio"] = check_pawnio() if (IS_WINDOWS and not valid) else None
         S["active"] = key
         S["reader"] = {"lhm": S["lhm"], "hwinfo": S["hw"]}.get(key)
         S["sensors_ok"] = valid
