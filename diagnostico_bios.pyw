@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.6 Íconos con emojis de color de Windows (tabla ICONOS): se dibujan una vez al tamaño de la pantalla y quedan
+         en caché; sin cuadradito de fondo. Cerrar, flechas, interruptores, nivel de wifi y CPU/GPU siguen con el
+         dibujo. Si no se pueden dibujar (sin Pillow o sin la letra), se usan los íconos de antes y se anota una vez.
   1.62.5 Marca del autor (By: Vildoza-art) en el título, en la cabecera, en la nueva sección "Acerca de" de Opciones
          avanzadas y en la primera línea de error_log.txt, con el ID fijo del programa. Campos de entrada con
          límites en una sola tabla: se limpian al escribir o pegar, un valor que no sirve se marca con un mensaje
@@ -472,7 +475,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.5"
+VERSION = "1.62.6"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -9255,9 +9258,83 @@ def _png_rgba(w, h, rgba):
             chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
+ICONOS = {   # un emoji por uso (mismo significado = mismo emoji); los que no están (cerrar, flechas, interruptores,
+             # nivel de wifi, CPU/GPU sin emoji propio) siguen con el ícono dibujado
+    "mail": "📧", "bug": "🐞", "device-desktop": "🖥️", "refresh": "🔄", "adjustments": "🧰", "stethoscope": "🩺",
+    "report-analytics": "📊", "wifi": "📶", "device-gamepad-2": "🎮", "app-window": "🪟", "power": "🔌",
+    "database": "💾", "alert-triangle": "⚠️", "clock": "⏱️", "stack-2": "🧠", "brush": "🧹", "sparkles": "✨",
+    "rocket": "🚀", "arrow-back-up": "↩️", "settings": "⚙️", "folder-open": "📂", "file-text": "📄",
+    "circle-check": "✅", "circle-x": "❌", "circle-minus": "➖", "download": "📥", "history": "🕘",
+    "cloud-download": "☁️", "bolt": "⚡", "player-play": "🎮", "player-stop": "⏹️", "player-pause": "⏸️",
+}
+_EMOJI = {"font": None, "fail": set(), "png": {}}
+
+
+def emoji_png(name, size, pad=0, canvas=0):
+    """PNG del emoji de color de ICONOS dibujado al tamaño justo (una vez; queda en caché), o None (sin Pillow, sin
+    la letra de emojis, o si sale vacío o en blanco y negro: entonces se usa el ícono dibujado y se anota una sola
+    vez). canvas = lado del cuadro transparente donde va centrado (para que no se corra lo que está al lado)."""
+    ch = ICONOS.get(name)
+    if not ch or name in _EMOJI["fail"] or size < 6:
+        return None
+    key = (name, size, pad, canvas)
+    if key in _EMOJI["png"]:
+        return _EMOJI["png"][key]
+    try:
+        import io
+        from PIL import Image, ImageDraw, ImageFont
+        if _EMOJI["font"] is None:
+            cands = ([os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "seguiemj.ttf")] if IS_WINDOWS else
+                     ["/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"])
+            for f_ in cands:
+                for sz_ in (109, 128, 96):
+                    try:
+                        _EMOJI["font"] = ImageFont.truetype(f_, sz_)
+                        break
+                    except Exception:
+                        continue
+                if _EMOJI["font"]:
+                    break
+            if _EMOJI["font"] is None:
+                _EMOJI["font"] = False
+        if not _EMOJI["font"]:
+            raise OSError("no está la letra de emojis")
+        big = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+        ImageDraw.Draw(big).text((80, 80), ch, font=_EMOJI["font"], anchor="mm", embedded_color=True)
+        bb = big.getbbox()
+        if not bb:
+            raise ValueError("salió vacío")
+        g = big.crop(bb)
+        px_ = [p_ for p_ in g.getdata() if p_[3] > 128]
+        if not px_ or max(max(p_[:3]) - min(p_[:3]) for p_ in px_) < 40:
+            raise ValueError("salió en blanco y negro")
+        w_, h_ = g.size
+        k_ = size / float(max(w_, h_))
+        g = g.resize((max(1, round(w_ * k_)), max(1, round(h_ * k_))), Image.LANCZOS)
+        side = max(canvas, size)
+        out = Image.new("RGBA", (side + pad, side), (0, 0, 0, 0))
+        out.paste(g, ((side - g.size[0]) // 2, (side - g.size[1]) // 2), g)
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        _EMOJI["png"][key] = buf.getvalue()
+        return _EMOJI["png"][key]
+    except Exception:
+        _EMOJI["fail"].add(name)
+        if len(_EMOJI["fail"]) == 1:
+            log_event("INFO", "Íconos: emojis no disponibles, se usa el dibujo de respaldo", sys.exc_info())
+        return None
+
+
+def has_emoji(name):
+    return emoji_png(name, 24) is not None
+
+
 def icon_png(name, size, color, pad=0):
     """PNG (bytes) del ícono en ese tamaño y color ('#rrggbb'); pad = espacio transparente a la derecha (separa el
     ícono del texto en los botones). Lógica pura."""
+    e_ = emoji_png(name, size, pad)
+    if e_:
+        return e_
     a = icon_alpha(name, size)
     r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
     w = size + pad
@@ -13144,10 +13221,12 @@ def build_ui():
             deck.itemconfigure(it["face"], image=fimg)
             pad = px(16)
             deck.coords(it["ibox"], x0 + pad, y0 + pad)
-            deck.itemconfigure(it["ibox"], image=icobox_img(s._color, on))
             ic_ = BTN_ICON.get(s._text)
+            deck.itemconfigure(it["ibox"], image=icobox_img(s._color, on),
+                               state="hidden" if has_emoji(ic_) else "normal")   # emoji: sin fondo agregado
             deck.coords(it["ic"], x0 + pad + px(22), y0 + pad + px(22))
-            deck.itemconfigure(it["ic"], image=I(ic_, 22, s._color if on else CARD_MUT) if ic_ else "")
+            deck.itemconfigure(it["ic"], image=I(ic_, 28 if has_emoji(ic_) else 22, s._color if on else CARD_MUT)
+                               if ic_ else "")
             tx = x0 + pad + px(44) + px(14)
             cz_ = px(44) if s._cancel_shown() else 0
             tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0) - cz_)
@@ -13702,10 +13781,12 @@ def build_ui():
             icon = None                                   # texto largo en un cuadro angosto: primero el texto
         if icon:
             isz = px(34)
-            deck.create_image(x + w_ - p_ - isz, y + px(14), anchor="nw", tags=("dyn",), image=deck_img(
+            if not has_emoji(icon):
+              deck.create_image(x + w_ - p_ - isz, y + px(14), anchor="nw", tags=("dyn",), image=deck_img(
                 ("tibox", isz, acc), lambda: photo_rgba(*card_rgba(isz, isz, px(10), 0, *(
                     [mix_color(DK_FACE[0], acc, 0.20 if DK else 0.13)] * 3), bw=0.0))))
-            deck.create_image(x + w_ - p_ - isz // 2, y + px(14) + isz // 2, image=I(icon, 18, acc), tags=("dyn",))
+            deck.create_image(x + w_ - p_ - isz // 2, y + px(14) + isz // 2, image=I(icon, 24 if has_emoji(icon) else 18, acc),
+                              tags=("dyn",))
         deck.create_text(x + p_, y + px(14), anchor="nw", text=label.upper(), font=F_TLBL, fill=UI_MUT, tags=("dyn",))
         room = w_ - 2 * p_ - (px(42) if icon else 0)
         vfont = F_TVAL if F_TVAL.measure(val) <= room else F_ROWB
@@ -17956,6 +18037,11 @@ def build_ui():
     def fly_ibox(name, col, box=None, size=26, ipt=15, pad=0):
         """Ícono dentro de un cuadradito redondeado teñido de su color (como en la ventana principal)."""
         box = box or mix_color(FC["surf"], col, 0.22 if DK else 0.16)
+        if has_emoji(name):                       # emoji: sin cuadradito de fondo, mismo lugar que ocupaba
+            def make():
+                return tk.PhotoImage(data=base64.b64encode(emoji_png(
+                    name, px(round(size * 0.8)), px(pad), canvas=px(size))).decode("ascii"))
+            return fly_img(("iemo", name, size, pad), make)
         def make():
             sz = px(size)
             w_ = sz + px(pad)
