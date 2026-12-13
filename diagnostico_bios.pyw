@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.8 Panel para tablet sin HWiNFO: si HWiNFO no está abierto, los sensores salen de LibreHardwareMonitor y los
+         FPS de PresentMon (sin escribir a disco). Se abren solo mientras la tablet mira y se cierran a los 15 s.
   1.62.7 Cuadros de estado del panel grande: vuelve a dibujarse la barra de progreso (había quedado fuera de su
          función) y un botón del panel que no estaba disponible ya no da error al tocarlo.
   1.62.6 Íconos con emojis de color de Windows (tabla ICONOS): se dibujan una vez al tamaño de la pantalla y quedan
@@ -477,7 +479,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.7"
+VERSION = "1.62.8"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -2889,6 +2891,303 @@ PANEL_HW_CONGELADO = ("HWiNFO dej\u00f3 de actualizar los sensores (la versi\u00
                       "cada 12 horas). Cerr\u00e1 HWiNFO del todo y abrilo de nuevo")
 
 
+# ---- Panel sin HWiNFO: sensores con LibreHardwareMonitor y FPS con PresentMon, solo mientras la tablet mira ----
+PANEL_FUENTE_IDLE_S = 15                 # sin pedidos de la tablet durante esto: se cierran y liberan todo
+PANEL_PM_SESSION = "DiagnosticoPC_Panel"  # sesión propia: no choca con la medición de un juego
+PANEL_IGPU_RE = re.compile(r"radeon\(tm\) graphics|^amd radeon graphics$|intel.*(uhd|iris|arc\(tm\) graphics)", re.I)
+
+
+def _panel_app_nombre(exe):
+    """'bf6.exe' -> 'bf6'; saca colas comunes de los ejecutables de juegos (como en panel_resumir)."""
+    app = exe
+    for basura in (".exe", "-Win64-Shipping", "-WinGDK-Shipping", "_x64", "64"):
+        if app.endswith(basura) and len(app) > len(basura) + 2:
+            app = app[:-len(basura)]
+    return app[:28]
+
+
+def lhm_lecturas(snap):
+    """Lecturas de LibreHardwareMonitor -> formato del panel (sensor, tipo, nombre, unidad, valor), con los nombres
+    que entiende panel_resumir. Con dos placas de video (la integrada del Ryzen y la de verdad) usa la dedicada."""
+    gpus = sorted({k[1] for k in snap if k[0].lower().startswith("gpu")})
+    dedic = [g for g in gpus if not PANEL_IGPU_RE.search(g)] or gpus
+    gpu_ok = set(dedic[:1])
+    out = []
+    for (htype, hname, stype, sname), v in snap.items():
+        ht, st, n = htype.lower(), stype.lower(), sname.lower()
+        if ht == "cpu":
+            pre = "CPU [#0]: " + hname
+            if st == "temperature" and ("tctl" in n or "tdie" in n) and "ccd" not in n:
+                out.append((pre, "temperature", "CPU (Tctl/Tdie)", "°C", v))
+            elif st == "power" and "package" in n:
+                out.append((pre, "power", "CPU Package Power", "W", v))
+            elif st == "clock" and n.startswith("core #") and "effective" not in n:
+                out.append((pre, "clock", sname + " Clock", "MHz", v))
+        elif ht.startswith("gpu") and hname in gpu_ok:
+            pre = "GPU [#0]: " + hname
+            if st == "temperature" and ("hot spot" in n or "hotspot" in n):
+                out.append((pre, "temperature", "GPU Hot Spot Temperature", "°C", v))
+            elif st == "temperature" and n in ("gpu core", "gpu", "gpu temperature"):
+                out.append((pre, "temperature", "GPU Temperature", "°C", v))
+            elif st == "load" and n in ("gpu core", "d3d 3d"):
+                out.append((pre, "load", "GPU Utilization", "%", v))
+            elif st == "clock" and n == "gpu core":
+                out.append((pre, "clock", "GPU Clock", "MHz", v))
+            elif st == "power" and n in ("gpu package", "gpu power", "total board power", "gpu core"):
+                out.append((pre, "power", "GPU Power", "W", v))
+            elif (st in ("smalldata", "data") and "used" in n and "memory" in n
+                  and ("d3d dedicated" in n or n == "gpu memory used")):
+                out.append((pre, "other", "GPU D3D Memory Dedicated", "MB", v))
+    return out
+
+
+def _panel_fg_exe():
+    """Nombre del ejecutable de la ventana de adelante ('' si no se puede)."""
+    if not IS_WINDOWS:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = k32.OpenProcess(0x1000, False, pid.value)
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(520)
+            size = wintypes.DWORD(520)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return os.path.basename(buf.value)
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        pass
+    return ""
+
+
+def panel_fps_calc(cuadros, ahora, fg=""):
+    """cuadros: {programa: [(t, ms entre cuadros)]}. Elige el juego (el de adelante, o el que más cuadros dio en los
+    últimos 2 s) y saca FPS del último segundo, 1 % low de los últimos 10 s y tiempo de cuadro. Lógica pura."""
+    vivos = {a: [x for x in c if ahora - x[0] <= 10.0] for a, c in cuadros.items()}
+    rec = {a: sum(1 for x in c if ahora - x[0] <= 2.0) for a, c in vivos.items()}
+    rec = {a: n for a, n in rec.items() if n >= 3 and a.lower() not in NOT_GAMES}
+    if not rec:
+        return {}
+    app = fg if fg in rec else max(rec, key=rec.get)
+    c = vivos[app]
+    ult = [ms for t, ms in c if ahora - t <= 1.0] or [ms for t, ms in c if ahora - t <= 2.0]
+    tot = sum(ult)
+    if tot <= 0:
+        return {}
+    r = {"fps": round(1000.0 * len(ult) / tot, 1), "frametime": round(tot / len(ult), 1),
+         "fps_exe": app, "fps_app": _panel_app_nombre(app)}
+    todos = sorted(ms for _t, ms in c)
+    if len(todos) >= 30:
+        p99 = todos[int(0.99 * (len(todos) - 1))]
+        if p99 > 0:
+            r["fps_low"] = round(1000.0 / p99, 1)
+    return r
+
+
+class PanelFps:
+    """PresentMon escribiendo a la salida estándar (nada a disco); un hilo lee las líneas mientras dure."""
+
+    def __init__(self, exe):
+        self.exe, self.proc, self.th = exe, None, None
+        self._lk = threading.Lock()
+        self.cuadros = {}
+
+    def start(self):
+        args = [self.exe, "--output_stdout", "--no_console_stats", "--session_name", PANEL_PM_SESSION,
+                "--stop_existing_session"]
+        for x in PM_EXCLUDE:
+            args += ["--exclude", x]
+        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     creationflags=CREATE_NO_WINDOW, bufsize=65536)
+        self.th = threading.Thread(target=self._leer_salida, name="PanelFps", daemon=True)
+        self.th.start()
+        time.sleep(0.4)
+        if self.proc.poll() is not None:
+            self.stop()
+            return False
+        return True
+
+    def _leer_salida(self):
+        cols = None
+        try:
+            for raw in self.proc.stdout:
+                parts = raw.decode("utf-8", "replace").strip().lstrip("﻿").split(",")
+                if cols is None:
+                    if "Application" in parts:
+                        ift = next((parts.index(c) for c in ("MsBetweenPresents", "FrameTime", "MsBetweenAppStart")
+                                    if c in parts), None)
+                        if ift is not None:
+                            cols = (parts.index("Application"), ift, len(parts))
+                    continue
+                ia, ift, n = cols
+                if len(parts) < n:
+                    continue
+                try:
+                    ms = float(parts[ift])
+                except ValueError:
+                    continue
+                if not 0 < ms < 5000:
+                    continue
+                ahora = time.monotonic()
+                with self._lk:
+                    c = self.cuadros.setdefault(parts[ia], collections.deque())
+                    c.append((ahora, ms))
+                    while c and ahora - c[0][0] > 10.0:
+                        c.popleft()
+                    if len(self.cuadros) > 40:            # programas que dejaron de dibujar
+                        for a in [a for a, d in self.cuadros.items() if not d or ahora - d[-1][0] > 10.0]:
+                            del self.cuadros[a]
+        except Exception:
+            log_event("WARN", "Panel para tablet: se cortó la lectura de PresentMon", sys.exc_info())
+
+    def leer(self):
+        fg = _panel_fg_exe()
+        with self._lk:
+            copia = {a: list(c) for a, c in self.cuadros.items()}
+        return panel_fps_calc(copia, time.monotonic(), fg)
+
+    def vivo(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        p, self.proc = self.proc, None
+        if p is not None:
+            try:
+                p.terminate()
+                p.wait(timeout=5)
+            except Exception:
+                try:
+                    p.kill()
+                    p.wait(timeout=5)
+                except Exception:
+                    log_event("WARN", "Panel para tablet: no se pudo cerrar PresentMon", sys.exc_info())
+            try:
+                subprocess.run(["logman", "stop", PANEL_PM_SESSION, "-ets"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                               creationflags=CREATE_NO_WINDOW)
+            except Exception:
+                pass
+            try:
+                p.stdout.close()
+            except Exception:
+                pass
+        if self.th is not None:
+            self.th.join(timeout=2)
+            self.th = None
+        with self._lk:
+            self.cuadros.clear()
+
+
+class PanelFuentesPropias:
+    """Cuando HWiNFO no está abierto: sensores con LibreHardwareMonitor y FPS con PresentMon. Se abren con el
+    primer pedido de la tablet y se cierran solos a los PANEL_FUENTE_IDLE_S segundos sin pedidos."""
+
+    def __init__(self):
+        self._lk = threading.Lock()
+        self.lhm, self.pm = None, None
+        self._t, self._timer = 0.0, None
+        self._lhm_fail_t, self._pm_fail_t = -1e9, -1e9
+        self.lhm_error, self.pm_error = "", ""
+
+    def _armar_cierre(self):
+        if self._timer is None:
+            self._timer = threading.Timer(PANEL_FUENTE_IDLE_S, self._quizas_cerrar)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _quizas_cerrar(self):
+        with self._lk:
+            self._timer = None
+            if time.monotonic() - self._t >= PANEL_FUENTE_IDLE_S - 0.5:
+                self._cerrar()
+            else:
+                self._armar_cierre()
+
+    def _abrir_lhm(self):
+        if self.lhm is not None or time.monotonic() - self._lhm_fail_t < 60:
+            return
+        r_ = SensorReader()
+        if r_.open():
+            self.lhm = r_
+            log_event("INFO", "Panel para tablet: sensores con LibreHardwareMonitor (HWiNFO no está abierto)")
+        else:
+            self._lhm_fail_t, self.lhm_error = time.monotonic(), r_.error or "no se pudo abrir"
+
+    def _abrir_pm(self):
+        if (self.pm is not None and self.pm.vivo()) or time.monotonic() - self._pm_fail_t < 60:
+            return
+        if self.pm is not None:
+            self.pm.stop()
+            self.pm = None
+        exe = find_local_presentmon() if IS_WINDOWS else None
+        if not exe:
+            self._pm_fail_t, self.pm_error = time.monotonic(), "falta PresentMon (se baja al medir un juego)"
+            return
+        if not is_admin():
+            self._pm_fail_t, self.pm_error = time.monotonic(), "los FPS necesitan abrir el programa como administrador"
+            return
+        try:
+            f_ = PanelFps(exe)
+            if f_.start():
+                self.pm = f_
+                log_event("INFO", "Panel para tablet: FPS con PresentMon mientras la tablet mira")
+                return
+            self.pm_error = "PresentMon no arrancó"
+        except Exception:
+            log_event("WARN", "Panel para tablet: no se pudo iniciar PresentMon", sys.exc_info())
+            self.pm_error = "PresentMon no arrancó"
+        self._pm_fail_t = time.monotonic()
+
+    def leer(self, solo_fps=False):
+        with self._lk:
+            self._t = time.monotonic()
+            self._armar_cierre()
+            d_ = {}
+            if not solo_fps:
+                self._abrir_lhm()
+                if self.lhm is not None:
+                    try:
+                        d_ = panel_resumir(lhm_lecturas(self.lhm.snapshot()))
+                    except Exception:
+                        log_event("WARN", "Panel para tablet: falló la lectura de LibreHardwareMonitor", sys.exc_info())
+                        self._cerrar_lhm()
+                        self._lhm_fail_t = time.monotonic()
+            self._abrir_pm()
+            if self.pm is not None:
+                try:
+                    d_.update(self.pm.leer())
+                except Exception:
+                    log_event("WARN", "Panel para tablet: falló el cálculo de FPS", sys.exc_info())
+            return d_
+
+    def _cerrar_lhm(self):
+        if self.lhm is not None:
+            self.lhm.close()
+            self.lhm = None
+
+    def _cerrar(self):
+        self._cerrar_lhm()
+        if self.pm is not None:
+            self.pm.stop()
+            self.pm = None
+
+    def cerrar(self):
+        with self._lk:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._cerrar()
+
+
 class PanelMetricas:
     """Arma los datos de un pedido. Solo trabaja cuando alguien pide; varias pantallas a la vez comparten la lectura."""
 
@@ -2901,6 +3200,7 @@ class PanelMetricas:
         self._net, self._net_ok, self._net_t = None, IS_WINDOWS, 0.0
         self._hw_crc, self._hw_crc_t = None, 0.0     # para notar si HWiNFO dejó de actualizar (datos congelados)
         self.iconos = PanelIconos()
+        self.propias = PanelFuentesPropias()
         self._pr, self._pi = collections.deque(maxlen=30), collections.deque(maxlen=30)   # últimos 30 s
 
     def _tiempos_cpu(self):
@@ -2987,6 +3287,10 @@ class PanelMetricas:
         return (None if ult is None or ult < 0 else ult), panel_red_resumen(self._pr, self._pi, self._net.gw)
 
     def cerrar(self):
+        try:
+            self.propias.cerrar()
+        except Exception:
+            log_event("WARN", "Panel para tablet: no se pudieron cerrar los sensores propios", sys.exc_info())
         if self._net is not None:
             try:
                 self._net.stop()                     # cierra el manejador del ping (no hay hilo: nunca se inició)
@@ -3037,6 +3341,20 @@ class PanelMetricas:
             log_event("WARN", "Panel para tablet: falló la lectura de HWiNFO", sys.exc_info())
         return {"ok": False, "motivo": self.estado_hw}
 
+    def _propias(self, hw_):
+        """Sin HWiNFO: LibreHardwareMonitor + PresentMon. Si tampoco hay sensores, explica qué falta."""
+        d_ = self.propias.leer()
+        if any(k in d_ for k in ("cpu_temp", "gpu_temp", "gpu_uso", "cpu_w")):
+            d_.update(ok=True, fuente="LibreHardwareMonitor")
+            if "cpu_temp" not in d_:
+                d_["aviso_cpu"] = "Sin temp. de CPU: falta el driver de sensores"
+            self.estado_hw = "LibreHardwareMonitor"
+            return d_
+        motivo = ("no hay sensores (%s). Instalá el driver de sensores desde el programa o abrí HWiNFO"
+                  % (self.propias.lhm_error or "LibreHardwareMonitor no respondió"))[:220]
+        d_.update(ok=False, motivo=motivo)
+        return d_
+
     def leer(self):
         with self._lock:
             ahora = time.time()
@@ -3045,6 +3363,12 @@ class PanelMetricas:
             hoy = datetime.date.today()
             lat_, red_ = self._red()
             hw_ = self._hwinfo()
+            if hw_.get("ok"):
+                hw_["fuente"] = "HWiNFO"
+                if "fps" not in hw_:                       # HWiNFO sin FPS (PresentMon apagado en HWiNFO)
+                    hw_.update(self.propias.leer(solo_fps=True))
+            elif not hw_.get("congelado"):
+                hw_ = self._propias(hw_)
             if hw_.get("fps_exe"):
                 ico_ = self.iconos.url(hw_["fps_exe"])
                 if ico_:
@@ -3467,8 +3791,9 @@ function pintar(d){
   var h = d.hw || {};
   dos('cpu', h.cpu_temp, d.cpu, ACC.cpu);
   $('cpu_s').innerHTML = partes([nulo(h.cpu_ghz) ? '' : h.cpu_ghz.toFixed(2) + ' GHz', nulo(h.cpu_w) ? '' : r0(h.cpu_w) + ' W']);
-  if (h.ok === false) { $('cpu_s2').innerHTML = h.congelado ? 'HWiNFO congelado: reinicialo' : 'Sin temperatura: falta HWiNFO';
+  if (h.ok === false) { $('cpu_s2').innerHTML = h.congelado ? 'HWiNFO congelado: reinicialo' : 'Sin sensores';
     $('cpu_s2').style.color = h.congelado ? '#facc15' : ''; }
+  else if (h.aviso_cpu) { $('cpu_s2').innerHTML = h.aviso_cpu; $('cpu_s2').style.color = '#facc15'; }
   else if (!nulo(h.whea)) { $('cpu_s2').innerHTML = 'Errores WHEA: ' + r0(h.whea) + (h.whea > 0 ? ' &middot; INESTABLE' : '');
     $('cpu_s2').style.color = h.whea > 0 ? '#f43f5e' : ''; }
   else { $('cpu_s2').innerHTML = '&nbsp;'; }
@@ -3498,7 +3823,7 @@ function pintar(d){
     if ($('fps_s2').getAttribute('data-h') !== fh) { $('fps_s2').innerHTML = fh; $('fps_s2').setAttribute('data-h', fh); }
   } else {
     $('fps_s').innerHTML = h.ok ? 'Sin juego abierto' : '&nbsp;';
-    $('fps_s2').innerHTML = h.ok ? 'Se mide con HWiNFO (PresentMon)' : '&nbsp;'; $('fps_s2').setAttribute('data-h', '');
+    $('fps_s2').innerHTML = h.ok ? 'Se mide con PresentMon' : '&nbsp;'; $('fps_s2').setAttribute('data-h', '');
   }
   maxTxt('fps_min', 'fps', (hayFps && h.fps >= 10) ? h.fps : null, 'm&iacute;n ', '');
   push(hist.fps, hayFps ? h.fps : null); linea('g_fps', hist.fps, ACC.fps, true);
@@ -3536,7 +3861,7 @@ function pintar(d){
   $('sesion').innerHTML = 'Mirando hace ' + (m >= 60 ? (Math.floor(m / 60) + ' h ' + (m % 60) + ' min') : (m + ' min'));
   var av = $('aviso');
   if (h.ok === false) { av.style.display = 'block';
-    av.innerHTML = h.congelado ? ('&#9888; ' + h.motivo + '.') : ('Sin temperaturas: ' + h.motivo + '. Abr&iacute; HWiNFO (Solo sensores).'); }
+    av.innerHTML = h.congelado ? ('&#9888; ' + h.motivo + '.') : ('Sin temperaturas: ' + h.motivo + '.'); }
   else { av.style.display = 'none'; }
 }
 function reiniciar(clave){ return function(){ maxs[clave] = null; $(clave === 'fps' ? 'fps_min' : clave + '_max').innerHTML = ''; }; }
@@ -15534,8 +15859,9 @@ def build_ui():
     ttk.Button(pn_r2, text="Aplicar", command=lambda: panel_apply_port()).pack(side="left")
     ttk.Label(pn_fr, textvariable=panel_st_var, wraplength=px(760), justify="left").pack(fill="x", pady=(px(6), 0))
     ttk.Label(pn_fr, foreground=note_fg, wraplength=px(760), justify="left",
-              text="La tablet tiene que estar en el mismo wifi o router. Temperaturas, VRAM y FPS salen de HWiNFO "
-                   "(abierto, con la memoria compartida activada). Solo responde a tu red de casa y no gasta nada "
+              text="La tablet tiene que estar en el mismo wifi o router. Temperaturas, VRAM y FPS salen de HWiNFO si "
+                   "está abierto; si no, el programa los lee solo (LibreHardwareMonitor y PresentMon) mientras la "
+                   "tablet mira, y los cierra a los 15 s de dejar de mirar. Solo responde a tu red de casa y no gasta nada "
                    "mientras nadie mira. En la tablet, tocá “Pantalla completa” para sacar la barra del "
                    "navegador.").pack(fill="x", pady=(px(4), 0))
 

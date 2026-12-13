@@ -186,3 +186,94 @@ def test_has_fixed_program_id_with_expected_format(app):
 
 def test_has_credit_without_at_sign(app):
     assert app.CREDITO == "By: Vildoza-art"
+
+
+# ---- 1.62.8: panel para tablet sin HWiNFO ----
+
+def test_lhm_lecturas_usa_la_placa_dedicada(app):
+    snap = {
+        ("Cpu", "AMD Ryzen 5 9600X", "Temperature", "Core (Tctl/Tdie)"): 61.0,
+        ("Cpu", "AMD Ryzen 5 9600X", "Temperature", "CCD1 (Tdie)"): 58.0,
+        ("Cpu", "AMD Ryzen 5 9600X", "Power", "Package"): 88.0,
+        ("Cpu", "AMD Ryzen 5 9600X", "Clock", "Core #1"): 5400.0,
+        ("Cpu", "AMD Ryzen 5 9600X", "Clock", "Core #1 (Effective)"): 3000.0,
+        ("GpuAmd", "AMD Radeon(TM) Graphics", "Temperature", "GPU Core"): 45.0,
+        ("GpuAmd", "AMD Radeon(TM) Graphics", "Load", "GPU Core"): 99.0,
+        ("GpuAmd", "AMD Radeon RX 9070 XT", "Temperature", "GPU Core"): 62.0,
+        ("GpuAmd", "AMD Radeon RX 9070 XT", "Temperature", "GPU Hot Spot"): 80.0,
+        ("GpuAmd", "AMD Radeon RX 9070 XT", "Load", "GPU Core"): 97.0,
+        ("GpuAmd", "AMD Radeon RX 9070 XT", "Clock", "GPU Core"): 2970.0,
+        ("GpuAmd", "AMD Radeon RX 9070 XT", "Power", "GPU Package"): 290.0,
+        ("GpuAmd", "AMD Radeon RX 9070 XT", "SmallData", "D3D Dedicated Memory Used"): 9830.0,
+    }
+    r = app.panel_resumir(app.lhm_lecturas(snap))
+    assert r["cpu_temp"] == 61.0 and r["cpu_w"] == 88.0 and r["cpu_ghz"] == 5.4
+    assert r["gpu_temp"] == 62.0 and r["gpu_hot"] == 80.0 and r["gpu_uso"] == 97.0 and r["gpu_w"] == 290.0
+    assert r["vram_gb"] == 9.6 and r["gpu_ghz"] == 2.97
+    assert "RX 9070 XT" in r["gpu_nombre"] and "9600X" in r["cpu_nombre"]
+
+
+def test_panel_fps_calc_elige_el_juego(app):
+    ahora = 100.0
+    c = {"bf6.exe": [(ahora - 1.0 + i / 165.0, 6.06) for i in range(165)],
+         "chrome.exe": [(ahora - 1.0 + i / 60.0, 16.7) for i in range(60)],
+         "otro.exe": [(ahora - 1.0 + i / 30.0, 33.3) for i in range(30)]}
+    c["bf6.exe"] += [(ahora - 5.0, 20.0)] * 3                       # trabas viejas: bajan el 1 % low
+    r = app.panel_fps_calc(c, ahora)
+    assert r["fps_app"] == "bf6" and 160 <= r["fps"] <= 170 and r["fps_low"] == 50.0 and r["frametime"] == 6.1
+    assert app.panel_fps_calc(c, ahora, fg="otro.exe")["fps_app"] == "otro"   # el de adelante gana
+    assert app.panel_fps_calc(c, ahora + 30) == {}                  # nada reciente
+
+
+def test_panel_fps_lee_la_salida_de_presentmon(app, tmp_path):
+    falso = tmp_path / "pm.py"
+    falso.write_text(
+        "import sys, time\n"
+        "print('Application,ProcessID,MsBetweenPresents', flush=True)\n"
+        "for i in range(600):\n"
+        "    print('juego.exe,1,6.0', flush=True)\n"
+        "    print('explorer.exe,2,16.0', flush=True)\n"
+        "    time.sleep(0.002)\n"
+        "time.sleep(30)\n")
+    import subprocess as sp
+    f = app.PanelFps(sys.executable)
+    orig = sp.Popen
+
+    def popen(args, **kw):
+        return orig([sys.executable, str(falso)], **kw)
+    app.subprocess.Popen = popen
+    try:
+        assert f.start()
+        import time as t_
+        t_.sleep(2.0)
+        r = f.leer()
+        assert r["fps_app"] == "juego" and 150 <= r["fps"] <= 175
+    finally:
+        app.subprocess.Popen = orig
+        f.stop()
+    assert not f.vivo() and f.cuadros == {}
+
+
+def test_panel_sin_hwinfo_ni_sensores_explica(app, monkeypatch):
+    m = app.PanelMetricas()
+    monkeypatch.setattr(m.propias, "leer", lambda solo_fps=False: {})
+    m.propias.lhm_error = "falta HardwareMonitor"
+    h = m._propias({"ok": False, "motivo": "HWiNFO no está compartiendo datos"})
+    assert h["ok"] is False and "driver de sensores" in h["motivo"] and "HardwareMonitor" in h["motivo"]
+    monkeypatch.setattr(m.propias, "leer", lambda solo_fps=False: {"gpu_temp": 60.0, "fps": 144.0})
+    h = m._propias({"ok": False})
+    assert h["ok"] and h["fuente"] == "LibreHardwareMonitor" and "aviso_cpu" in h
+    m.cerrar()
+
+
+def test_panel_fuentes_se_cierran_solas(app, monkeypatch):
+    monkeypatch.setattr(app, "PANEL_FUENTE_IDLE_S", 0.6)
+    p = app.PanelFuentesPropias()
+    cerrados = []
+    monkeypatch.setattr(p, "_abrir_lhm", lambda: None)
+    monkeypatch.setattr(p, "_abrir_pm", lambda: None)
+    monkeypatch.setattr(p, "_cerrar", lambda: cerrados.append(1))
+    p.leer()
+    import time as t_
+    t_.sleep(1.5)
+    assert cerrados == [1] and p._timer is None
