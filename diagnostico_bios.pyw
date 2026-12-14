@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.62.9 Panel para tablet: los FPS son solo de juegos (instalados en carpetas de juegos o en pantalla completa
+         adelante); el navegador, WinBox, Discord y otros programas ya no aparecen. Más programas en la lista de
+         los que nunca son juegos (también para la medición).
   1.62.8 Panel para tablet sin HWiNFO: si HWiNFO no está abierto, los sensores salen de LibreHardwareMonitor y los
          FPS de PresentMon (sin escribir a disco). Se abren solo mientras la tablet mira y se cierran a los 15 s.
   1.62.7 Cuadros de estado del panel grande: vuelve a dibujarse la barra de progreso (había quedado fuera de su
@@ -479,7 +482,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.8"
+VERSION = "1.62.9"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -2610,7 +2613,7 @@ def _panel_modelo(sname):
     return m_.strip()[:26]
 
 
-def panel_resumir(lecturas):
+def panel_resumir(lecturas, es_juego=None):
     """Saca de todas las lecturas solo lo que muestra el panel (una pasada, sin guardar nada).
     Reconoce los nombres de HWiNFO en inglés y en español."""
     r = {}
@@ -2694,6 +2697,9 @@ def panel_resumir(lecturas):
     for sname, f in fps.items():
         if "avg" not in f or f["avg"][1] <= 0 or any(x in sname.lower() for x in PANEL_NO_JUEGOS):
             continue
+        if es_juego is not None and "[" in sname and "]" in sname:
+            if not es_juego(sname[sname.index("[") + 1:sname.rindex("]")]):
+                continue
         clave = (f.get("busy", 0.0), f["avg"][1])
         if mejor is None or clave > mejor[0]:
             mejor = (clave, sname)
@@ -2941,40 +2947,124 @@ def lhm_lecturas(snap):
     return out
 
 
-def _panel_fg_exe():
-    """Nombre del ejecutable de la ventana de adelante ('' si no se puede)."""
-    if not IS_WINDOWS:
+PANEL_GAME_PATH_RE = re.compile(
+    r"\\steamapps\\common\\|\\steamlibrary\\|\\epic games\\|\\ea games\\|\\electronic arts\\|\\xboxgames\\|"
+    r"\\riot games\\|\\ubisoft game launcher\\games\\|\\gog games\\|\\gog galaxy\\games\\|\\rockstar games\\|"
+    r"\\overwatch\\|\\call of duty|\\hoyoplay\\games\\|\\games\\|\\juegos\\", re.I)
+_PANEL_JUEGO_RUTA = {}     # exe -> True/False según la carpeta donde está instalado (no cambia mientras corre)
+
+
+def _proc_path(pid):
+    """Ruta completa del ejecutable de un proceso ('' si no se puede)."""
+    if not IS_WINDOWS or not pid:
         return ""
     try:
         import ctypes
         from ctypes import wintypes
-        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
-        hwnd = u32.GetForegroundWindow()
-        if not hwnd:
-            return ""
-        pid = wintypes.DWORD()
-        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        h = k32.OpenProcess(0x1000, False, pid.value)
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))
         if not h:
             return ""
         try:
             buf = ctypes.create_unicode_buffer(520)
             size = wintypes.DWORD(520)
-            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                return os.path.basename(buf.value)
+            return buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
         finally:
             k32.CloseHandle(h)
     except Exception:
+        return ""
+
+
+def _pid_por_nombre(exe):
+    """PID del primer proceso con ese nombre (lista de procesos de Windows; 0 si no está)."""
+    if not IS_WINDOWS or not exe:
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PE32(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", wintypes.WCHAR * 260)]
+        k32 = ctypes.windll.kernel32
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+        if snap in (0, -1, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF):
+            return 0
+        try:
+            pe = PE32()
+            pe.dwSize = ctypes.sizeof(pe)
+            ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+            while ok:
+                if pe.szExeFile.lower() == exe.lower():
+                    return pe.th32ProcessID
+                ok = k32.Process32NextW(snap, ctypes.byref(pe))
+        finally:
+            k32.CloseHandle(snap)
+    except Exception:
         pass
-    return ""
+    return 0
 
 
-def panel_fps_calc(cuadros, ahora, fg=""):
+def _panel_fg_info():
+    """(exe de la ventana de adelante, ¿ocupa toda la pantalla?). ('', False) si no se puede."""
+    if not IS_WINDOWS:
+        return "", False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return "", False
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        exe = os.path.basename(_proc_path(pid.value))
+
+        class MI(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+        rc, mi = wintypes.RECT(), MI()
+        mi.cbSize = ctypes.sizeof(mi)
+        hmon = u32.MonitorFromWindow(hwnd, 2)
+        full = bool(u32.GetWindowRect(hwnd, ctypes.byref(rc)) and hmon and u32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+                    and rc.left <= mi.rcMonitor.left and rc.top <= mi.rcMonitor.top
+                    and rc.right >= mi.rcMonitor.right and rc.bottom >= mi.rcMonitor.bottom)
+        return exe, full
+    except Exception:
+        return "", False
+
+
+def panel_es_juego(exe, pid=0, fg=None):
+    """¿Ese programa es un juego? Para que el panel muestre FPS solo de juegos (nunca navegador, WinBox, Discord...).
+    Es juego si está instalado en una carpeta de juegos (Steam, Epic, EA, Xbox, Battle.net, '\\Games\\', '\\juegos\\'...)
+    o si es la ventana de adelante en pantalla completa. Los programas de la lista NOT_GAMES nunca cuentan."""
+    n = (exe or "").strip().lower()
+    if not n or n in NOT_GAMES or any(x in n for x in PANEL_NO_JUEGOS):
+        return False
+    if n not in _PANEL_JUEGO_RUTA:
+        ruta = _proc_path(pid) or _proc_path(_pid_por_nombre(n))
+        if not ruta:
+            fg_ = fg if fg is not None else _panel_fg_info()
+            return bool(fg_[0].lower() == n and fg_[1])
+        if len(_PANEL_JUEGO_RUTA) > 200:
+            _PANEL_JUEGO_RUTA.clear()
+        _PANEL_JUEGO_RUTA[n] = bool(PANEL_GAME_PATH_RE.search(ruta))
+    if _PANEL_JUEGO_RUTA[n]:
+        return True
+    fg_ = fg if fg is not None else _panel_fg_info()
+    return bool(fg_[0].lower() == n and fg_[1])
+
+
+def panel_fps_calc(cuadros, ahora, fg="", es_juego=None):
     """cuadros: {programa: [(t, ms entre cuadros)]}. Elige el juego (el de adelante, o el que más cuadros dio en los
-    últimos 2 s) y saca FPS del último segundo, 1 % low de los últimos 10 s y tiempo de cuadro. Lógica pura."""
+    últimos 2 s) y saca FPS del último segundo, 1 % low de los últimos 10 s y tiempo de cuadro. Solo juegos:
+    es_juego(programa) decide (sin ella, solo se descarta la lista NOT_GAMES)."""
     vivos = {a: [x for x in c if ahora - x[0] <= 10.0] for a, c in cuadros.items()}
     rec = {a: sum(1 for x in c if ahora - x[0] <= 2.0) for a, c in vivos.items()}
-    rec = {a: n for a, n in rec.items() if n >= 3 and a.lower() not in NOT_GAMES}
+    rec = {a: n for a, n in rec.items() if n >= 3 and a.lower() not in NOT_GAMES and (es_juego is None or es_juego(a))}
     if not rec:
         return {}
     app = fg if fg in rec else max(rec, key=rec.get)
@@ -2999,7 +3089,7 @@ class PanelFps:
     def __init__(self, exe):
         self.exe, self.proc, self.th = exe, None, None
         self._lk = threading.Lock()
-        self.cuadros = {}
+        self.cuadros, self.pids = {}, {}
 
     def start(self):
         args = [self.exe, "--output_stdout", "--no_console_stats", "--session_name", PANEL_PM_SESSION,
@@ -3026,9 +3116,10 @@ class PanelFps:
                         ift = next((parts.index(c) for c in ("MsBetweenPresents", "FrameTime", "MsBetweenAppStart")
                                     if c in parts), None)
                         if ift is not None:
-                            cols = (parts.index("Application"), ift, len(parts))
+                            cols = (parts.index("Application"), ift, len(parts),
+                                    parts.index("ProcessID") if "ProcessID" in parts else None)
                     continue
-                ia, ift, n = cols
+                ia, ift, n, ip = cols
                 if len(parts) < n:
                     continue
                 try:
@@ -3039,6 +3130,8 @@ class PanelFps:
                     continue
                 ahora = time.monotonic()
                 with self._lk:
+                    if ip is not None and parts[ia] not in self.pids:
+                        self.pids[parts[ia]] = parts[ip]
                     c = self.cuadros.setdefault(parts[ia], collections.deque())
                     c.append((ahora, ms))
                     while c and ahora - c[0][0] > 10.0:
@@ -3046,14 +3139,17 @@ class PanelFps:
                     if len(self.cuadros) > 40:            # programas que dejaron de dibujar
                         for a in [a for a, d in self.cuadros.items() if not d or ahora - d[-1][0] > 10.0]:
                             del self.cuadros[a]
+                            self.pids.pop(a, None)
         except Exception:
             log_event("WARN", "Panel para tablet: se cortó la lectura de PresentMon", sys.exc_info())
 
     def leer(self):
-        fg = _panel_fg_exe()
+        fg_ = _panel_fg_info()
         with self._lk:
             copia = {a: list(c) for a, c in self.cuadros.items()}
-        return panel_fps_calc(copia, time.monotonic(), fg)
+            pids = dict(self.pids)
+        return panel_fps_calc(copia, time.monotonic(), fg_[0],
+                              es_juego=lambda a: panel_es_juego(a, pids.get(a), fg_))
 
     def vivo(self):
         return self.proc is not None and self.proc.poll() is None
@@ -3085,6 +3181,7 @@ class PanelFps:
             self.th = None
         with self._lk:
             self.cuadros.clear()
+            self.pids.clear()
 
 
 class PanelFuentesPropias:
@@ -3328,7 +3425,9 @@ class PanelMetricas:
                     if self._congelado(buf, meta_.get("last_update")):
                         self.estado_hw = "HWiNFO dejó de actualizar los sensores"
                         return {"ok": False, "congelado": True, "motivo": PANEL_HW_CONGELADO}
-                    d_ = panel_resumir(panel_lecturas(sensors, entries))
+                    fg_ = _panel_fg_info()
+                    d_ = panel_resumir(panel_lecturas(sensors, entries),
+                                       es_juego=lambda a: panel_es_juego(a, fg=fg_))
                     d_["ok"] = True
                     self.estado_hw = "conectado"
                     return d_
@@ -4418,7 +4517,14 @@ PM_EXCLUDE = ("dwm.exe", "explorer.exe", "searchhost.exe", "textinputhost.exe", 
 NOT_GAMES = PM_EXCLUDE + ("python.exe", "pythonw.exe", "hwinfo64.exe", "discord.exe", "steamwebhelper.exe", "steam.exe",
                           "eadesktop.exe", "eabackgroundservice.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe",
                           "radeonsoftware.exe", "amdrsserv.exe", "obs64.exe", "nvcontainer.exe", "<unknown>", "<error>",
-                          "msedgewebview2.exe", "widgets.exe", "spotify.exe", "whatsapp.exe")
+                          "msedgewebview2.exe", "widgets.exe", "spotify.exe", "whatsapp.exe", "brave.exe", "vivaldi.exe",
+                          "winbox.exe", "winbox64.exe", "claude.exe", "code.exe", "notepad.exe", "telegram.exe",
+                          "anydesk.exe", "rustdesk.exe", "parsec.exe", "parsecd.exe", "sunshine.exe", "apollo.exe",
+                          "moonlight.exe", "teams.exe", "ms-teams.exe", "zoom.exe", "epicgameslauncher.exe",
+                          "battle.net.exe", "eadesktop.exe", "ubisoftconnect.exe", "upc.exe", "galaxyclient.exe",
+                          "riotclientux.exe", "playnite.desktopapp.exe", "playnite.fullscreenapp.exe",
+                          "lively.exe", "wallpaper32.exe", "wallpaper64.exe", "medal.exe", "hwinfo32.exe",
+                          "librehardwaremonitor.exe", "msiafterburner.exe", "rtss.exe", "taskmgr.exe")
 
 
 def tools_dirs():

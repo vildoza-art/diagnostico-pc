@@ -225,7 +225,8 @@ def test_panel_fps_calc_elige_el_juego(app):
     assert app.panel_fps_calc(c, ahora + 30) == {}                  # nada reciente
 
 
-def test_panel_fps_lee_la_salida_de_presentmon(app, tmp_path):
+def test_panel_fps_lee_la_salida_de_presentmon(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "panel_es_juego", lambda exe, pid=0, fg=None: exe == "juego.exe" and pid == "1")
     falso = tmp_path / "pm.py"
     falso.write_text(
         "import sys, time\n"
@@ -277,3 +278,48 @@ def test_panel_fuentes_se_cierran_solas(app, monkeypatch):
     import time as t_
     t_.sleep(1.5)
     assert cerrados == [1] and p._timer is None
+
+
+# ---- 1.62.9: el panel muestra FPS solo de juegos ----
+
+def test_panel_ruta_de_juego(app):
+    for ruta in (r"C:\Program Files (x86)\Steam\steamapps\common\Phantom Blade Zero\PBZ.exe",
+                 r"E:\SteamLibrary\steamapps\common\Overwatch\Overwatch.exe",
+                 r"C:\Users\fuden\Games\Longshot\stable\v3.2.0\longshot.exe",
+                 r"E:\juegos\algo\juego.exe", r"C:\Program Files\EA Games\Battlefield 6\bf6.exe"):
+        assert app.PANEL_GAME_PATH_RE.search(ruta), ruta
+    for ruta in (r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                 r"C:\Users\fuden\Desktop\winbox64.exe", r"C:\Program Files\Mozilla Firefox\firefox.exe"):
+        assert not app.PANEL_GAME_PATH_RE.search(ruta), ruta
+
+
+def test_panel_es_juego_lista_negra_y_pantalla_completa(app, monkeypatch):
+    monkeypatch.setattr(app, "_PANEL_JUEGO_RUTA", {})
+    monkeypatch.setattr(app, "_proc_path", lambda pid: "")
+    monkeypatch.setattr(app, "_pid_por_nombre", lambda exe: 0)
+    for exe in ("brave.exe", "winbox64.exe", "chrome.exe", "Discord.exe", "claude.exe"):
+        assert not app.panel_es_juego(exe, fg=(exe, True)), exe        # nunca, aunque esté en pantalla completa
+    assert app.panel_es_juego("sacredfire.exe", fg=("sacredfire.exe", True))   # juego fuera de carpeta de juegos
+    assert not app.panel_es_juego("sacredfire.exe", fg=("sacredfire.exe", False))
+    monkeypatch.setattr(app, "_proc_path", lambda pid: r"D:\SteamLibrary\steamapps\common\X\x.exe" if pid else "")
+    assert app.panel_es_juego("x.exe", pid=5, fg=("", False))          # instalado en Steam: aunque esté atrás
+
+
+def test_panel_fps_solo_juegos(app):
+    ahora = 50.0
+    c = {"brave.exe": [(ahora - 1 + i / 144, 6.9) for i in range(144)],
+         "PBZ.exe": [(ahora - 1 + i / 58, 17.2) for i in range(58)]}
+    juego = lambda a: a == "PBZ.exe"
+    r = app.panel_fps_calc(c, ahora, fg="brave.exe", es_juego=juego)
+    assert r["fps_exe"] == "PBZ.exe" and 55 <= r["fps"] <= 60
+    assert app.panel_fps_calc({"brave.exe": c["brave.exe"]}, ahora, es_juego=juego) == {}
+
+
+def test_panel_resumir_hwinfo_solo_juegos(app):
+    lect = [("PresentMon [brave.exe]", "other", "Framerate", "FPS", 144.0),
+            ("PresentMon [winbox64.exe]", "other", "Framerate", "FPS", 60.0),
+            ("PresentMon [PBZ.exe]", "other", "Framerate", "FPS", 58.0)]
+    r = app.panel_resumir(lect, es_juego=lambda a: a == "PBZ.exe")
+    assert r.get("fps_exe") == "PBZ.exe" and r["fps"] == 58.0
+    r = app.panel_resumir(lect[:2], es_juego=lambda a: a == "PBZ.exe")
+    assert "fps" not in r
