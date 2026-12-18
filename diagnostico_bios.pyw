@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.63.0 Panel para tablet/celular: la VRAM muestra cuánto se usa del total y el porcentaje (amarillo desde 80 %,
+         rojo desde 90 %).
   1.62.9 Panel para tablet: los FPS son solo de juegos (instalados en carpetas de juegos o en pantalla completa
          adelante); el navegador, WinBox, Discord y otros programas ya no aparecen. Más programas en la lista de
          los que nunca son juegos (también para la medición).
@@ -482,7 +484,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.62.9"
+VERSION = "1.63.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -3440,6 +3442,20 @@ class PanelMetricas:
             log_event("WARN", "Panel para tablet: falló la lectura de HWiNFO", sys.exc_info())
         return {"ok": False, "motivo": self.estado_hw}
 
+    def _vram_uso(self, hw_):
+        """Agrega el total de la memoria de video y el % en uso (el total se lee una sola vez del registro)."""
+        if hw_.get("vram_gb") is None:
+            return
+        if getattr(self, "_vram_tot", 0) == 0:
+            try:
+                mb_ = gpu_vram_total_mb()
+            except Exception:
+                mb_ = None
+            self._vram_tot = (mb_ / 1024.0) if mb_ else None
+        if self._vram_tot:
+            hw_["vram_total_gb"] = round(self._vram_tot, 1)
+            hw_["vram_pct"] = int(round(min(100.0, 100.0 * hw_["vram_gb"] / self._vram_tot)))
+
     def _propias(self, hw_):
         """Sin HWiNFO: LibreHardwareMonitor + PresentMon. Si tampoco hay sensores, explica qué falta."""
         d_ = self.propias.leer()
@@ -3468,6 +3484,7 @@ class PanelMetricas:
                     hw_.update(self.propias.leer(solo_fps=True))
             elif not hw_.get("congelado"):
                 hw_ = self._propias(hw_)
+            self._vram_uso(hw_)
             if hw_.get("fps_exe"):
                 ico_ = self.iconos.url(hw_["fps_exe"])
                 if ico_:
@@ -3903,7 +3920,15 @@ function pintar(d){
   dos('gpu', h.gpu_temp, h.gpu_uso, ACC.gpu);
   $('gpu_s').innerHTML = partes([(nulo(h.gpu_ghz) || h.gpu_ghz < 0.05) ? '' : h.gpu_ghz.toFixed(2) + ' GHz',
     nulo(h.gpu_w) ? '' : r0(h.gpu_w) + ' W']);
-  $('gpu_s2').innerHTML = partes([nulo(h.gpu_hot) ? '' : 'Hotspot ' + r0(h.gpu_hot) + '&deg;', nulo(h.vram_gb) ? '' : 'VRAM ' + h.vram_gb.toFixed(1) + ' GB']);
+  var vtx = '';
+  if (!nulo(h.vram_gb)) {
+    vtx = 'VRAM ' + h.vram_gb.toFixed(1) + (nulo(h.vram_total_gb) ? '' : '/' + r0(h.vram_total_gb)) + ' GB';
+    if (!nulo(h.vram_pct)) {
+      var vc = h.vram_pct >= 90 ? '#f43f5e' : (h.vram_pct >= 80 ? '#facc15' : '');
+      vtx += ' <span' + (vc ? ' style="color:' + vc + '"' : '') + '>(' + r0(h.vram_pct) + '%)</span>';
+    }
+  }
+  $('gpu_s2').innerHTML = partes([nulo(h.gpu_hot) ? '' : 'Hotspot ' + r0(h.gpu_hot) + '&deg;', vtx]);
   maxTxt('gpu_max', 'gpu', h.gpu_temp, 'm&aacute;x ', '&deg;');
   push(hist.gpu, h.gpu_temp); linea('g_gpu', hist.gpu, ACC.gpu);
   alerta('c_gpu', 'gpu', (!nulo(h.gpu_temp) && h.gpu_temp >= 90) || (!nulo(h.gpu_hot) && h.gpu_hot >= 105));

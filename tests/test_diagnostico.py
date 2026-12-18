@@ -323,3 +323,22 @@ def test_panel_resumir_hwinfo_solo_juegos(app):
     assert r.get("fps_exe") == "PBZ.exe" and r["fps"] == 58.0
     r = app.panel_resumir(lect[:2], es_juego=lambda a: a == "PBZ.exe")
     assert "fps" not in r
+
+
+# ---- 1.63.0: VRAM usada / total en el panel ----
+
+def test_panel_vram_total_y_porcentaje(app, monkeypatch):
+    monkeypatch.setattr(app, "gpu_vram_total_mb", lambda: 16304)
+    m = app.PanelMetricas()
+    h = {"vram_gb": 9.3}
+    m._vram_uso(h)
+    assert h["vram_total_gb"] == 15.9 and h["vram_pct"] == 58
+    h2 = {}
+    m._vram_uso(h2)
+    assert "vram_pct" not in h2                       # sin dato de uso no inventa nada
+    monkeypatch.setattr(app, "gpu_vram_total_mb", lambda: None)
+    m2 = app.PanelMetricas()
+    h3 = {"vram_gb": 4.0}
+    m2._vram_uso(h3)
+    assert "vram_pct" not in h3 and h3["vram_gb"] == 4.0
+    m.cerrar(); m2.cerrar()
