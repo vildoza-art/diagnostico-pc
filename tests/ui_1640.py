@@ -1,0 +1,60 @@
+# 1.64.0: barra lateral con secciones, tarjetas por sección, fundido del brillo, panel con íconos de degradado
+import importlib.machinery, importlib.util, tempfile, os, time, traceback
+loader = importlib.machinery.SourceFileLoader("diag", "/home/claude/work/diagnostico_bios.pyw")
+spec = importlib.util.spec_from_loader("diag", loader); d = importlib.util.module_from_spec(spec); loader.exec_module(d)
+t = tempfile.mkdtemp(); d.APP_DIR = t; d.DATA_ROOT = t
+d.pcm_collect_quick = lambda: {"ram": {"total_mb": 31892, "used_mb": 12700}, "c": {"letter": "C:", "total_gb": 929, "free_gb": 131}, "up": 3600 * 30, "fast": True}
+root = d.build_ui(); ERR = []
+root.report_callback_exception = lambda *a: (traceback.print_exception(*a), ERR.append(1))
+R = {}
+def card(txt): return next(c for c in root._deck_cards if c._base_text == txt)
+def shown(c): return c._box[2] > c._box[0]
+def deck(): return [w for w in root.winfo_children() if w.winfo_class() == "Canvas"][0]
+def a():
+    root.geometry("1180x760+0+0"); root.update(); root.after(1000, b)
+def b():
+    dk = deck()
+    assert root._nav_page() == "inicio"
+    assert shown(card(d.BTN_GAME)) and not shown(card(d.BTN_PCM)) and not shown(card(d.BTN_NET))
+    nav = {data[0]: box for box, kind, data in root._side_hits() if kind == "nav"}
+    for k in ("inicio", "juegos", "pc", "red", "chequeo", "informes", "opciones", "detalles", "reportar"):
+        assert k in nav, k
+    x0, y0, x1, y1 = nav["pc"]
+    top = int(dk.canvasy(0))
+    dk.event_generate("<Motion>", x=x0 + 30, y=y0 - top + 10); root.update()
+    dk.event_generate("<ButtonRelease-1>", x=x0 + 30, y=y0 - top + 10); root.update()
+    R["page_after_click"] = root._nav_page()
+    root.after(300, c)
+def c():
+    assert R["page_after_click"] == "pc"
+    assert shown(card(d.BTN_PCM)) and shown(card(d.BTN_RAM)) and shown(card(d.BTN_REFRESH))
+    assert not shown(card(d.BTN_GAME))
+    ys = [card(t_)._box[1] for t_ in (d.BTN_PCM, d.BTN_REFRESH, d.BTN_RAM)]
+    assert ys == sorted(ys)                                    # en el orden de la sección
+    # las tarjetas escondidas no se ven en el lienzo
+    dk = deck()
+    g = card(d.BTN_GAME)
+    assert all(dk.itemcget(i, "state") == "hidden" for i in dk.find_withtag(g._tag))
+    for p_, want in (("red", d.BTN_NET), ("chequeo", d.BTN_CHECK), ("informes", d.BTN_HTML), ("juegos", d.BTN_GAME)):
+        root._nav(p_); root.update()
+        assert shown(card(want)), p_
+        assert sum(shown(c_) for c_ in root._deck_cards) == 1, p_
+    # fundido del brillo al pasar el mouse
+    c_ = card(d.BTN_GAME); x0, y0, x1, y1 = c_._box
+    dk.event_generate("<Motion>", x=x0 + 40, y=y0 - int(dk.canvasy(0)) + 20); root.update()
+    R["h0"] = c_._hl
+    root.after(300, e)
+def e():
+    R["h1"] = card(d.BTN_GAME)._hl
+    root._fly_open(); root.update(); root.after(700, f)
+def f():
+    import tkinter as tk
+    p = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.overrideredirect()]
+    R["panel"] = bool(p)
+    print(R, "errores", len(ERR))
+    assert R["h0"] < 1.0 and R["h1"] == 1.0 and R["panel"] and not ERR
+    print("OK ui_1640"); os._exit(0)
+def guard():
+    print("timeout", R); os._exit(1)
+root.after(15000, guard)
+root.after(600, a); root.mainloop()
