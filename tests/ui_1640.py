@@ -46,12 +46,30 @@ def c():
     root.after(300, e)
 def e():
     R["h1"] = card(d.BTN_GAME)._hl
+    # muchas medidas de ventana (se juntan imágenes y se tiran las viejas) y volver a mostrar todo: sin errores
+    root._nav("pc"); root.update()
+    for w_ in range(900, 1400, 12):
+        root.geometry("%dx760" % w_); root.update()
+    for p_ in ("inicio", "juegos", "pc", "red", "chequeo", "informes", "inicio"):
+        root._nav(p_); root.update()
+        root.event_generate("<FocusIn>"); root.update()
+        dk = deck()
+        for c_ in root._deck_cards:                       # escondidas: sin imágenes colgadas (Tk podría borrarlas)
+            if not shown(c_):
+                assert all(dk.itemcget(i, "image") == "" for i in dk.find_withtag(c_._tag) if dk.type(i) == "image"), p_
     root._fly_open(); root.update(); root.after(700, f)
 def f():
     import tkinter as tk
     p = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.overrideredirect()]
     R["panel"] = bool(p)
+    log_ = ""
+    for dp, _dn, fn in os.walk(t):
+        for f_ in fn:
+            if f_ == "error_log.txt":
+                log_ += open(os.path.join(dp, f_), encoding="utf-8", errors="replace").read()
+    R["warn_dibujo"] = "No se pudo dibujar" in log_
     print(R, "errores", len(ERR))
+    assert not R["warn_dibujo"], log_[-1500:]
     assert R["h0"] < 1.0 and R["h1"] == 1.0 and R["panel"] and not ERR
     print("OK ui_1640"); os._exit(0)
 def guard():

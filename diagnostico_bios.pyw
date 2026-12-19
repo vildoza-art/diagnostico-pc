@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.64.1 Arreglo: al volver a la ventana o cambiar su tamaño podía salir "Error en la interfaz" y la página quedaba
+         desacomodada (una tarjeta escondida apuntaba a un dibujo ya borrado). La rayita de la sección elegida se
+         dibuja bien. El registro anota si el panel usa el efecto vidrio o por qué no.
   1.64.0 Diseño nuevo. Ventana principal con barra lateral (Inicio, Juegos, Mi PC, Red, Chequeo, Informes y abajo
          Opciones, Detalles técnicos y Reportar): a la derecha solo lo de la sección elegida, con un deslizamiento
          corto al cambiar. Nueva tarjeta "Refrescar PC" en Mi PC. Íconos con degradado de color (dibujo blanco
@@ -490,7 +493,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.64.0"
+VERSION = "1.64.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10276,7 +10279,7 @@ def win_no_taskbar(win, owner=None, tool=False):
 
 VIDRIO_KEY = {"dark": "#0a0c12", "light": "#eaeef3"}   # color que Windows vuelve transparente (no se usa en otra cosa)
 VIDRIO_TINTE = {"dark": ("#0e1118", 0xB4), "light": ("#f3f5f8", 0xC0)}   # tinte del vidrio y cuánto tapa (0-255)
-_VIDRIO = {"ok": None, "log": False}
+_VIDRIO = {"ok": None, "log": False, "why": "", "said": False}
 
 
 def vidrio_disponible():
@@ -10285,20 +10288,23 @@ def vidrio_disponible():
     if not IS_WINDOWS:
         return False
     if _VIDRIO["ok"] is None:
-        ok = False
+        ok, why = False, "Windows anterior a 10 versión 1803"
         try:
             if sys.getwindowsversion().build >= 17134:
-                ok = True
+                ok, why = True, ""
                 import winreg
                 try:
                     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                                         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k_:
                         ok = int(winreg.QueryValueEx(k_, "EnableTransparency")[0]) != 0
+                        if not ok:
+                            why = "los Efectos de transparencia de Windows están apagados"
                 except OSError:
                     ok = True                         # sin el valor: Windows lo tiene activado por defecto
         except Exception:
-            ok = False
+            ok, why = False, "no se pudo leer la versión de Windows"
         _VIDRIO["ok"] = ok
+        _VIDRIO["why"] = why
     return _VIDRIO["ok"]
 
 
@@ -10313,6 +10319,9 @@ def vidrio_aplicar(win, tema):
     VIDRIO_KEY, así lo que está detrás se ve borroso. True si quedó; si Windows no lo acepta no se toca nada (queda el
     fondo liso) y se anota una sola vez."""
     if not vidrio_disponible():
+        if not _VIDRIO["said"]:
+            _VIDRIO["said"] = True
+            log_event("INFO", "Panel de la bandeja sin efecto vidrio: " + (_VIDRIO.get("why") or "no disponible"))
         return False
     try:
         import ctypes
@@ -10335,6 +10344,9 @@ def vidrio_aplicar(win, tema):
         if not fn(hwnd, ctypes.byref(data)):
             raise OSError("SetWindowCompositionAttribute no lo aceptó")
         win.attributes("-transparentcolor", VIDRIO_KEY[tema])
+        if not _VIDRIO["said"]:
+            _VIDRIO["said"] = True
+            log_event("INFO", "Panel de la bandeja con efecto vidrio (build %d)" % sys.getwindowsversion().build)
         return True
     except Exception:
         if not _VIDRIO["log"]:
@@ -14511,7 +14523,7 @@ def build_ui():
                 if sel:
                     deck.create_image(px(4), y_ + px(9), anchor="nw", tags=("side",), image=deck_img(
                         ("navbar", bw_, bh_, acc_), lambda: photo_rgba(*card_rgba(
-                            bw_, bh_, bw_ / 2.0, 0, acc_, acc_, acc_, bw=0.0))))
+                            bw_, bh_, max(1, bw_ // 2), 0, acc_, acc_, acc_, bw=0.0))))
             deck.create_image(x0_ + px(8) + px(14), y_ + h_ // 2, image=T(icon, 28), tags=("side",))
             if not cmp_:
                 deck.create_text(x0_ + px(8) + px(28) + px(12), y_ + h_ // 2, anchor="w", text=text, font=F_NAV,
@@ -14685,7 +14697,11 @@ def build_ui():
         for c_ in cards:
             if c_ not in vis_c:
                 c_._box = (0, 0, 0, 0)
-                deck.itemconfigure(c_._tag, state="hidden")
+                for i_ in deck.find_withtag(c_._tag):   # escondida: sin imágenes (las viejas se pueden haber borrado
+                    if deck.type(i_) == "image":         # y Tk da error al tocar un dibujo que apunta a una que no está)
+                        deck.itemconfigure(i_, image="", state="hidden")
+                    else:
+                        deck.itemconfigure(i_, state="hidden")
             else:
                 deck.itemconfigure(c_._tag, state="normal")
         if vis_c and pg not in ("inicio",):
@@ -19198,7 +19214,7 @@ def build_ui():
         except Exception:
             pass
         W_ = px(368)
-        glass = vidrio_disponible() and bool(ST.get("vidrio", True))
+        glass = IS_WINDOWS and bool(ST.get("vidrio", True))   # si Windows no puede, queda liso (y se anota por qué)
         tema_ = "dark" if DK else "light"
         cv = tk.Canvas(win, bg=VIDRIO_KEY[tema_] if glass else FC["bg"], highlightthickness=0, bd=0, width=W_ - 2,
                        height=px(400))
