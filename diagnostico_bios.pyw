@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.64.3 Panel con efecto vidrio: los bordes de las tarjetas, botones y letras ya no quedan con un serrucho oscuro (el
+         color transparente es casi igual al tinte del vidrio).
   1.64.2 Panel de la bandeja como en el diseño aprobado: con el efecto vidrio también las tarjetas dejan ver lo de
          atrás (borroso) y se iluminan al pasar el mouse; Refrescar PC en violeta como botón principal; el modo juego
          tiene un interruptor. Sin vidrio (o con la transparencia de Windows apagada) queda como antes.
@@ -496,7 +498,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.64.2"
+VERSION = "1.64.3"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10280,8 +10282,10 @@ def win_no_taskbar(win, owner=None, tool=False):
     except Exception:
         log_event("WARN", "No se pudo sacar una ventana de la barra de tareas", sys.exc_info())
 
-VIDRIO_KEY = {"dark": "#0a0c12", "light": "#eaeef3"}   # color que Windows vuelve transparente (no se usa en otra cosa)
-VIDRIO_TINTE = {"dark": ("#0e1118", 0xB4), "light": ("#f3f5f8", 0xC0)}   # tinte del vidrio y cuánto tapa (0-255)
+# color que Windows vuelve transparente (no se usa en otra cosa). Es casi el mismo tono que el tinte del vidrio: así
+# los bordes suavizados de letras, íconos y tarjetas (que mezclan su color con este) no dejan un serrucho oscuro.
+VIDRIO_KEY = {"dark": "#1b1f2b", "light": "#e9edf3"}
+VIDRIO_TINTE = {"dark": ("#1b1f2b", 0xCC), "light": ("#e9edf3", 0xCC)}   # tinte del vidrio y cuánto tapa (0-255)
 _VIDRIO = {"ok": None, "log": False, "why": "", "said": False}
 
 
