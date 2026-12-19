@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.64.4 Panel de la bandeja: si el aviso de versión nueva aparecía justo mientras el panel se abría, la parte de abajo
+         quedaba cortada (la animación de apertura usaba el alto de antes).
   1.64.3 Panel con efecto vidrio: los bordes de las tarjetas, botones y letras ya no quedan con un serrucho oscuro (el
          color transparente es casi igual al tinte del vidrio).
   1.64.2 Panel de la bandeja como en el diseño aprobado: con el efecto vidrio también las tarjetas dejan ver lo de
@@ -498,7 +500,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.64.3"
+VERSION = "1.64.4"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -19475,7 +19477,8 @@ def build_ui():
 
         def open_step(e):
             win.attributes("-alpha", e)
-            win.geometry("%dx%d+%d+%d" % (W0, H0, x0, y0 + int(slide * (1.0 - e))))
+            W1, H1, x1, y1 = FLY.get("geo") or (W0, H0, x0, y0)   # si algo cambió el alto mientras se abre (aviso de
+            win.geometry("%dx%d+%d+%d" % (W1, H1, x1, y1 + int(slide * (1.0 - e))))   # versión nueva), se respeta
         tween(win, "open", 170, open_step)
         round_corners(win)
         win.lift()
@@ -20368,6 +20371,8 @@ def build_ui():
 
     # ---- actualizaciones (ver update_* más arriba)
     UPD = {"local": (None, None), "online": None, "busy": False, "note": "", "scan": False}
+    root._upd = UPD                     # para las pruebas automáticas
+    root._upd_row = lambda: upd_row_update()
 
     def upd_available():
         """('local', ruta, versión) o ('online', info, versión) con la versión más nueva disponible, o None."""
