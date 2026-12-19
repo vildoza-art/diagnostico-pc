@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.64.2 Panel de la bandeja como en el diseño aprobado: con el efecto vidrio también las tarjetas dejan ver lo de
+         atrás (borroso) y se iluminan al pasar el mouse; Refrescar PC en violeta como botón principal; el modo juego
+         tiene un interruptor. Sin vidrio (o con la transparencia de Windows apagada) queda como antes.
   1.64.1 Arreglo: al volver a la ventana o cambiar su tamaño podía salir "Error en la interfaz" y la página quedaba
          desacomodada (una tarjeta escondida apuntaba a un dibujo ya borrado). La rayita de la sección elegida se
          dibuja bien. El registro anota si el panel usa el efecto vidrio o por qué no.
@@ -493,7 +496,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.64.1"
+VERSION = "1.64.2"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10287,7 +10290,7 @@ def vidrio_disponible():
     'Efectos de transparencia' (Configuración → Personalización → Colores). Si no, el panel queda con fondo liso."""
     if not IS_WINDOWS:
         return False
-    if _VIDRIO["ok"] is None:
+    if True:                      # se lee cada vez que se abre el panel: si se cambia en Windows, vale sin reiniciar
         ok, why = False, "Windows anterior a 10 versión 1803"
         try:
             if sys.getwindowsversion().build >= 17134:
@@ -10303,8 +10306,13 @@ def vidrio_disponible():
                     ok = True                         # sin el valor: Windows lo tiene activado por defecto
         except Exception:
             ok, why = False, "no se pudo leer la versión de Windows"
+        if not ok and _VIDRIO["ok"] is not False:     # se anota solo cuando cambia
+            log_event("INFO", "Panel de la bandeja sin efecto vidrio: " + why)
+        if ok and _VIDRIO["ok"] is False:
+            _VIDRIO["said"] = False                   # se volvió a activar: se anota de nuevo cuando quede puesto
         _VIDRIO["ok"] = ok
         _VIDRIO["why"] = why
+        _VIDRIO["said"] = _VIDRIO["said"] or not ok
     return _VIDRIO["ok"]
 
 
@@ -18819,6 +18827,13 @@ def build_ui():
            "ico": "#1f6fb8", "hero_sq": "#1f6fb8", "hero_ic": "#ffffff", "hero_sub": "#3f5f80", "acc_hover": "#2c63ad"})
     FC["hero"] = mix_color(FC["surf"], FC["acc"], 0.14 if DK else 0.10)
     FC["hero_h"] = mix_color(FC["surf"], FC["acc"], 0.22 if DK else 0.16)
+    FC_BASE = dict(FC)
+    # con el efecto vidrio: el fondo de las tarjetas es el color que Windows vuelve transparente (se ve lo de atrás,
+    # borroso); al pasar el mouse se iluminan en un tono liso. Refrescar PC va en violeta, como botón principal.
+    FC_VIDRIO = ({"surf": VIDRIO_KEY["dark"], "hero": "#5b4fd6", "hero_h": "#6a5ee6", "hero_sub": "#e4e1ff",
+                  "hero_sq": "#ffffff", "hover": "#222c44"} if DK else
+                 {"surf": VIDRIO_KEY["light"], "hero": "#6d5ce8", "hero_h": "#7b6cf0", "hero_sub": "#f1efff",
+                  "hover": "#dfe5ee"})
     FIMG = {}                                     # imágenes del panel (se arman una vez y se reusan)
     FLY_ESTADO = set(LVL_COL.values()) | {"#2ee6c8", "#0f8b8d", "#b26bff", "#7a5af5"}   # colores que dicen un estado
 
@@ -18874,6 +18889,33 @@ def build_ui():
                     out[i + 2] = int(b0 + (ib_ - b0) * a_)
             return photo_rgba(w_, sz, bytes(out))
         return fly_img(("ibox", name, col, box, size, ipt, pad), make)
+
+    def fly_switch(on, busy=False):
+        """Interruptor del modo juego (prendido: violeta a rosa con la perilla a la derecha). Se dibuja una vez."""
+        def make():
+            w_, h_ = px(38), px(22)
+            if on or busy:
+                top, bot = ("#a855f7", "#ec4899") if not busy else (FC["mut"], FC["mut"])
+            else:
+                top = bot = FC["trough"]
+            _w, _h, tr = card_rgba(w_, h_, h_ // 2, 0, top, bot, top, bw=0.0)
+            k_ = h_ - 2 * px(3)
+            _k, _k2, kn = card_rgba(k_, k_, k_ // 2, 0, "#ffffff", "#ffffff", "#ffffff", bw=0.0)
+            out = bytearray(tr)
+            kx = (w_ - px(3) - k_) if on else px(3)
+            ky = px(3)
+            for y in range(k_):
+                for x in range(k_):
+                    i = (y * k_ + x) * 4
+                    a = kn[i + 3] / 255.0
+                    if a <= 0:
+                        continue
+                    j = ((y + ky) * w_ + x + kx) * 4
+                    for c in range(3):
+                        out[j + c] = int(out[j + c] * (1 - a) + kn[i + c] * a)
+                    out[j + 3] = max(out[j + 3], kn[i + 3])
+            return photo_rgba(w_, h_, bytes(out))
+        return fly_img(("switch", bool(on), bool(busy)), make)
 
     def fly_close(_e=None):
         w_ = FLY["win"]
@@ -19214,8 +19256,15 @@ def build_ui():
         except Exception:
             pass
         W_ = px(368)
-        glass = IS_WINDOWS and bool(ST.get("vidrio", True))   # si Windows no puede, queda liso (y se anota por qué)
+        glass = bool(ST.get("vidrio", True)) and vidrio_disponible()     # si Windows no puede, queda liso
         tema_ = "dark" if DK else "light"
+        FC.clear()
+        FC.update(FC_BASE)
+        if glass:
+            FC.update(FC_VIDRIO)
+        if FLY.get("modo") != glass:              # cambió el modo: las imágenes del panel se vuelven a dibujar
+            FIMG.clear()
+            FLY["modo"] = glass
         cv = tk.Canvas(win, bg=VIDRIO_KEY[tema_] if glass else FC["bg"], highlightthickness=0, bd=0, width=W_ - 2,
                        height=px(400))
         cv.pack(fill="both", expand=True, padx=1, pady=1)
@@ -19327,6 +19376,8 @@ def build_ui():
         grow = tk.Frame(cv, bg=FC["surf"], padx=px(6), pady=px(4))
         gic = tk.Label(grow, bg=FC["surf"])
         gic.pack(side="left", anchor="n", padx=(0, px(10)), pady=(px(1), 0))
+        gsw = tk.Label(grow, bg=FC["surf"], image=fly_switch(GM["on"], GM["busy"]))
+        gsw.pack(side="right", padx=(px(8), px(2)))
         gcol = tk.Frame(grow, bg=FC["surf"])
         gcol.pack(side="left", fill="x", expand=True)
         gtop = tk.Frame(gcol, bg=FC["surf"])
@@ -19335,12 +19386,12 @@ def build_ui():
         gti.pack(side="left")
         gpill = tk.Label(gtop, text="", font=(base_font, 8, "bold"), padx=px(7), pady=0)
         gsub = tk.Label(gcol, text="", bg=FC["surf"], fg=FC["mut"], font=(base_font, 8), anchor="w", justify="left",
-                        wraplength=W_ - px(90))
+                        wraplength=W_ - px(140))
         gsub.pack(fill="x")
-        gparts = [grow, gic, gcol, gtop, gti, gsub]
+        gparts = [grow, gic, gcol, gtop, gti, gsub, gsw]
         fly_click(gparts + [gpill], lambda: gm_toggle())
         fly_hover(gparts, FC["surf"], FC["hover"])
-        FLY["gm"] = {"ic": gic, "pill": gpill, "sub": gsub, "title": gti}
+        FLY["gm"] = {"ic": gic, "pill": gpill, "sub": gsub, "title": gti, "sw": gsw}
         sect([grow])
         gm_row_update()
         # fila de la red: ícono, "Red", etiqueta con la calificación, ping a la derecha y el porqué abajo
@@ -19679,8 +19730,8 @@ def build_ui():
 
     def fly_card_img(w, h, kind, col, hover):
         """Fondo redondeado de una tarjeta del panel (la de Refrescar PC lleva borde y brillo celeste)."""
-        mg = px(10) if kind == "hero" else 0
-        key = ("card", w, h, kind, col, hover)
+        mg = px(10) if kind == "hero" and not FLY.get("glass") else 0   # con vidrio, sin brillo de afuera
+        key = ("card", w, h, kind, col, hover, mg)
 
         def make():
             if kind == "hero":
@@ -20579,6 +20630,8 @@ def build_ui():
         try:
             if not G_["sub"].winfo_exists():
                 return
+            if G_.get("sw") is not None:
+                G_["sw"].configure(image=fly_switch(GM["on"], GM["busy"]))
             if GM["busy"]:
                 G_["ic"].configure(image=fly_ibox("rocket", FC["acc"], size=28, ipt=16))
                 G_["pill"].configure(text="…", bg=PILL["run"][0], fg=PILL["run"][1])
@@ -20586,8 +20639,7 @@ def build_ui():
                 G_["sub"].configure(text="Apagando…" if GM["on"] else "Prendiendo…", fg=FC["mut"])
             elif GM["on"]:
                 G_["ic"].configure(image=fly_ibox("rocket", LVL_COL["ok"], size=28, ipt=16))
-                G_["pill"].configure(text="Activado", bg=PILL["ok"][0], fg=PILL["ok"][1])
-                G_["pill"].pack(side="left", padx=(px(7), 0), after=G_["title"])
+                G_["pill"].pack_forget()                # el interruptor ya dice que está prendido
                 names = [lbl for n, lbl in GM_SERVICES if n in (GM["state"] or {}).get("services", [])]
                 G_["sub"].configure(text=("Pausado: %s · " % ", ".join(names) if names else "") +
                                     ("se apaga al terminar la medición" if GM["auto"] else "tocá para apagar"),
@@ -20595,8 +20647,7 @@ def build_ui():
             else:
                 G_["ic"].configure(image=fly_ibox("rocket", "#b26bff" if DK else "#7a5af5", size=28, ipt=16))
                 G_["pill"].pack_forget()
-                G_["sub"].configure(text="Pausa actualizaciones y búsqueda, y libera RAM · tocá para prender",
-                                    fg=FC["mut"])
+                G_["sub"].configure(text="Pausa actualizaciones y búsqueda, y libera RAM", fg=FC["mut"])
         except Exception:
             log_event("WARN", "No se pudo actualizar la fila del modo juego", sys.exc_info())
         fly_relayout()
