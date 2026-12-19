@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.64.5 Panel con efecto vidrio: los botones son sólidos con relieve (un borde más oscuro abajo) y sin el contorno
+         que se notaba en las esquinas sobre fondos claros; el vidrio se ve alrededor y entre los botones.
   1.64.4 Panel de la bandeja: si el aviso de versión nueva aparecía justo mientras el panel se abría, la parte de abajo
          quedaba cortada (la animación de apertura usaba el alto de antes).
   1.64.3 Panel con efecto vidrio: los bordes de las tarjetas, botones y letras ya no quedan con un serrucho oscuro (el
@@ -500,7 +502,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.64.4"
+VERSION = "1.64.5"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -9753,7 +9755,7 @@ def tile_grad(color):
     return mix_color(color, "#ffffff", 0.18), mix_color(color, "#000000", 0.22)
 
 
-def tile_png(name, size, grad=None, pad=0, canvas=0, glyph=0.58):
+def tile_png(name, size, grad=None, pad=0, canvas=0, glyph=0.58, hard=False):
     """PNG (bytes) del ícono con degradado: cuadradito redondeado del tamaño justo (size px) con el dibujo en
     blanco, un brillo suave arriba y el borde de arriba apenas más claro. Se dibuja una vez y queda en caché.
     grad: (color de arriba a la izquierda, color de abajo a la derecha); sin grad, el de ICONOS. canvas = lado del
@@ -9762,7 +9764,7 @@ def tile_png(name, size, grad=None, pad=0, canvas=0, glyph=0.58):
     grad = grad or ICONOS.get(name)
     if not grad or size < 8 or name in _TILE["fail"]:
         return None
-    key = (name, size, grad, pad, canvas, glyph)
+    key = (name, size, grad, pad, canvas, glyph, hard)
     if key in _TILE["png"]:
         return _TILE["png"][key]
     try:
@@ -9801,7 +9803,7 @@ def tile_png(name, size, grad=None, pad=0, canvas=0, glyph=0.58):
                         col = [v * (1.0 - sh) for v in col]
                 i = ((y + oy) * W + x + ox) * 4
                 out[i:i + 4] = bytes((int(col[0]), int(col[1]), int(col[2]), int(cov * 255 + 0.5)))
-        _TILE["png"][key] = _png_rgba(W, H, bytes(out))
+        _TILE["png"][key] = _png_rgba(W, H, alpha_duro(out) if hard else bytes(out))
         return _TILE["png"][key]
     except Exception:
         _TILE["fail"].add(name)
@@ -10320,6 +10322,17 @@ def vidrio_disponible():
         _VIDRIO["why"] = why
         _VIDRIO["said"] = _VIDRIO["said"] or not ok
     return _VIDRIO["ok"]
+
+
+_ALPHA_DURO = bytes(255 if i >= 128 else 0 for i in range(256))
+
+
+def alpha_duro(rgba):
+    """Cada píxel queda opaco o transparente del todo (sin bordes suavizados). Con el efecto vidrio un borde suave se
+    mezcla con el color transparente y se ve como un serrucho oscuro sobre fondos claros. Lógica pura."""
+    b_ = bytearray(rgba)
+    b_[3::4] = bytes(b_[3::4]).translate(_ALPHA_DURO)
+    return bytes(b_)
 
 
 def vidrio_abgr(color, alpha):
@@ -18834,13 +18847,17 @@ def build_ui():
     FC["hero"] = mix_color(FC["surf"], FC["acc"], 0.14 if DK else 0.10)
     FC["hero_h"] = mix_color(FC["surf"], FC["acc"], 0.22 if DK else 0.16)
     FC_BASE = dict(FC)
-    # con el efecto vidrio: el fondo de las tarjetas es el color que Windows vuelve transparente (se ve lo de atrás,
-    # borroso); al pasar el mouse se iluminan en un tono liso. Refrescar PC va en violeta, como botón principal.
-    FC_VIDRIO = ({"surf": VIDRIO_KEY["dark"], "hero": "#5b4fd6", "hero_h": "#6a5ee6", "hero_sub": "#e4e1ff",
-                  "hero_sq": "#ffffff", "hover": "#222c44"} if DK else
-                 {"surf": VIDRIO_KEY["light"], "hero": "#6d5ce8", "hero_h": "#7b6cf0", "hero_sub": "#f1efff",
-                  "hover": "#dfe5ee"})
+    # con el efecto vidrio: lo de atrás (borroso) se ve alrededor y entre los botones; cada botón es sólido, con un
+    # labio más oscuro abajo (relieve) y esquinas sin suavizar. Refrescar PC va en violeta, como botón principal.
+    FC_VIDRIO = ({"surf": "#262b3a", "hero": "#5b4fd6", "hero_h": "#6a5ee6", "hero_sub": "#e4e1ff",
+                  "hero_sq": "#ffffff", "hover": "#30374b"} if DK else
+                 {"surf": "#f6f8fb", "hero": "#6d5ce8", "hero_h": "#7b6cf0", "hero_sub": "#f1efff",
+                  "hover": "#e7ebf1"})
     FIMG = {}                                     # imágenes del panel (se arman una vez y se reusan)
+
+    def fphoto(w, h, rgba, zoom=1):
+        """Imagen del panel; con el efecto vidrio, sin bordes suavizados (ver alpha_duro)."""
+        return photo_rgba(w, h, alpha_duro(rgba) if FLY.get("glass") else rgba, zoom=zoom)
     FLY_ESTADO = set(LVL_COL.values()) | {"#2ee6c8", "#0f8b8d", "#b26bff", "#7a5af5"}   # colores que dicen un estado
 
     def fly_img(key, make):
@@ -18868,9 +18885,9 @@ def build_ui():
                 grad = tile_grad(col)                 # el color dice cómo está (bien, aviso, midiendo...)
             else:
                 grad = None                           # el degradado propio de ese uso
-            png_ = tile_png(name, px(size), grad, px(pad))
+            png_ = tile_png(name, px(size), grad, px(pad), hard=bool(FLY.get("glass")))
             if png_:
-                return fly_img(("tile", name, size, pad, grad), lambda: tk.PhotoImage(
+                return fly_img(("tile", name, size, pad, grad, bool(FLY.get("glass"))), lambda: tk.PhotoImage(
                     data=base64.b64encode(png_).decode("ascii")))
         def make():
             sz = px(size)
@@ -18893,7 +18910,7 @@ def build_ui():
                     out[i] = int(r0 + (ir - r0) * a_)
                     out[i + 1] = int(g0 + (ig - g0) * a_)
                     out[i + 2] = int(b0 + (ib_ - b0) * a_)
-            return photo_rgba(w_, sz, bytes(out))
+            return fphoto(w_, sz, bytes(out))
         return fly_img(("ibox", name, col, box, size, ipt, pad), make)
 
     def fly_switch(on, busy=False):
@@ -18920,7 +18937,7 @@ def build_ui():
                     for c in range(3):
                         out[j + c] = int(out[j + c] * (1 - a) + kn[i + c] * a)
                     out[j + 3] = max(out[j + 3], kn[i + 3])
-            return photo_rgba(w_, h_, bytes(out))
+            return fphoto(w_, h_, bytes(out))
         return fly_img(("switch", bool(on), bool(busy)), make)
 
     def fly_close(_e=None):
@@ -19741,14 +19758,31 @@ def build_ui():
         key = ("card", w, h, kind, col, hover, mg)
 
         def make():
+            if FLY.get("glass"):
+                # botón sólido con un labio más oscuro abajo (se ve en relieve) y esquinas sin suavizar
+                r_, lh = px(12), max(2, px(3))
+                if kind == "hero":
+                    face = FC["hero_h"] if hover else FC["hero"]
+                else:
+                    face = FC["hover"] if hover else FC["surf"]
+                ledge = mix_color(face, "#000000", 0.50)
+                _w, _h, base = card_rgba(w, h, r_, 0, ledge, ledge, ledge, bw=0.0)
+                _w, _h, top = card_rgba(w, h - lh, r_, 0, face, face, face, line=col if kind != "hero" else None,
+                                        line_h=max(2, px(2)) if (col and kind != "hero") else 0, bw=0.0)
+                out = bytearray(base)
+                n_ = w * (h - lh) * 4
+                for i in range(3, n_, 4):
+                    if top[i] >= 128:
+                        out[i - 3:i + 1] = top[i - 3:i + 1]
+                return fphoto(w, h, bytes(out))
             if kind == "hero":
                 face = FC["hero_h"] if hover else FC["hero"]
-                return photo_rgba(*card_rgba(w, h, px(12), mg, face, face, FC["acc"], glow=FC["acc"],
+                return fphoto(*card_rgba(w, h, px(12), mg, face, face, FC["acc"], glow=FC["acc"],
                                              glow_a=((0.55 if hover else 0.38) if DK else (0.30 if hover else 0.20)),
                                              face_a=1.0, bw=max(1.0, px(1.2))))
             face = FC["hover"] if hover else FC["surf"]
             border = mix_color(FC["line"], col or FC["fg"], 0.40) if hover else FC["line"]
-            return photo_rgba(*card_rgba(w, h, px(12), 0, face, face, border, line=col,
+            return fphoto(*card_rgba(w, h, px(12), 0, face, face, border, line=col,
                                          line_h=max(2, px(2)) if col else 0, face_a=1.0, bw=max(1.0, px(1.0))))
         FLY.setdefault("live", set()).add(key)
         return fly_img(key, make), mg
@@ -19771,8 +19805,8 @@ def build_ui():
         mr = px(12) if kind == "hero" else px(8)
         hc = mix_color(face, mz["col"], 0.30 if DK else 0.18)
         rc = mix_color(face, FC["fg"], 0.07 if DK else 0.05)
-        on_im = fly_img(("zbox", bs, hc), lambda: photo_rgba(*card_rgba(bs, bs, px(8), 0, hc, hc, hc, bw=0.0)))
-        off_im = fly_img(("zbox", bs, rc), lambda: photo_rgba(*card_rgba(bs, bs, px(8), 0, rc, rc, rc, bw=0.0)))
+        on_im = fly_img(("zbox", bs, hc), lambda: fphoto(*card_rgba(bs, bs, px(8), 0, hc, hc, hc, bw=0.0)))
+        off_im = fly_img(("zbox", bs, rc), lambda: fphoto(*card_rgba(bs, bs, px(8), 0, rc, rc, rc, bw=0.0)))
         mz["im"] = (off_im, on_im)
         if "hl" not in z:
             z["hl"] = cv.create_image(0, 0, anchor="nw")
@@ -19834,7 +19868,7 @@ def build_ui():
 
     def fly_glow(rx, ry, col, a_):
         z = 8
-        return fly_img(("glow", rx, ry, col, a_), lambda: photo_rgba(*deck_bg_rgba(
+        return fly_img(("glow", rx, ry, col, a_), lambda: fphoto(*deck_bg_rgba(
             max(4, 2 * rx // z), max(4, 2 * ry // z), [(0.5, 0.5, 0.5, 0.5, col, a_)], 1, (0, 0, 0, 0)), zoom=z))
 
     def fly_layout():
@@ -19868,7 +19902,7 @@ def build_ui():
             it["sub"] = cv.create_text(tx_ + px(1), px(33), anchor="nw", text="PC · JUEGOS", fill=FC["acc"],
                                        font=(base_font, 7, "bold"))
             xs = px(28)
-            xb = lambda hv: fly_img(("xbtn", xs, hv), lambda: photo_rgba(*card_rgba(
+            xb = lambda hv: fly_img(("xbtn", xs, hv), lambda: fphoto(*card_rgba(
                 xs, xs, px(8), 0, FC["hover"] if hv else FC["surf"], FC["hover"] if hv else FC["surf"],
                 mix_color(FC["line"], FC["fg"], 0.3) if hv else FC["line"], face_a=1.0, bw=max(1.0, px(1.0)))))
             it["xb"] = cv.create_image(W - m - xs, px(12), anchor="nw", image=xb(False), tags=("xbtn",))
@@ -19932,7 +19966,7 @@ def build_ui():
             fm_ = tkfont_.Font(root=root, family=base_font, size=8, weight="bold")
             for j_, (t_, fn_, ic_) in enumerate(FLY["foot"]):
                 pw = px(12) + px(14) + px(6) + fm_.measure(t_) + px(12)
-                pim = lambda hv, pw=pw: fly_img(("pill", pw, ph, hv), lambda: photo_rgba(*card_rgba(
+                pim = lambda hv, pw=pw: fly_img(("pill", pw, ph, hv), lambda: fphoto(*card_rgba(
                     pw, ph, ph // 2, 0, FC["hover"] if hv else FC["surf"], FC["hover"] if hv else FC["surf"],
                     mix_color(FC["line"], FC["fg"], 0.3) if hv else FC["line"], face_a=1.0, bw=max(1.0, px(1.0)))))
                 tg = "f%d" % j_

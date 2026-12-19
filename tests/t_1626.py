@@ -32,3 +32,9 @@ assert d.icon_png("rocket", 24, "#ffffff")[:4] == b"\x89PNG"
 assert d.vidrio_abgr("#0e1118", 0xB4) == 0xB418110E
 assert d.vidrio_disponible() is False
 print("OK t_1626")
+# 1.64.5: con vidrio, bordes sin suavizar (opaco o transparente del todo)
+r = d.alpha_duro(bytes([1, 2, 3, 127, 4, 5, 6, 128, 7, 8, 9, 0]))
+assert r == bytes([1, 2, 3, 0, 4, 5, 6, 255, 7, 8, 9, 0])
+imh = Image.open(io.BytesIO(d.tile_png("wifi", 30, hard=True))).convert("RGBA")
+assert set(p[3] for p in imh.getdata()) <= {0, 255}
+print("OK t_1626 (vidrio)")

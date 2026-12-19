@@ -24,6 +24,8 @@ def b():
     R["cv_key"] = cv.cget("bg") == d.VIDRIO_KEY["dark"]
     frames = [w for w in walk(p) if w.winfo_class() in ("Frame", "Label")]
     R["key_frames"] = sum(1 for w in frames if str(w.cget("bg")) == d.VIDRIO_KEY["dark"])
+    imgs = [cv.itemcget(i, "image") for i in cv.find_withtag("card")]
+    R["cards"] = len(imgs)
     R["glows"] = len(cv.find_withtag("glow"))
     R["switch"] = any(w.winfo_class() == "Label" and str(w.cget("image")).startswith("pyimage") and w.winfo_reqwidth() >= 30
                       and w.winfo_reqheight() < 40 for w in walk(p))
@@ -39,7 +41,7 @@ def e():
     R["liso_frames"] = sum(1 for w in walk(p) if w.winfo_class() in ("Frame", "Label") and str(w.cget("bg")) == d.VIDRIO_KEY["dark"])
     R["liso_glows"] = len(cv.find_withtag("glow"))
     print(R, "errores", len(ERR))
-    assert R["cv_key"] and R["key_frames"] > 10 and R["glows"] == 0 and R["switch"]
+    assert R["cv_key"] and R["key_frames"] == 0 and R["glows"] == 0 and R["switch"] and R["cards"] >= 6
     assert R["liso_bg"] and R["liso_frames"] == 0 and R["liso_glows"] == 3 and not ERR
     print("OK ui_1642"); os._exit(0)
 root.after(15000, lambda: (print("timeout", R), os._exit(1)))
