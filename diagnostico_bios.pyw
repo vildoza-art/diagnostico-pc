@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.2 El logo del panel de la bandeja se ve nítido (antes se agrandaba el ícono chico). Si el programa se llega a
+         cerrar de golpe, la próxima vez queda anotado en error_log.txt qué estaba haciendo.
   1.66.1 Ícono nuevo (velocímetro celeste y verde, estilo Steam) en la ventana, la barra de tareas, la bandeja, el
          panel, los accesos directos (se rehace icono.ico solo) y el instalador.
   1.66.0 Tema oscuro con los colores de Steam en la ventana grande y en el panel de la bandeja: azul acero, celeste
@@ -514,7 +516,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.1"
+VERSION = "1.66.2"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -1318,8 +1320,33 @@ def install_global_handlers():
         threading.excepthook = _thread_excepthook
 
 
+NATIVO = {"f": None}
+
+
+def fallo_nativo_vigilar():
+    """Si el programa se cae de golpe (un fallo dentro de Windows, Tk o Qt, que no pasa por Python), lo que estaba
+    haciendo cada hilo queda en un archivo aparte; al abrir la próxima vez se pasa a error_log.txt y se borra. Si
+    se cerró normalmente, el archivo queda vacío y se borra. No escribe nada mientras todo anda bien."""
+    if not LOG_PATH:
+        return
+    ruta = os.path.join(os.path.dirname(LOG_PATH), "temporales", "fallo_nativo.txt")
+    try:
+        if os.path.isfile(ruta) and os.path.getsize(ruta) > 0:
+            with open(ruta, "r", encoding="utf-8", errors="replace") as f:
+                txt = f.read()[-6000:]
+            log_event("ERROR", "La vez anterior el programa se cerró de golpe (fallo fuera de Python)",
+                      context=txt.strip())
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        import faulthandler
+        NATIVO["f"] = open(ruta, "w", encoding="utf-8")
+        faulthandler.enable(file=NATIVO["f"], all_threads=True)
+    except Exception:
+        pass
+
+
 _init_log_path()
 install_global_handlers()
+fallo_nativo_vigilar()
 
 # ----------------------------------------------------------------------------------------------
 # UTILIDADES DE SISTEMA
@@ -10899,8 +10926,8 @@ def qt_panel_clase():
             alto0 = s.sizeHint().height()
             s.dpr = s.devicePixelRatioF() or 1.0
             if s.logo.pixmap() is None or s.logo.pixmap().isNull():
-                ico = os.path.join(APP_DIR, "icono.ico")
-                lg = QPixmap(ico) if os.path.isfile(ico) else QPixmap()
+                lg = QPixmap()                       # el logo grande del programa achicado (nítido, no el .ico)
+                lg.loadFromData(base64.b64decode("".join(APP_ICON_96)))
                 if not lg.isNull():
                     lg = lg.scaled(int(34 * s.dpr), int(34 * s.dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
                     lg.setDevicePixelRatio(s.dpr)
