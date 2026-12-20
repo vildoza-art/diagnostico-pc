@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.5 Al actualizar con la ventana maximizada, el programa se reabría escondido en la bandeja (parecía que se
+         cerraba). Ahora vuelve a abrirse a la vista; solo se reabre escondido si ya estaba en la bandeja.
   1.66.4 Las tarjetas con botón a la derecha (Abrir, Empezar…) solo hacen la acción al apretar el botón; el borde
          se sigue iluminando al pasar el mouse, y el botón se aclara, brilla y se hunde al apretarlo.
   1.66.3 Si el programa se iba a cerrar solo (sin tocar Salir), ahora sigue andando y lo anota; cada cierre normal
@@ -520,7 +522,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.4"
+VERSION = "1.66.5"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -21847,7 +21849,7 @@ def build_ui():
             upd_refresh_ui()
             return
         say("Versión %s instalada. Reiniciando el programa…" % ver)
-        hidden = root.state() != "normal"
+        hidden = ventana_en_bandeja()   # maximizada o minimizada NO es "escondida": vuelve a abrirse a la vista
         try:
             save_settings(current_settings())
             relaunch_after_update(hidden)
@@ -21856,6 +21858,14 @@ def build_ui():
             say("Quedó instalada la versión %s: cerrá y abrí el programa para usarla." % ver)
             return
         close()
+
+    def ventana_en_bandeja():
+        """True solo si la ventana está escondida en la bandeja (no si está maximizada o minimizada)."""
+        try:
+            return root.state() == "withdrawn"
+        except Exception:
+            return False
+    root._ventana_en_bandeja = ventana_en_bandeja
 
     def upd_from_file():
         from tkinter import filedialog, messagebox
