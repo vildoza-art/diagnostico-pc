@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.8 Panel de la bandeja: las acciones (versión, RAM, disco, etc.) ya no corren en medio del manejo de eventos
+         de Qt sino justo después, desde el bucle de la ventana; un doble clic en la versión cuenta como uno solo.
   1.66.7 Durante 15 s después de tocar la versión, el programa deja escrito qué está haciendo (temporales\rastro.txt);
          si se cae en ese momento, al abrir de nuevo se pasa a error_log.txt. Si no pasa nada, el archivo se borra.
   1.66.6 Al abrir, si Windows anotó que el programa se cayó (registro de eventos), se pasa a error_log.txt con el
@@ -526,7 +528,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.7"
+VERSION = "1.66.8"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10626,6 +10628,9 @@ def qt_panel_clase():
         def mouseReleaseEvent(s, e):
             if s.accion and e.button() == Qt.LeftButton and s.rect().contains(e.position().toPoint()):
                 s.accion()
+
+        def mouseDoubleClickEvent(s, e):
+            e.accept()                                   # el doble clic no se pasa al panel (el 2.º clic suelta igual)
 
         def paintEvent(s, e):
             p = QPainter(s)
@@ -21748,6 +21753,31 @@ def build_ui():
                "last": lambda: QF.get("last_dir") and qf_do(lambda d_=QF["last_dir"]: open_report(d_)),
                "abrir": lambda: qf_do(restore_window), "salir": qf_salir, "ver": lambda: upd_corner_click()}
 
+    QF_PEND = []
+
+    def qf_diferir(nombre, fn):
+        """Las acciones del panel no corren dentro del manejo de eventos de Qt (ahí Qt también reparte los mensajes
+        de las ventanas de Tk): se anotan y corren apenas Qt termina, desde el bucle de Tk."""
+        def h(*a):
+            ahora = time.time()
+            if nombre == "ver" and ahora - QF.get("ver_t", 0) < 1.5:     # doble clic o clic repetido: uno solo
+                rastro_paso("Qt: clic repetido en la versión (ignorado)")
+                return
+            QF["ver_t"] = ahora if nombre == "ver" else QF.get("ver_t", 0)
+            rastro_paso("Qt: acción " + nombre)
+            QF_PEND.append((nombre, fn, a))
+        return h
+
+    def qf_pend_correr():
+        while QF_PEND:
+            nombre, fn, a = QF_PEND.pop(0)
+            try:
+                fn(*a)
+            except Exception:
+                log_event("ERROR", "Panel Qt: falló la acción %s" % nombre, sys.exc_info())
+
+    QF_ACTS_DIF = {k_: qf_diferir(k_, f_) for k_, f_ in QF_ACTS.items()}
+
     def qf_pump():
         """Mientras el panel Qt está abierto, Tk le da paso a Qt cada 8 ms (animaciones a 60 cuadros). Cerrado, no
         corre nada."""
@@ -21763,6 +21793,7 @@ def build_ui():
                 rastro_paso("Qt terminó")
         except Exception:
             log_event("WARN", "Panel Qt: error al procesar eventos", sys.exc_info())
+        qf_pend_correr()
         if QF["w"] is not None or time.time() < QF.get("pump_hasta", 0):
             QF["pump"] = root.after(8, qf_pump)
 
@@ -21800,7 +21831,7 @@ def build_ui():
                 QF["uptime"] = (t_up, LVL_COL["warn"] if warn_ else "#ffffff")
             else:
                 QF["uptime"] = None
-            api_ = {"model": qf_model, "acts": QF_ACTS, "cerrado": qf_cerrado,
+            api_ = {"model": qf_model, "acts": QF_ACTS_DIF, "cerrado": qf_cerrado,
                     "vidrio": False, "retener": lambda: MM.get("win") is not None}
             w_ = Panel(api_)
             QF["w"] = w_
