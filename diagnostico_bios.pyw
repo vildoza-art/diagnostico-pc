@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.6 Reportar un problema, Refrescar PC y la guía del celular con el estilo nuevo: barra propia (sin la de
+         Windows), títulos en mayúsculas como Steam y el botón principal en color (Mandar por mail y Activar en azul,
+         Refrescar en verde).
   1.68.5 Estirar la ventana para arriba o para abajo es más fluido: el fondo de la barra de la izquierda ya no se
          dibuja como imagen nueva en cada píxel (se estira un rectángulo) y no se redibuja todo el menú mientras
          cambia solo el alto (el trabajo del programa al estirar bajó de ~0,5 s a ~0,02 s en la prueba).
@@ -588,7 +591,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.5"
+VERSION = "1.68.6"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -17315,23 +17318,25 @@ def build_ui():
         win.transient(root)
         PRB["win"] = win
         WRAP = px(640)
-        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(14))
+        barra_ = barra_ventana(win, "Reportar un problema", "bug", lambda: close_(), minimizar=False)
+        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(6 if barra_ else 14))
         fr.pack(fill="both", expand=True)
-        tk.Label(fr, text="Reportar un problema", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
-                 image=I("bug", 22, gap=10), compound="left").pack(fill="x")
+        if barra_ is None:
+            tk.Label(fr, text="Reportar un problema", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
+                     image=I("bug", 22, gap=10), compound="left").pack(fill="x")
         tk.Label(fr, text="Contá qué pasó. Abajo ves exactamente lo que se manda: no lleva tu nombre de usuario, el "
                           "nombre de tu PC, direcciones IP ni mails. No se envía nada hasta que vos lo mandes.",
                  bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w", wraplength=WRAP).pack(
             fill="x", pady=(px(2), px(10)))
-        tk.Label(fr, text="¿Qué pasó? ¿Qué estabas haciendo?", bg=PBG, fg=PFG, font=(base_font, 10, "bold"),
-                 anchor="w").pack(fill="x")
+        tk.Label(fr, text="¿QUÉ PASÓ? ¿QUÉ ESTABAS HACIENDO?", bg=PBG, fg="#9fb3c8" if DK else PFG,
+                 font=(base_font, 9, "bold"), anchor="w").pack(fill="x")
         tcol = dict(bg=DARK["text_bg"], fg=DARK["text_fg"], insertbackground=DARK["fg"], selectbackground="#24476b",
                     highlightthickness=1, highlightbackground=DARK["trough"], highlightcolor=DARK["border"],
                     relief="flat") if DK else dict(relief="solid", bd=1)
         ent = tk.Text(fr, height=4, wrap="word", font=(base_font, 10), **tcol)
         ent.pack(fill="x", pady=(px(3), 0))
-        tk.Label(fr, text="Lo que se va a enviar:", bg=PBG, fg=PFG, font=(base_font, 10, "bold"), anchor="w").pack(
-            fill="x")
+        tk.Label(fr, text="LO QUE SE VA A ENVIAR", bg=PBG, fg="#9fb3c8" if DK else PFG, font=(base_font, 9, "bold"),
+                 anchor="w").pack(fill="x")
         pf = tk.Frame(fr, bg=PBG)
         pf.pack(fill="both", expand=True, pady=(px(3), px(8)))
         prev = tk.Text(pf, height=13, width=72, wrap="word", font=("Consolas" if IS_WINDOWS else "TkFixedFont", 9),
@@ -17469,7 +17474,7 @@ def build_ui():
         ttk.Button(bts, text="Abrir en GitHub", command=github_, image=I("bug", 16, gap=6), compound="left").pack(
             side="right", padx=(0, px(8)))
         mail_btn = ttk.Button(bts, text="Mandar por mail  ▾", command=mail_, image=I("mail", 16, gap=6),
-                              compound="left")
+                              compound="left", style="Steam.TButton" if DK else "TButton")
         mail_btn.pack(side="right", padx=(0, px(8)))
         win.protocol("WM_DELETE_WINDOW", close_)
         win.bind("<Escape>", lambda e: close_())
@@ -19310,11 +19315,14 @@ def build_ui():
         win.resizable(False, False)
         PGUIA["win"] = win
         WRAP = px(520)
-        fr = tk.Frame(win, bg=PBG, padx=px(18), pady=px(16))
+        barra_ = barra_ventana(win, "Ver la PC en el celular, la tablet o la TV", "device-mobile",
+                               lambda: guia_cerrar(), minimizar=False)
+        fr = tk.Frame(win, bg=PBG, padx=px(18), pady=px(6 if barra_ else 16))
         fr.pack(fill="both", expand=True)
-        tk.Label(fr, text="Ver la PC en el celular, la tablet o la TV", bg=PBG, fg=PFG,
-                 font=(base_font, 14, "bold"), anchor="w", image=I("device-mobile", 22, gap=10),
-                 compound="left").pack(fill="x")
+        if barra_ is None:
+            tk.Label(fr, text="Ver la PC en el celular, la tablet o la TV", bg=PBG, fg=PFG,
+                     font=(base_font, 14, "bold"), anchor="w", image=I("device-mobile", 22, gap=10),
+                     compound="left").pack(fill="x")
         tk.Label(fr, text="Una página con temperaturas, uso de CPU y GPU, VRAM y los FPS de tus juegos, en vivo. "
                           "Anda en cualquier aparato con navegador conectado al mismo wifi o router de tu casa. "
                           "No hay que instalar nada en el celular.", bg=PBG, fg=PMUT, font=(base_font, 9),
@@ -19324,7 +19332,7 @@ def build_ui():
         st_l = tk.Label(est, text="", bg=PSURF, fg=PFG, font=(base_font, 10, "bold"), anchor="w", justify="left",
                         wraplength=WRAP - px(140))
         st_l.pack(side="left", fill="x", expand=True)
-        b_on = ttk.Button(est, text="", command=lambda: guia_toggle())
+        b_on = ttk.Button(est, text="", command=lambda: guia_toggle(), style="Steam.TButton" if DK else "TButton")
         b_on.pack(side="right")
         mid = tk.Frame(fr, bg=PBG)
         mid.pack(fill="x", pady=(px(12), 0))
@@ -19386,8 +19394,12 @@ def build_ui():
                 if d_ != PGUIA["dir"]:
                     PGUIA["dir"] = d_
                     PGUIA["qr"] = qr_photo(d_, max(3, px(5))) if d_ else None
-                    qr_l.configure(image=PGUIA["qr"] or "", width=0 if PGUIA["qr"] else px(150),
-                                   height=0 if PGUIA["qr"] else px(150), bg=PBG if PGUIA["qr"] else PSURF)
+                    if PGUIA["qr"]:
+                        qr_l.configure(image=PGUIA["qr"])
+                        qr_l.pack(side="left", padx=(0, px(16)), before=der)
+                    else:                                    # apagado: sin el lugar del QR
+                        qr_l.configure(image="")
+                        qr_l.pack_forget()
                     dir_l.configure(text=d_ or ("—" if on_ else "(activalo primero)"))
                 nota.configure(text=panel_st_var.get() if on_ else "")
             except Exception:
@@ -19409,6 +19421,7 @@ def build_ui():
         win.protocol("WM_DELETE_WINDOW", guia_cerrar)
         win.bind("<Escape>", lambda e: guia_cerrar())
         root._guia_cerrar = guia_cerrar
+        PGUIA["dir"] = 0                          # (distinto de None: la primera vez se pone el texto y el lugar del QR)
         guia_tick()
         win.update_idletasks()
         W_, H_ = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -19444,11 +19457,13 @@ def build_ui():
         except Exception:
             pass
         RF["win"] = win
-        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(14))
+        barra_ = barra_ventana(win, "Refrescar PC", "refresh", rf_close, minimizar=False)
+        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(6 if barra_ else 14))
         fr.pack(fill="both", expand=True)
         WRAP = px(470)
-        tk.Label(fr, text="Refrescar PC", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
-                 image=I("refresh", 22, gap=10), compound="left").pack(fill="x")
+        if barra_ is None:
+            tk.Label(fr, text="Refrescar PC", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
+                     image=I("refresh", 22, gap=10), compound="left").pack(fill="x")
         tk.Label(fr, text=REFRESH_NOTE, bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w",
                  wraplength=WRAP).pack(fill="x", pady=(px(2), px(8)))
         adm_ = is_admin()
@@ -19479,7 +19494,8 @@ def build_ui():
         bts.pack(fill="x")
         b_close = ttk.Button(bts, text="Cerrar", command=rf_close)
         b_close.pack(side="right")
-        b_go = ttk.Button(bts, text="Refrescar", command=rf_start, image=I("refresh", 16, gap=6), compound="left")
+        b_go = ttk.Button(bts, text="Refrescar", command=rf_start, image=I("refresh", 16, gap=6), compound="left",
+                          style="Verde.TButton" if DK else "TButton")
         b_go.pack(side="right", padx=(0, px(8)))
         RF["w"] = {"st": st, "pb": pb, "go": b_go, "close": b_close}
         win.protocol("WM_DELETE_WINDOW", rf_close)
