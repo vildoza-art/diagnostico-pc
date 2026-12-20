@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.2 Al actualizar desde el panel de la bandeja, la versión nueva vuelve a abrir el panel (antes parecía que se
+         cerraba). La barra propia no se ponía si la ventana ya estaba a la vista al terminar de armarse; ahora se pone igual y
+         se anota en error_log.txt si quedó puesta. Al cerrar o actualizar, el rastro de la versión se borra (no
+         aparece como "se cerró de golpe"), y las caídas de Windows ya anotadas no se vuelven a anotar.
   1.67.1 Ventana grande sin la barra de título de Windows (como Steam): barra propia del color del menú, con
          minimizar / maximizar / cerrar; se arrastra desde ella (con el acomodo al borde de la pantalla), doble clic
          maximiza y se agranda desde los bordes. Opciones → "Barra de título de Windows" vuelve a la de siempre.
@@ -538,7 +542,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.1"
+VERSION = "1.67.2"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -1500,7 +1504,8 @@ def caidas_windows_revisar():
     Corre una vez en un hilo aparte (una consulta corta al registro de eventos)."""
     if not (IS_WINDOWS and LOG_PATH):
         return
-    marca = os.path.join(os.path.dirname(LOG_PATH), "temporales", "caidas_revisado.txt")
+    # fuera de 'temporales' (esa carpeta se vacía al cerrar y se volvían a anotar las mismas caídas)
+    marca = os.path.join(os.path.dirname(LOG_PATH), "caidas_revisado.txt")
 
     def work():
         try:
@@ -14819,8 +14824,29 @@ def build_ui():
         if marco_propio_instalar(root) or os.environ.get("DIAGPC_BARRA_PRUEBA"):
             barra.grid(row=0, column=0, sticky="ew")
             barra_dibujar()
+            if IS_WINDOWS and MARCO["ok"]:
+                root.after(1500, barra_revisar)
         else:
             BARRA["on"] = False
+
+    def barra_revisar(vuelta=0):
+        """Al rato se mira si Windows (o Tk) volvió a poner su barra; si pasó, se saca de nuevo (una vez) y se anota."""
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+            st_ = u32.GetWindowLongPtrW(MARCO["hwnd"], -16)
+            tiene = bool(st_ & 0x00C00000)
+            log_event("INFO" if not tiene else "WARN", "Barra propia: %s" % (
+                "puesta (sin la barra de Windows)" if not tiene else "Windows volvió a poner su barra"),
+                context="estilo 0x%08x, borde %d px, ventana %s" % (st_ & 0xFFFFFFFF, MARCO["b"], root.state()))
+            if tiene and vuelta == 0:
+                u32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+                u32.SetWindowLongPtrW(MARCO["hwnd"], -16, st_ & ~0x00C00000)
+                u32.SetWindowPos(MARCO["hwnd"], None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
+                root.after(1500, lambda: barra_revisar(1))
+        except Exception:
+            log_event("WARN", "Barra propia: no se pudo revisar", sys.exc_info())
     root._barra_poner = barra_poner
 
     def barra_al_mostrar(e):
@@ -14828,6 +14854,16 @@ def build_ui():
             BARRA["puesta"] = True
             root.after(0, barra_poner)
     root.bind("<Map>", barra_al_mostrar, add="+")
+
+    def barra_si_ya_se_ve():
+        """Si la ventana ya se mostró antes de enganchar <Map> (pasa al armarla), se pone ahora."""
+        try:
+            if BARRA["on"] and not BARRA.get("puesta") and root.winfo_ismapped():
+                BARRA["puesta"] = True
+                barra_poner()
+        except Exception:
+            pass
+    root.after(100, barra_si_ya_se_ve)
     cards = []
     root._deck_cards = cards
     root._deck_hits = lambda: DECK.get("hits", ())
@@ -19792,6 +19828,7 @@ def build_ui():
 
     def close():
         CIERRE["pedido"] = True
+        rastro_fin(forzar=True)                   # cierre normal: el rastro no es una caída
         try:
             quien = " ← ".join(f_.name for f_ in traceback.extract_stack(limit=6)[:-1][::-1])
         except Exception:
@@ -22364,7 +22401,8 @@ def build_ui():
         hidden = ventana_en_bandeja()   # maximizada o minimizada NO es "escondida": vuelve a abrirse a la vista
         try:
             save_settings(current_settings())
-            relaunch_after_update(hidden)
+            # con la ventana en la bandeja se actualizó desde el panel: la versión nueva vuelve a abrir el panel
+            relaunch_after_update(hidden, ["--panel"] if hidden else ())
         except Exception:
             log_event("ERROR", "No se pudo reabrir el programa después de actualizar", sys.exc_info())
             say("Quedó instalada la versión %s: cerrá y abrí el programa para usarla." % ver)
