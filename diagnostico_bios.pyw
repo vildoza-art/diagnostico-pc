@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.1 Doble clic en el ícono de la bandeja: vuelve a abrir el programa completo (con el panel en otro proceso,
+         Windows dejaba la ventana atrás). Cuenta como doble clic todo el tiempo que tiene Windows para eso, y si el
+         panel llegó a abrirse se cierra. Lo mismo al abrir PC Manager u otra ventana desde el panel.
   1.68.0 El panel de la bandeja (Qt) corre en un proceso aparte. Qt y la ventana del programa (Tk) en el mismo proceso
          compartían los mensajes de Windows y eso podía cerrar el programa de golpe (por ejemplo al tocar la versión
          en el panel). Ahora se pasan los datos y los botones por una conexión local con clave; si el panel fallara,
@@ -564,7 +567,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.0"
+VERSION = "1.68.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -2008,11 +2011,21 @@ def tray_icon_class(base, on_event):
             log_event("INFO", "Bandeja: se abrió el programa completo (%s)" % why, context=str(self._hist))
 
         def _dbl_ms(self):
+            """Cuánto espera el panel antes de abrirse (rápido: como mucho 0,25 s)."""
             try:
                 import ctypes
                 return max(150, min(250, int(ctypes.windll.user32.GetDoubleClickTime())))
             except Exception:
                 return 250
+
+        def _dbl_real_ms(self):
+            """El tiempo de doble clic que tiene Windows (de fábrica 0,5 s): un segundo clic dentro de ese tiempo es
+            doble clic aunque el panel ya se haya empezado a abrir (se cierra y se abre el programa completo)."""
+            try:
+                import ctypes
+                return max(200, min(600, int(ctypes.windll.user32.GetDoubleClickTime())))
+            except Exception:
+                return 500
 
         def _msg_ms(self):
             try:
@@ -2073,8 +2086,8 @@ def tray_icon_class(base, on_event):
                 self._front()
                 # además, con el reloj propio: si GetMessageTime quedó viejo, dos clics separados por segundos
                 # parecían un doble clic y se abría el programa completo
-                if self._last_up is not None and ((t_ms - self._last_up) & 0xFFFFFFFF) <= self._dbl_ms() \
-                        and now - self._last_up_real <= self._dbl_ms() / 1000.0 + 0.6:
+                if self._last_up is not None and ((t_ms - self._last_up) & 0xFFFFFFFF) <= self._dbl_real_ms() \
+                        and now - self._last_up_real <= self._dbl_real_ms() / 1000.0 + 0.6:
                     self._cancel()                                 # segundo clic a tiempo: programa completo
                     self._last_up = None
                     self._why_open("dos clics seguidos")
@@ -11666,7 +11679,19 @@ def panel_qt_hijo_main():
     E = {"model": {}, "w": None, "dicho": False}
     lk = threading.Lock()
 
+    def ceder_frente():
+        """El panel es la ventana de adelante: deja que el programa traiga al frente la suya (la ventana grande,
+        PC Manager...). Sin esto Windows la abriría detrás."""
+        if IS_WINDOWS:
+            try:
+                import ctypes
+                ctypes.windll.user32.AllowSetForegroundWindow(-1)        # ASFW_ANY
+            except Exception:
+                pass
+
     def mandar(m_):
+        if m_ and m_[0] == "act":
+            ceder_frente()
         try:
             with lk:
                 conn.send(m_)
@@ -11706,6 +11731,7 @@ def panel_qt_hijo_main():
             else:
                 E["w"].cerrar()
         elif k_ == "close":
+            ceder_frente()
             if E["w"] is not None:
                 E["w"].cerrar()
         elif k_ == "quit":
@@ -20737,6 +20763,8 @@ def build_ui():
                 elif kind == "tray":
                     if m[1] == "open":
                         fly_close()                  # doble clic: se cierra el panel del primer clic
+                        if QF["w"] is not None:
+                            QF["w"].cerrar()
                         restore_window()
                     elif m[1] == "game":
                         btn_game.invoke()

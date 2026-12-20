@@ -31,4 +31,13 @@ assert ev == ["open"], ev
 # aviso de "doble clic" de Windows con UN solo clic (apretó, soltó, doble sin segundo soltó): solo el panel
 ev.clear(); click(0x0201, 17000); click(0x0202, 17050); i._on_notify(0, 0x0203); time.sleep(0.6)
 assert ev == ["panel"], ev
+# 1.68.1: doble clic más lento que 0,25 s pero dentro del tiempo de Windows (0,5 s): el panel alcanza a abrirse y
+# después el programa completo (el panel se cierra al abrir la ventana)
+ev.clear(); click(0x0201, 21000); click(0x0202, 21050); time.sleep(0.32); click(0x0201, 21370); click(0x0202, 21400)
+time.sleep(0.5)
+assert ev == ["panel", "open"], ev
+# dos clics separados por más de 0,5 s: dos veces el panel (abre y cierra), nunca el programa completo
+ev.clear(); click(0x0201, 25000); click(0x0202, 25050); time.sleep(0.7); click(0x0201, 25800); click(0x0202, 25850)
+time.sleep(0.5)
+assert ev == ["panel", "panel"], ev
 print("OK t_1575")
