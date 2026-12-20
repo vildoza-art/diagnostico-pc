@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.8 Opciones ordenadas como la ventana principal: lista de secciones a la izquierda (Apariencia, Modo juego,
+         Medición, Indicador, Sensores, Panel celular/tablet, Memoria RAM, Informes, Actualizaciones, Experto,
+         Acerca de) y a la derecha solo la elegida. Barra propia (sin la de Windows) y títulos en mayúsculas.
   1.67.7 PC Manager con el estilo de la ventana principal: sin la barra de Windows (barra propia con minimizar y
          cerrar), pestañas y tarjetas como Steam y botones planos (el principal en azul). Los botones y pestañas de
          las demás ventanas también toman el estilo Steam (en modo oscuro).
@@ -554,11 +557,18 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.7"
+VERSION = "1.67.8"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
 ADV_BUTTON = "Opciones avanzadas"
+# lista de la izquierda de Opciones: (sección, nombre corto, ícono)
+ADV_NAV = (("vista", "Apariencia", "brush"), ("gm", "Modo juego", "rocket"),
+           ("juego", "Medición de juegos", "device-gamepad-2"), ("hud", "Indicador en pantalla", "sparkles"),
+           ("sens", "Sensores", "cpu"), ("panel", "Panel celular / tablet", "device-mobile"),
+           ("ram", "Memoria RAM", "stack-2"), ("hist", "Informes", "report-analytics"),
+           ("upd", "Actualizaciones", "cloud-download"), ("cc", "Experto (overclock)", "bolt"),
+           ("acerca", "Acerca de", "file-text"))
 ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
                 ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
                 ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"),
@@ -14680,8 +14690,8 @@ def build_ui():
         style.configure("Head.TLabel", background=hb, foreground="#ffffff", font=(base_font, 15, "bold"))
         style.configure("HeadSub.TLabel", background=hb, foreground=DARK["muted"] if DK else UI_ACCENT_SUB,
                         font=(base_font, 10))
-        style.configure("TLabelframe.Label", foreground=DARK["neon"] if DK else UI_ACCENT,
-                        background=DARK["bg"] if DK else "", font=(base_font, 10, "bold"))
+        style.configure("TLabelframe.Label", foreground="#9fb3c8" if DK else UI_ACCENT,
+                        background=DARK["bg"] if DK else "", font=(base_font, 9, "bold"))
     except Exception:
         pass
 
@@ -17866,27 +17876,65 @@ def build_ui():
     root.bind_all("<Button-5>", lambda e: (setattr(e, "delta", -120), adv_wheel(e))[1], add="+")
     sections = {}
     for key_, title_ in ADV_SECTIONS:
-        lf = ttk.LabelFrame(adv_body, text=title_, padding=(px(10), px(6)))
-        lf.pack(fill="x", pady=(px(0), px(8)))
+        lf = ttk.LabelFrame(adv_body, text=" %s " % title_.upper(), padding=(px(12), px(8)))
         sections[key_] = (lf, [])
-    # opciones de experto: plegadas hasta que se piden (o si ya estaban en uso)
-    exp_btn = ttk.Button(adv_body, text=EXPERT_SHOW)
-    exp_btn.pack(anchor="w", pady=(px(0), px(6)))
-    sections[EXPERT_SECTION[0]] = (ttk.LabelFrame(adv_body, text=EXPERT_SECTION[1], padding=(px(10), px(6))), [])
+    sections[EXPERT_SECTION[0]] = (ttk.LabelFrame(adv_body, text=" %s " % EXPERT_SECTION[1].upper(),
+                                                  padding=(px(12), px(8))), [])
+
+    # ---- Opciones como la ventana principal: lista de secciones a la izquierda y, a la derecha, solo la elegida
+    ADVN = {"sel": None, "rows": {}}
+    adv_nav = tk.Frame(adv, bg=DARK["head"] if DK else "#e9edf2", width=px(220))
+    adv_nav.pack(side="left", fill="y", before=adv_canvas)
+    adv_nav.pack_propagate(False)
+    NBG_ = DARK["head"] if DK else "#e9edf2"
+    NSEL_ = "#2a3f5a" if DK else "#d6dce5"
+    NHOV_ = DARK["surf"] if DK else "#dde3ea"
+
+    def adv_nav_pintar():
+        for k_, (row_, bar_, lab_) in ADVN["rows"].items():
+            on_ = k_ == ADVN["sel"]
+            bg_ = NSEL_ if on_ else (NHOV_ if getattr(row_, "_hov", False) else NBG_)
+            for w_ in (row_, lab_):
+                w_.configure(bg=bg_)
+            bar_.configure(bg=(DARK["neon"] if DK else UI_ACCENT) if on_ else bg_)
+            lab_.configure(fg=(DARK["fg"] if DK else "#1d1d1b") if on_ else (DARK["muted"] if DK else "#5a6271"))
+
+    def adv_show(key):
+        """Muestra una sola sección (la elegida en la lista de la izquierda)."""
+        if key not in sections:
+            return
+        for k_, (lf_, _it) in sections.items():
+            if k_ != key:
+                lf_.pack_forget()
+        sections[key][0].pack(fill="x", pady=(px(0), px(8)))
+        ADVN["sel"] = key
+        adv_nav_pintar()
+        try:
+            adv_canvas.yview_moveto(0)
+            adv_body.update_idletasks()
+            adv_scroll_update()
+        except Exception:
+            pass
+    root._adv_show = adv_show
+    tk.Frame(adv_nav, bg=NBG_, height=px(8)).pack(fill="x")
+    for key_, nombre_, ico_ in ADV_NAV:
+        row_ = tk.Frame(adv_nav, bg=NBG_, cursor="hand2")
+        row_.pack(fill="x", padx=px(8), pady=px(1))
+        bar_ = tk.Frame(row_, bg=NBG_, width=max(3, px(3)))
+        bar_.pack(side="left", fill="y")
+        lab_ = tk.Label(row_, text=nombre_, bg=NBG_, fg=DARK["muted"] if DK else "#5a6271",
+                        font=(base_font, 10, "bold"), anchor="w", image=I(ico_, 16, gap=10), compound="left",
+                        padx=px(10), pady=px(7))
+        lab_.pack(side="left", fill="x", expand=True)
+        ADVN["rows"][key_] = (row_, bar_, lab_)
+        for w_ in (row_, lab_):
+            w_.bind("<Button-1>", lambda e, k_=key_: adv_show(k_))
+            w_.bind("<Enter>", lambda e, r_=row_: (setattr(r_, "_hov", True), adv_nav_pintar()))
+            w_.bind("<Leave>", lambda e, r_=row_: (setattr(r_, "_hov", False), adv_nav_pintar()))
 
     def toggle_expert(show=None):
-        lf_ = sections[EXPERT_SECTION[0]][0]
-        show = (not lf_.winfo_ismapped() and not getattr(lf_, "_on", False)) if show is None else show
-        lf_._on = show
-        if show:
-            lf_.pack(fill="x", pady=(px(0), px(8)))
-            exp_btn.configure(text=EXPERT_HIDE)
-        else:
-            lf_.pack_forget()
-            exp_btn.configure(text=EXPERT_SHOW)
-        if adv.state() != "withdrawn":
-            adv.after(60, fit_adv)
-    exp_btn.configure(command=toggle_expert)
+        """(Antes se plegaban las opciones de experto; ahora son una sección más de la lista.)"""
+        return None
 
     def opt_row(label, widget_fn, sec="juego", campo=None):
         fr = ttk.Frame(sections[sec][0])
@@ -18393,10 +18441,12 @@ def build_ui():
             gm_settings_refresh()
             l_s, t_s, r_s, b_s = scr(root)
             sw, sh = r_s - l_s, b_s - t_s
-            wd = min(px(820), int(sw * 0.92))
-            adv_reflow(wd - px(24))
+            wd = min(px(1040), int(sw * 0.94))
+            adv_reflow(wd - px(24) - adv_nav_w())
+            if ADVN["sel"] is None:
+                adv_show("vista")
             adv.update_idletasks()
-            ht = min(adv_body.winfo_reqheight() + px(8), sh - px(80))
+            ht = min(px(660), sh - px(80))           # alto fijo: cada sección entra; si no, se baja con la rueda
             x = min(max(l_s, root.winfo_x() + px(40)), r_s - wd)
             y = min(max(t_s, root.winfo_y() + px(40)), b_s - ht - px(60))
             adv.geometry("%dx%d+%d+%d" % (wd, ht, max(l_s, x), max(t_s, y)))
@@ -18410,11 +18460,17 @@ def build_ui():
         adv.lift()
         adv.focus_set()
     def fit_adv():
-        """Ajusta el alto al contenido ya acomodado (sin pasarse de la pantalla)."""
-        adv.update_idletasks()
-        ht = min(adv_body.winfo_reqheight() + px(8), adv.winfo_screenheight() - px(80))
-        if abs(ht - adv.winfo_height()) > px(4):
-            adv.geometry("%dx%d" % (adv.winfo_width(), ht))
+        """(Con la lista de secciones el alto es fijo: cada sección se ve entera o se baja con la rueda.)"""
+        try:
+            adv_scroll_update()
+        except Exception:
+            pass
+
+    def adv_nav_w():
+        try:
+            return adv_nav.winfo_reqwidth()
+        except Exception:
+            return px(220)
     adv.protocol("WM_DELETE_WINDOW", close_adv)
     adv_toggle.configure(command=open_adv)
     adv_toggle.grid_remove()
@@ -18432,14 +18488,17 @@ def build_ui():
     PMUT = DARK["muted"] if DK else "#5f5e5a"
     PLINE = DARK["surf2"] if DK else "#dddcd6"
 
-    def barra_ventana(win, titulo, icono, al_cerrar, minimizar=True):
+    def barra_ventana(win, titulo, icono, al_cerrar, minimizar=True, antes=None):
         """Barra de arriba propia para una ventana secundaria (como la principal): ícono y nombre a la izquierda,
         minimizar y cerrar a la derecha; se arrastra desde acá. Si Windows no deja sacar su barra (o se eligió la de
         Windows en Opciones), no se pone nada y queda la normal."""
         if not ((IS_WINDOWS and not ST.get("barra_windows", False)) or os.environ.get("DIAGPC_BARRA_PRUEBA")):
             return None
         h = tk.Frame(win, bg=PBG)
-        h.pack(side="top", fill="x")
+        if antes is not None:
+            h.pack(side="top", fill="x", before=antes)
+        else:
+            h.pack(side="top", fill="x")
         izq = tk.Label(h, text=titulo, bg=PBG, fg=PFG, font=(base_font, 11, "bold"), anchor="w",
                        image=I(icono, 18, gap=8), compound="left", padx=px(14), pady=px(8))
         izq.pack(side="left", fill="x", expand=True)
@@ -18499,6 +18558,15 @@ def build_ui():
                 h.destroy()                          # quedó la barra de Windows: no se repite el título
         win.bind("<Map>", al_mostrar, add="+")
         return h
+
+    ADV_BARRA = barra_ventana(adv, "Opciones", "settings", close_adv, minimizar=False, antes=adv_nav)
+
+    def adv_extra():
+        """Alto de la barra propia de Opciones (para que la ventana entre justa)."""
+        try:
+            return ADV_BARRA.winfo_reqheight() if ADV_BARRA is not None and ADV_BARRA.winfo_exists() else 0
+        except Exception:
+            return 0
     if DK:
         try:
             # pestañas como las de Steam (TIENDA, BIBLIOTECA...): sin cajas; la elegida en blanco sobre un tono apenas
@@ -18992,8 +19060,9 @@ def build_ui():
         pie = tk.Frame(fr, bg=PBG)
         pie.pack(fill="x", pady=(px(12), 0))
         ttk.Button(pie, text="Cerrar", command=lambda: guia_cerrar()).pack(side="right")
-        ttk.Button(pie, text="Más opciones (puerto)", command=lambda: (guia_cerrar(), adv_toggle.invoke())
-                   if adv.state() == "withdrawn" else guia_cerrar()).pack(side="right", padx=(0, px(8)))
+        ttk.Button(pie, text="Más opciones (puerto)", command=lambda: (guia_cerrar(), adv_show("panel"),
+                                                                      adv_toggle.invoke())
+                   ).pack(side="right", padx=(0, px(8)))
         dir_l.bind("<Button-1>", lambda e: panel_copy())
 
         def guia_toggle():
@@ -20404,7 +20473,7 @@ def build_ui():
     def adv_reflow(width):
         """Dentro de cada sección: 1, 2 o 3 columnas según el ancho de la ventana de opciones.
         Solo vuelve a acomodar si cambió el número de columnas; si no, ajusta el corte de los textos."""
-        oc = 1 if width < px(560) else (2 if width < px(1200) else 3)
+        oc = 1 if width < px(700) else (2 if width < px(1200) else 3)
         regrid = oc != ADV_RF["oc"]
         ADV_RF["w"], ADV_RF["oc"] = width, oc
         for lf, items in sections.values():
@@ -20436,7 +20505,7 @@ def build_ui():
         # y se espera a que el usuario suelte el borde (80 ms) para no recalcular en cada píxel.
         if event.widget is not adv or adv.state() == "withdrawn" or event.width <= px(200):
             return
-        wd_ = event.width - px(24)
+        wd_ = event.width - px(24) - adv_nav_w()
         if wd_ == ADV_RF["w"]:
             return
         if ADV_RF["job"]:

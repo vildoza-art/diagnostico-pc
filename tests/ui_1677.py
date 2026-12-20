@@ -24,6 +24,19 @@ def b():
     assert any(cv.itemcget(i, "fill") == "#c42b1c" for i in cv.find_all() if cv.type(i) == "rectangle")
     cv.event_generate("<ButtonPress-1>", x=W - 5, y=10); cv.event_generate("<ButtonRelease-1>", x=W - 5, y=10); root.update()
     assert w.state() == "withdrawn", w.state()
+    # Opciones: también con barra propia (solo cerrar)
+    [x for x in root.winfo_children() if x.winfo_class() == "TButton" and x.cget("text") == d.ADV_BUTTON][0].invoke()
+    root.update()
+    adv = [x for x in root.winfo_children() if x.winfo_class() == "Toplevel" and "Opciones" in x.title()][0]
+    ha = [c for c in adv.winfo_children() if c.winfo_class() == "Frame" and any(
+        x.winfo_class() == "Canvas" for x in c.winfo_children())][0]
+    assert ha.winfo_ismapped() and int(ha.winfo_children()[1].cget("width")) == root._barra_bw
+    # lista de secciones: se ve una sola por vez
+    cvs = [c for c in adv.winfo_children() if c.winfo_class() == "Canvas"][0]
+    lfs = [c for c in cvs.winfo_children()[0].winfo_children() if c.winfo_class() == "TLabelframe"]
+    root._adv_show("panel"); root.update()
+    vis = [c.cget("text").strip() for c in lfs if c.winfo_ismapped()]
+    assert vis == ["PANEL PARA TABLET"], vis
     assert not ERR
     print("OK ui_1677")
   except Exception:
