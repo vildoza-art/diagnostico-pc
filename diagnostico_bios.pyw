@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.9 Panel de la bandeja: las barras de RAM y disco se actualizan en vivo (cada 2 s) y se deslizan al valor
+         nuevo; mientras libera, la barra muestra una franja que va y viene. El panel abierto gasta menos CPU (60
+         cuadros solo cuando algo se mueve o el mouse está encima; quieto, 20).
   1.66.8 Panel de la bandeja: las acciones (versión, RAM, disco, etc.) ya no corren en medio del manejo de eventos
          de Qt sino justo después, desde el bucle de la ventana; un doble clic en la versión cuenta como uno solo.
   1.66.7 Durante 15 s después de tocar la versión, el programa deja escrito qué está haciendo (temporales\rastro.txt);
@@ -528,7 +531,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.8"
+VERSION = "1.66.9"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10212,8 +10215,9 @@ def anim_bg(widget, to, dur_ms=140):
     tween(widget, "bg", dur_ms, lambda e: widget.configure(bg=mix_color(frm, to, e)))
 
 
-def pcm_collect_quick():
-    """Lo instantáneo para el panel de la bandeja: RAM, espacio del disco de Windows y tiempo sin reiniciar."""
+def pcm_collect_quick(solo_uso=False):
+    """Lo instantáneo para el panel de la bandeja: RAM, espacio del disco de Windows y tiempo sin reiniciar.
+    solo_uso=True: solo RAM y disco (microsegundos; para que las barras sigan en vivo con el panel abierto)."""
     d = {"ram": None, "c": None, "up": None}
     if not IS_WINDOWS:
         return d
@@ -10221,9 +10225,10 @@ def pcm_collect_quick():
     from ctypes import wintypes
     try:
         k32 = ctypes.windll.kernel32
-        k32.GetTickCount64.restype = ctypes.c_ulonglong
-        d["up"] = k32.GetTickCount64() / 1000.0
-        d["fast"] = pcm_fast_startup()        # con inicio rápido, "Apagar" no reinicia el contador
+        if not solo_uso:
+            k32.GetTickCount64.restype = ctypes.c_ulonglong
+            d["up"] = k32.GetTickCount64() / 1000.0
+            d["fast"] = pcm_fast_startup()    # con inicio rápido, "Apagar" no reinicia el contador
 
         class MSX(ctypes.Structure):
             _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
@@ -10673,16 +10678,46 @@ def qt_panel_clase():
             s.an.setEndValue(1.0)
             s.an.setLoopCount(-1)
             s.an.valueChanged.connect(lambda v: (setattr(s, "ph", float(v)), s.update()))
+            s.mv = QVariantAnimation(s)                   # el valor se desliza al nuevo (no salta)
+            s.mv.setDuration(600)
+            s.mv.setEasingCurve(QEasingCurve.OutCubic)
+            s.mv.valueChanged.connect(lambda v: (setattr(s, "frac", float(v)), s.update()))
+            s.meta = None
 
         def poner(s, frac, c1=None, c2=None):
+            antes_ = (s.c1, s.c2, s.meta, s.an.state() == QVariantAnimation.Running)
             s.c1, s.c2 = c1 or s.c1, c2 or s.c2
+            if frac is not None and (s.c1, s.c2, max(0.0, min(1.0, float(frac))), False) == antes_:
+                return                                   # nada cambió: no se redibuja
             if frac is None:
                 if s.an.state() != QVariantAnimation.Running:
                     s.an.start()
             else:
                 s.an.stop()
-                s.frac = max(0.0, min(1.0, float(frac)))
+                f_ = max(0.0, min(1.0, float(frac)))
+                if s.meta is None or not s.isVisible():
+                    s.mv.stop()
+                    s.frac = f_
+                elif abs(f_ - s.meta) > 0.001:
+                    s.mv.stop()
+                    s.mv.setStartValue(s.frac)
+                    s.mv.setEndValue(f_)
+                    s.mv.start()
+                s.meta = f_
             s.update()
+
+        def animando(s):
+            return s.an.state() == QVariantAnimation.Running or s.mv.state() == QVariantAnimation.Running
+
+        def hideEvent(s, e):                             # escondida no se anima (no gasta)
+            if s.an.state() == QVariantAnimation.Running:
+                s.an.pause()
+            super().hideEvent(e)
+
+        def showEvent(s, e):
+            if s.an.state() == QVariantAnimation.Paused:
+                s.an.resume()
+            super().showEvent(e)
 
         def paintEvent(s, e):
             import math as _m
@@ -10995,8 +11030,17 @@ def qt_panel_clase():
         @staticmethod
         def color(l_, c, alfa=None):
             q_ = QColor(c)
-            l_.setStyleSheet("color: rgba(%d,%d,%d,%d); background: transparent;" % (
-                q_.red(), q_.green(), q_.blue(), l_._alfa if alfa is None else alfa))
+            css_ = "color: rgba(%d,%d,%d,%d); background: transparent;" % (
+                q_.red(), q_.green(), q_.blue(), l_._alfa if alfa is None else alfa)
+            if getattr(l_, "_css", None) != css_:     # igual que antes: no se vuelve a aplicar (ni a redibujar)
+                l_._css = css_
+                l_.setStyleSheet(css_)
+
+        @staticmethod
+        def ponpix(l_, px_):
+            if getattr(l_, "_px", None) is not px_:
+                l_._px = px_
+                l_.setPixmap(px_)
 
         @staticmethod
         def pill(l_, texto, fg, bg):
@@ -11004,7 +11048,10 @@ def qt_panel_clase():
                 l_.hide()
                 return
             l_.setText(texto)
-            l_.setStyleSheet("color: %s; background: %s; border-radius: 7px; padding: 0px 6px;" % (fg, bg))
+            css_ = "color: %s; background: %s; border-radius: 7px; padding: 0px 6px;" % (fg, bg)
+            if getattr(l_, "_css", None) != css_:
+                l_._css = css_
+                l_.setStyleSheet(css_)
             l_.show()
 
         def png(s, clave, hacer):
@@ -11069,15 +11116,15 @@ def qt_panel_clase():
                     lg = lg.scaled(int(34 * s.dpr), int(34 * s.dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
                     lg.setDevicePixelRatio(s.dpr)
                 s.logo.setPixmap(lg if not lg.isNull() else s.tile("device-desktop", 34, ("#8b5cf6", "#22d3ee")))
-            s.xi.setPixmap(s.linea("x", 15, "#d6dbea"))
-            s.hero_ic.setPixmap(s.tile("refresh", 36))
-            s.hero_ch.setPixmap(s.linea("chevron-right", 18, "#ffffff"))
+            s.ponpix(s.xi, s.linea("x", 15, "#d6dbea"))
+            s.ponpix(s.hero_ic, s.tile("refresh", 36))
+            s.ponpix(s.hero_ch, s.linea("chevron-right", 18, "#ffffff"))
             s.hero_sub.setText(m.get("hero_sub") or "")
             # versión nueva
             u = m.get("upd")
             s.upd.setVisible(bool(u))
             if u:
-                s.upd_ic.setPixmap(s.tile("cloud-download", 30))
+                s.ponpix(s.upd_ic, s.tile("cloud-download", 30))
                 s.upd_t.setText(u["title"])
                 s.upd_s.setText(u["sub"])
             # RAM y disco
@@ -11088,8 +11135,8 @@ def qt_panel_clase():
                 sub_ = (d.get("word") or "") + d["sub"]
                 t["sub"].setText(sub_)
                 s.color(t["sub"], d.get("sub_col") or "#ffffff", 255 if d.get("sub_col") else 190)
-                t["ic"].setPixmap(s.tile(d["icon"], 28))
-                t["bar"].poner(d["frac"], d["col"], d["col"])
+                s.ponpix(t["ic"], s.tile(d["icon"], 28))
+                t["bar"].poner(None if d.get("busy") else d["frac"], d["col"], d["col"])
                 t["card"].accion = (lambda k=k: s.act(k)) if d.get("accion") else None
                 s.pintar_tile(t)
             # tiempo sin reiniciar
@@ -11109,19 +11156,19 @@ def qt_panel_clase():
             b = s.btn["game"]
             b["t"].setText(g["text"])
             s.color(b["t"], "#ff8a8a" if g.get("armed") else "#ffffff", 255 if g["enabled"] else 120)
-            b["ic"].setPixmap(s.tile(g["icon"], 28, None if g["enabled"] else TILE_GRIS))
+            s.ponpix(b["ic"], s.tile(g["icon"], 28, None if g["enabled"] else TILE_GRIS))
             b["card"].accion = (lambda: s.act("game")) if g["enabled"] else None
             z = b["zone"]
             z.setVisible(bool(g.get("mode")))
             if g.get("mode") == "cancel":
-                z.icon.setPixmap(s.linea("x", 14, "#ff8a8a"))
+                s.ponpix(z.icon, s.linea("x", 14, "#ff8a8a"))
             elif g.get("mode"):
-                z.icon.setPixmap(s.linea("chevron-down-bold", 14, "#d6dbea"))
+                s.ponpix(z.icon, s.linea("chevron-down-bold", 14, "#d6dbea"))
             for k in ("pcm", "check", "informe"):
-                s.btn[k]["ic"].setPixmap(s.tile(s.btn[k]["icon"], 28))
+                s.ponpix(s.btn[k]["ic"], s.tile(s.btn[k]["icon"], 28))
             # modo juego
             gm, r_ = m["gm"], s.rows["gm"]
-            r_["ic"].setPixmap(s.tile("rocket", 30, tile_grad(gm["col"]) if gm.get("col") else None))
+            s.ponpix(r_["ic"], s.tile("rocket", 30, tile_grad(gm["col"]) if gm.get("col") else None))
             r_["extra"].hide()
             s.pill(r_["pill"], "…" if gm["busy"] else "", "#7ab8ff", "rgba(80,140,255,0.22)")
             r_["der"].hide()
@@ -11129,7 +11176,7 @@ def qt_panel_clase():
             r_["sw"].poner(gm["on"], gm["busy"])
             # red
             n, r_ = m["net"], s.rows["net"]
-            r_["ic"].setPixmap(s.tile(n["icon"], 30, tile_grad(n["col"]) if n.get("col") else None))
+            s.ponpix(r_["ic"], s.tile(n["icon"], 30, tile_grad(n["col"]) if n.get("col") else None))
             r_["extra"].setText(n.get("link") or "")
             r_["extra"].setVisible(bool(n.get("link")))
             p_ = n.get("pill")
@@ -11162,12 +11209,12 @@ def qt_panel_clase():
                         l_.show()
                     else:
                         l_.hide()
-                s.last_ch.setPixmap(s.linea("chevron-right", 14, "#9aa3b8") if L.get("rep") else QPixmap())
+                s.ponpix(s.last_ch, s.linea("chevron-right", 14, "#9aa3b8") if L.get("rep") else QPixmap())
                 s.last.accion = (lambda: s.act("last")) if L.get("rep") else None
                 s.last.setCursor(Qt.PointingHandCursor if L.get("rep") else Qt.ArrowCursor)
             # pie
-            s.pie_ic["abrir"].setPixmap(s.linea("app-window", 14, "#cfd6ee"))
-            s.pie_ic["salir"].setPixmap(s.linea("power", 14, "#cfd6ee"))
+            s.ponpix(s.pie_ic["abrir"], s.linea("app-window", 14, "#cfd6ee"))
+            s.ponpix(s.pie_ic["salir"], s.linea("power", 14, "#cfd6ee"))
             s.ver.setText(m["ver"][0])
             s.color(s.ver, m["ver"][1], 255 if m["ver"][1] != "#ffffff" else 150)
             if s.isVisible() and abs(s.sizeHint().height() - alto0) > 1:
@@ -11234,6 +11281,20 @@ def qt_panel_clase():
                 if not s.isActiveWindow():
                     QTimer.singleShot(150, s.ver_foco)
             super().changeEvent(e)
+
+        def ocupado(s):
+            """True si hay algo moviéndose o el mouse encima: ahí Qt necesita 60 cuadros; si no, alcanza con menos."""
+            try:
+                an_ = getattr(s, "_an", None)
+                if s.underMouse() or s.cerrando or (an_ is not None and an_.state() == QPropertyAnimation.Running):
+                    return True
+                if getattr(s, "_anims", None) is None:   # se juntan una vez (no se busca en cada cuadro)
+                    s._anims = [c_.an for c_ in s.findChildren(QWidget)
+                                if isinstance(getattr(c_, "an", None), QVariantAnimation)]
+                    s._anims += [t_["bar"].mv for t_ in s.tiles.values()]
+                return any(a_.state() == QVariantAnimation.Running and a_.parent().isVisible() for a_ in s._anims)
+            except Exception:
+                return True
 
         def ver_foco(s):
             """Se cierra solo si se tocó afuera (no si el foco fue a un menú que abrió el propio panel)."""
@@ -21704,7 +21765,28 @@ def build_ui():
                     "dir": sd_}
         return None
 
+    def qf_vivo():
+        """Con el panel abierto, la RAM y el disco se vuelven a leer cada 2 s (lectura de microsegundos) y las barras
+        se deslizan al valor nuevo. Cerrado el panel, no se lee nada."""
+        if time.time() - QF.get("vivo_t", 0) < QF_VIVO_S or FLY.get("ram_busy") or FLY.get("disk_busy"):
+            return
+        QF["vivo_t"] = time.time()
+        try:
+            n_ = pcm_collect_quick(solo_uso=True)
+        except Exception:
+            return
+        d_ = QF["data"] if isinstance(QF.get("data"), dict) else {}
+        for k_ in ("ram", "c"):
+            if n_.get(k_):
+                d_[k_] = n_[k_]
+        QF["data"] = d_
+        for k_ in ("ram_res", "disk_res"):            # el mensaje queda; el valor ya es el leído recién
+            r_ = QF.get(k_)
+            if r_ and r_[2] is not None:
+                QF[k_] = (r_[0], r_[1], None)
+
     def qf_model():
+        qf_vivo()
         av_ = upd_available()
         hero_ = HERO_SUB
         if RF["busy"]:
@@ -21777,6 +21859,7 @@ def build_ui():
                 log_event("ERROR", "Panel Qt: falló la acción %s" % nombre, sys.exc_info())
 
     QF_ACTS_DIF = {k_: qf_diferir(k_, f_) for k_, f_ in QF_ACTS.items()}
+    QF_VIVO_S = 2.0
 
     def qf_pump():
         """Mientras el panel Qt está abierto, Tk le da paso a Qt cada 8 ms (animaciones a 60 cuadros). Cerrado, no
@@ -21794,8 +21877,10 @@ def build_ui():
         except Exception:
             log_event("WARN", "Panel Qt: error al procesar eventos", sys.exc_info())
         qf_pend_correr()
-        if QF["w"] is not None or time.time() < QF.get("pump_hasta", 0):
-            QF["pump"] = root.after(8, qf_pump)
+        w_ = QF["w"]
+        if w_ is not None or time.time() < QF.get("pump_hasta", 0):
+            # 60 cuadros por segundo si algo se mueve o el mouse está encima; quieto, 20 por segundo (menos CPU)
+            QF["pump"] = root.after(16 if (w_ is None or w_.ocupado()) else 50, qf_pump)
 
     def qf_cerrado():
         QF["w"] = None
