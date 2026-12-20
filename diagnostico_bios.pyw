@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.1 Ventana grande sin la barra de título de Windows (como Steam): barra propia del color del menú, con
+         minimizar / maximizar / cerrar; se arrastra desde ella (con el acomodo al borde de la pantalla), doble clic
+         maximiza y se agranda desde los bordes. Opciones → "Barra de título de Windows" vuelve a la de siempre.
+         El ajuste del panel Qt ahora sí se guarda.
   1.67.0 Panel de la bandeja: al abrirse, las barras de RAM y disco se llenan desde cero (0,6 s, junto con la
          aparición del panel). Ventana grande: al terminar de cambiarle el tamaño se tiran las imágenes de los
          tamaños anteriores y se devuelve esa memoria (antes quedaban guardadas).
@@ -534,7 +538,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.0"
+VERSION = "1.67.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -748,6 +752,104 @@ def show_dark(win, show=None):
         except Exception:
             pass
     win.after(40, reveal)
+
+
+MARCO = {"hwnd": None, "proc": None, "old": None, "b": 0, "ok": False}
+
+
+def marco_propio_instalar(win):
+    """Saca la barra de título de Windows (como Steam): el programa dibuja la suya. Se quita el título del marco y
+    se sigue con el borde invisible de Windows (para agrandar/achicar desde los costados y abajo, con sombra,
+    esquinas redondeadas y el acomodo al arrastrar al borde de la pantalla). Devuelve True si quedó puesto."""
+    if not IS_WINDOWS or MARCO["ok"]:
+        return MARCO["ok"]
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        win.update_idletasks()
+        hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        u32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM,
+                                        wintypes.LPARAM]
+        u32.CallWindowProcW.restype = LRESULT
+        u32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        u32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u32.IsZoomed.argtypes = [wintypes.HWND]
+        u32.MonitorFromWindow.restype = ctypes.c_void_p
+        u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+
+        class MINMAXINFO(ctypes.Structure):
+            _fields_ = [("ptReserved", wintypes.POINT), ("ptMaxSize", wintypes.POINT),
+                        ("ptMaxPosition", wintypes.POINT), ("ptMinTrackSize", wintypes.POINT),
+                        ("ptMaxTrackSize", wintypes.POINT)]
+        WM_NCCALCSIZE, WM_NCACTIVATE, WM_NCPAINT, WM_GETMINMAXINFO = 0x0083, 0x0086, 0x0085, 0x0024
+        GWL_STYLE, GWLP_WNDPROC, WS_CAPTION = -16, -4, 0x00C00000
+
+        def proc(h, msg, wp, lp):
+            try:
+                if msg == WM_NCCALCSIZE and wp and MARCO["old"]:
+                    r_ = ctypes.cast(lp, ctypes.POINTER(wintypes.RECT)).contents
+                    top0 = r_.top
+                    res = u32.CallWindowProcW(MARCO["old"], h, msg, wp, lp)
+                    if u32.IsZoomed(h):
+                        return res              # maximizada: el área queda justo en la pantalla (sin tapar la barra)
+                    MARCO["b"] = r_.top - top0
+                    r_.top = top0               # arriba no queda borde: empieza la barra propia
+                    return res
+                if msg in (WM_NCACTIVATE, WM_NCPAINT):
+                    return 1                    # que Windows no dibuje su título encima
+                if msg == WM_GETMINMAXINFO:     # maximizar = el área de trabajo (no tapa la barra de tareas)
+                    res = u32.CallWindowProcW(MARCO["old"], h, msg, wp, lp)
+                    mon = u32.MonitorFromWindow(h, 2)
+                    mi = MONITORINFO()
+                    mi.cbSize = ctypes.sizeof(MONITORINFO)
+                    if mon and u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+                        b_ = MARCO["b"] or 8
+                        mm = ctypes.cast(lp, ctypes.POINTER(MINMAXINFO)).contents
+                        w_, m_ = mi.rcWork, mi.rcMonitor
+                        mm.ptMaxPosition.x = w_.left - m_.left - b_
+                        mm.ptMaxPosition.y = w_.top - m_.top - b_
+                        mm.ptMaxSize.x = (w_.right - w_.left) + 2 * b_
+                        mm.ptMaxSize.y = (w_.bottom - w_.top) + 2 * b_
+                    return res
+            except Exception:
+                pass
+            return u32.CallWindowProcW(MARCO["old"], h, msg, wp, lp)
+
+        MARCO["proc"] = WNDPROC(proc)                   # se guarda: si Python lo borrara, Windows se caería
+        MARCO["old"] = u32.GetWindowLongPtrW(hwnd, GWLP_WNDPROC)
+        u32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(MARCO["proc"], ctypes.c_void_p).value)
+        st_ = u32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+        u32.SetWindowLongPtrW(hwnd, GWL_STYLE, st_ & ~WS_CAPTION)
+        u32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)   # recalcular el marco
+        MARCO.update(hwnd=hwnd, ok=True)
+        return True
+    except Exception:
+        log_event("WARN", "No se pudo sacar la barra de título de Windows (queda la normal)", sys.exc_info())
+        return False
+
+
+def marco_mover(win, borde=None):
+    """Arrastrar desde la barra propia (o agrandar desde el borde de arriba): lo hace Windows, así que funciona
+    el acomodo al borde de la pantalla (mitad, maximizar arriba) igual que con su barra."""
+    if not (IS_WINDOWS and MARCO["ok"]):
+        return
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        u32.ReleaseCapture()
+        u32.SendMessageW(MARCO["hwnd"], 0x00A1, {None: 2, "n": 12, "nw": 13, "ne": 14}[borde], 0)   # WM_NCLBUTTONDOWN
+    except Exception:
+        pass
 
 
 def dark_title_bar(win):
@@ -13984,7 +14086,7 @@ HELP_TEXT = (
 )
 
 
-SETTINGS_KEYS = {"theme": "Oscuro", "tray": True, "autostart": False, "ask_admin": True, "target": 0, "game": "", "source": "Automática", "expected": "Automático", "days": 7,
+SETTINGS_KEYS = {"theme": "Oscuro", "panel_qt": True, "barra_windows": False, "tray": True, "autostart": False, "ask_admin": True, "target": 0, "game": "", "source": "Automática", "expected": "Automático", "days": 7,
                  "ram_min": 30, "ram_pct": 70, "hud": True,
                  "hud_mode": HUD_MODES[0], "hud_corner": HUD_CORNERS[0], "hud_size": "Normal",
                  "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True,
@@ -14405,6 +14507,7 @@ def build_ui():
     root.columnconfigure(0, weight=1)
     root.rowconfigure(6, weight=1)
 
+
     def title_block(parent, bg_, big, small):
         """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC' y 'JUEGOS' con su ícono, desde la 'n'."""
         import tkinter.font as tkfont
@@ -14598,6 +14701,133 @@ def build_ui():
         DECK_BG = root.cget("bg")
     deck = tk.Canvas(root, bg=DECK_BG, highlightthickness=0, bd=0, height=px(200))
     deck.grid(row=3, column=0, sticky="nsew", padx=0, pady=0)
+
+    # ---- barra de arriba propia (como Steam): sin la barra de título de Windows; se arrastra desde acá, doble
+    # clic maximiza, y a la derecha minimizar / maximizar / cerrar. Con "Barra de título de Windows" en Opciones
+    # (o si Windows no deja sacarla) queda la de siempre.
+    BARRA = {"on": IS_WINDOWS and not ST.get("barra_windows", False) or bool(os.environ.get("DIAGPC_BARRA_PRUEBA")),
+             "hover": None}
+    bar_bg = DARK["head"] if DK else UI_ACCENT
+    barra = tk.Canvas(root, bg=bar_bg, height=px(32), highlightthickness=0, bd=0)
+    root._barra = barra
+    BAR_BW = px(46)
+    root._barra_bw = BAR_BW
+
+    def barra_max():
+        try:
+            return root.state() == "zoomed"
+        except Exception:
+            return False
+
+    def barra_dibujar(e=None):
+        barra.delete("all")
+        W_, H_ = barra.winfo_width(), int(barra.cget("height"))
+        x_ = px(12)
+        if "bar_ic" not in LOGO and LOGO.get("i32"):    # ícono del programa chiquito (16 px, o 32 en pantallas 4K)
+            try:
+                LOGO["bar_ic"] = LOGO["i32"] if UI_SCALE >= 1.5 else LOGO["i32"].subsample(2)
+            except Exception:
+                LOGO["bar_ic"] = None
+        if LOGO.get("bar_ic"):
+            barra.create_image(x_ + px(8), H_ // 2, image=LOGO["bar_ic"])
+            x_ += px(24)
+        barra.create_text(x_, H_ // 2, anchor="w", text=WINDOW_TITLE, fill=DARK["muted"] if DK else "#dfe8f5",
+                          font=(base_font, 9))
+        fg_ = DARK["fg"] if DK else "#ffffff"
+        lw = max(1, px(1))
+        for i_, k_ in enumerate(("min", "max", "x")):
+            x0 = W_ - BAR_BW * (3 - i_)
+            if BARRA["hover"] == k_:
+                barra.create_rectangle(x0, 0, x0 + BAR_BW, H_, width=0,
+                                       fill="#c42b1c" if k_ == "x" else ("#2a3f5a" if DK else "#3c6aa8"))
+            cx, cy, r_ = x0 + BAR_BW // 2, H_ // 2, px(5)
+            if k_ == "min":
+                barra.create_line(cx - r_, cy, cx + r_ + 1, cy, fill=fg_, width=lw)
+            elif k_ == "max":
+                if barra_max():                  # restaurar: dos cuadraditos
+                    o_ = px(2)
+                    barra.create_rectangle(cx - r_ + o_, cy - r_, cx + r_, cy + r_ - o_, outline=fg_, width=lw)
+                    barra.create_rectangle(cx - r_, cy - r_ + o_, cx + r_ - o_, cy + r_, outline=fg_, width=lw,
+                                           fill=("#2a3f5a" if DK else "#3c6aa8") if BARRA["hover"] == "max"
+                                           else bar_bg)
+                else:
+                    barra.create_rectangle(cx - r_, cy - r_, cx + r_, cy + r_, outline=fg_, width=lw)
+            else:
+                barra.create_line(cx - r_, cy - r_, cx + r_ + 1, cy + r_ + 1, fill=fg_, width=lw)
+                barra.create_line(cx - r_, cy + r_, cx + r_ + 1, cy - r_ - 1, fill=fg_, width=lw)
+
+    def barra_zona(x, y):
+        W_ = barra.winfo_width()
+        if x >= W_ - 3 * BAR_BW:
+            return ("min", "max", "x")[min(2, int((x - (W_ - 3 * BAR_BW)) // BAR_BW))]
+        if y <= px(4) and not barra_max():          # borde de arriba: agrandar hacia arriba
+            return "nw" if x <= px(10) else ("ne" if x >= W_ - px(10) else "n")
+        return "drag"
+
+    def barra_motion(e):
+        z_ = barra_zona(e.x, e.y)
+        h_ = z_ if z_ in ("min", "max", "x") else None
+        barra.configure(cursor={"n": "sb_v_double_arrow", "nw": "size_nw_se", "ne": "size_ne_sw"}.get(z_, ""))
+        if h_ != BARRA["hover"]:
+            BARRA["hover"] = h_
+            barra_dibujar()
+
+    def barra_leave(e):
+        if BARRA["hover"]:
+            BARRA["hover"] = None
+            barra_dibujar()
+
+    def barra_press(e):
+        z_ = barra_zona(e.x, e.y)
+        BARRA["press"] = z_
+        if z_ == "drag":
+            marco_mover(root)
+        elif z_ in ("n", "nw", "ne"):
+            marco_mover(root, z_)
+
+    def barra_release(e):
+        z_ = barra_zona(e.x, e.y)
+        if z_ != BARRA.pop("press", None):
+            return
+        if z_ == "min":
+            root.iconify()
+        elif z_ == "max":
+            barra_toggle_max()
+        elif z_ == "x":
+            f_ = getattr(root, "_cerrar_x", None)
+            (f_ or root.destroy)()
+
+    def barra_toggle_max(e=None):
+        try:
+            root.state("normal" if barra_max() else "zoomed")
+        except Exception:
+            pass
+        root.after(50, barra_dibujar)
+
+    barra.bind("<Configure>", barra_dibujar)
+    barra.bind("<Motion>", barra_motion)
+    barra.bind("<Leave>", barra_leave)
+    barra.bind("<ButtonPress-1>", barra_press)
+    barra.bind("<ButtonRelease-1>", barra_release)
+    barra.bind("<Double-Button-1>", lambda e: barra_toggle_max() if barra_zona(e.x, e.y) == "drag" else None)
+    root.bind("<Configure>", lambda e: root.after_idle(barra_dibujar) if e.widget is root else None, add="+")
+
+    def barra_poner():
+        """Se saca la de Windows al mostrarse la ventana; si no se puede, la propia no se muestra."""
+        if not BARRA["on"]:
+            return
+        if marco_propio_instalar(root) or os.environ.get("DIAGPC_BARRA_PRUEBA"):
+            barra.grid(row=0, column=0, sticky="ew")
+            barra_dibujar()
+        else:
+            BARRA["on"] = False
+    root._barra_poner = barra_poner
+
+    def barra_al_mostrar(e):
+        if e.widget is root and BARRA["on"] and not BARRA.get("puesta"):
+            BARRA["puesta"] = True
+            root.after(0, barra_poner)
+    root.bind("<Map>", barra_al_mostrar, add="+")
     cards = []
     root._deck_cards = cards
     root._deck_hits = lambda: DECK.get("hits", ())
@@ -17447,6 +17677,10 @@ def build_ui():
     opt_row("Tema:", lambda fr: ttk.Combobox(fr, values=THEMES, textvariable=theme_var, state="readonly", width=10), "vista")
     tray_var = tk.BooleanVar(value=bool(ST.get("tray", True)))
     opt_check("Al minimizar, ir a la bandeja", tray_var, "vista")
+    barra_win_var = tk.BooleanVar(value=bool(ST.get("barra_windows", False)))
+    if IS_WINDOWS:
+        opt_check("Barra de título de Windows (la de siempre; se aplica al volver a abrir el programa)", barra_win_var,
+                  "vista").configure(command=lambda: ST.__setitem__("barra_windows", bool(barra_win_var.get())))
     panel_qt_var = tk.BooleanVar(value=bool(ST.get("panel_qt", True)))
     opt_check("Panel de la bandeja nuevo (Qt): animaciones suaves y bordes lisos", panel_qt_var, "vista").configure(
         command=lambda: ST.__setitem__("panel_qt", bool(panel_qt_var.get())))
@@ -18739,6 +18973,7 @@ def build_ui():
         st["theme"] = theme_var.get()
         st["tray"] = bool(tray_var.get())
         st["panel_qt"] = bool(panel_qt_var.get())
+        st["barra_windows"] = bool(barra_win_var.get())
         st["autostart"] = bool(autostart_var.get())
         st["ask_admin"] = bool(ask_admin_var.get())
         st["gm_auto"] = bool(gm_auto_var.get())
@@ -22007,6 +22242,7 @@ def build_ui():
                 log_event("INFO", "Ventana oculta en la bandeja con la X (modo inicio con Windows)")
             return
         close()
+    root._cerrar_x = on_close_button
 
     # ---- actualizaciones (ver update_* más arriba)
     UPD = {"local": (None, None), "online": None, "busy": False, "note": "", "scan": False}
