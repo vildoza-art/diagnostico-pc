@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.0 Tema oscuro con los colores de Steam en la ventana grande y en el panel de la bandeja: azul acero, celeste
+         de acento, tarjetas casi cuadradas con borde azulado, barra lateral casi negra y botones a la derecha de
+         cada tarjeta (verde el principal, azules los demás). Al cambiar de sección, la raya celeste se desliza y el
+         contenido entra en cascada (≈0,3 s). Sin el efecto vidrio (no sacaba fotos de lo de atrás: menos recursos).
   1.65.1 Panel Qt: los botones ya no llevan la rayita de color arriba (como el diseño aprobado). La versión de abajo
          vuelve a ser un botón: busca si hay una nueva o, si hay, la instala (como en el panel de antes).
   1.65.0 Panel de la bandeja nuevo hecho con Qt: vidrio de verdad (lo de atrás se ve borroso), sombras, bordes lisos,
@@ -508,7 +512,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.65.1"
+VERSION = "1.66.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -526,10 +530,14 @@ LIGHT_BG = "#e2e6ec"                                    # fondo del modo claro (
 CARD_COLORS = ("#2a78d6", "#1f9d55", "#0f8b8d", "#d08a00", "#7a5af5", "#c2417e")
 # modo oscuro "gamer": fondo casi negro y acentos neón (se elige en Opciones avanzadas → Apariencia)
 THEMES = ("Oscuro", "Claro")
-DARK = {"bg": "#14161c", "surf": "#1c2030", "surf2": "#262b3d", "fg": "#e6e8ee", "muted": "#8a90a0",
-        "border": "#3a4256", "head": "#0e1015", "neon": "#00e5ff", "text_bg": "#0e1015", "text_fg": "#c4cbdb",
-        "trough": "#232838", "disabled": "#5a6070", "warn_bg": "#3a2c00", "warn_fg": "#ffcc66"}
-CARD_COLORS_DARK = ("#00e5ff", "#39ff88", "#2ee6c8", "#ffb000", "#b26bff", "#ff4fa3")
+# tema oscuro con los colores de Steam (1.66): azul acero, celeste de acento y verde para el botón principal
+DARK = {"bg": "#1b2838", "surf": "#16202d", "surf2": "#1f2e3f", "fg": "#e1e7ec", "muted": "#8f98a0",
+        "border": "#2a3f5a", "head": "#171a21", "neon": "#66c0f4", "text_bg": "#10161e", "text_fg": "#c7d5e0",
+        "trough": "#233246", "disabled": "#4b5a6b", "warn_bg": "#3a2c00", "warn_fg": "#ffcc66"}
+CARD_COLORS_DARK = ("#66c0f4",) * 6                     # un solo acento, como Steam (el color lo dan los íconos)
+STEAM_VERDE = ("#79b52a", "#4f7f17")                     # botón principal (arriba, abajo)
+STEAM_AZUL = ("#47b4ff", "#1f5fd0")                      # botones de cada acción
+R_CARD = 6                                               # esquinas: tarjetas casi cuadradas; botones y chips redondos
 # etiquetas del equipo en modo oscuro: fondo oscuro teñido + texto claro del color de la marca
 BADGE_DARK = {"#c62828": ("#3a0d14", "#ff6b7d"), "#4e8a00": ("#16300a", "#8fe05a"),
               "#0a84d6": ("#0a2740", "#5cc0ff"), "#2d3e55": ("#1c2130", "#aab3c8")}
@@ -540,6 +548,9 @@ BTN_NET = "Probar la red"
 BTN_CHECK, BTN_RAM, BTN_RAM_STOP, BTN_HTML = "Chequeo de la PC", "Test de memoria RAM", "Detener test de RAM", "Ver resultados"
 BTN_ICON = {BTN_REFRESH: "refresh", BTN_NET: "wifi", BTN_GAME: "device-gamepad-2", BTN_GAME_STOP: "player-stop", BTN_PCM: "adjustments", BTN_CHECK: "stethoscope",
             BTN_RAM: "stack-2", BTN_RAM_STOP: "player-stop", BTN_HTML: "report-analytics"}
+CARD_CTA = {BTN_GAME: ("Empezar", True), BTN_PCM: ("Abrir", False), BTN_REFRESH: ("Refrescar", False),
+            BTN_RAM: ("Probar", False), BTN_NET: ("Probar", False), BTN_CHECK: ("Revisar", False),
+            BTN_HTML: ("Ver", False)}
 
 
 # logo del programa (PNG en base64, dentro del propio .pyw): ícono de la ventana y de la barra de tareas, y cabecera
@@ -10524,7 +10535,7 @@ def qt_panel_clase():
 
     class Card(QWidget):
         """Tarjeta: fondo apenas más claro, borde fino, rayita de color arriba y brillo suave al pasar el mouse."""
-        def __init__(s, acento=None, hero=False, radio=12, sombra=True, accion=None):
+        def __init__(s, acento=None, hero=False, radio=R_CARD, sombra=True, accion=None):
             super().__init__()
             s.h, s.acento, s.hero, s.radio, s.accion = 0.0, acento, hero, radio, accion
             s.enter_cb = s.leave_cb = None
@@ -10569,15 +10580,21 @@ def qt_panel_clase():
             r = QRectF(s.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
             path = QPainterPath()
             path.addRoundedRect(r, s.radio, s.radio)
-            if s.hero:
-                g = QLinearGradient(r.topLeft(), r.bottomRight())
-                g.setColorAt(0, QColor(139, 92, 246, 235))
-                g.setColorAt(1, QColor(34, 211, 238, 215))
+            if s.hero:                                   # botón principal verde, como el "Jugar" de Steam
+                g = QLinearGradient(r.topLeft(), r.bottomLeft())
+                g.setColorAt(0, QColor(STEAM_VERDE[0]))
+                g.setColorAt(1, QColor(STEAM_VERDE[1]))
                 p.fillPath(path, g)
-                p.fillPath(path, QColor(255, 255, 255, int(30 * s.h)))
-            else:
-                p.fillPath(path, QColor(255, 255, 255, 20 + int(18 * s.h)))
-                p.setPen(QPen(QColor(255, 255, 255, 32 + int(45 * s.h)), 1))
+                p.fillPath(path, QColor(255, 255, 255, int(26 * s.h)))
+            else:                                        # tarjeta sólida azul oscuro, borde que se ilumina celeste
+                p.fillPath(path, QColor(DARK["surf"]))
+                p.fillPath(path, QColor(102, 192, 244, int(16 * s.h)))
+                c_ = QColor(DARK["border"])
+                b_ = QColor(DARK["neon"])
+                k = s.h
+                p.setPen(QPen(QColor(int(c_.red() + (b_.red() - c_.red()) * k),
+                                     int(c_.green() + (b_.green() - c_.green()) * k),
+                                     int(c_.blue() + (b_.blue() - c_.blue()) * k)), 1))
                 p.drawPath(path)
                 if s.acento:
                     p.save()
@@ -10590,7 +10607,7 @@ def qt_panel_clase():
         """Barra de progreso fina. frac None = sin porcentaje real: una franja que va y viene."""
         def __init__(s, alto=5):
             super().__init__()
-            s.frac, s.c1, s.c2, s.ph = 0.0, "#22d3ee", "#a78bfa", 0.0
+            s.frac, s.c1, s.c2, s.ph = 0.0, "#66c0f4", "#417a9b", 0.0
             s.setFixedHeight(alto)
             s.an = QVariantAnimation(s)
             s.an.setDuration(1600)
@@ -10616,7 +10633,7 @@ def qt_panel_clase():
             r = QRectF(s.rect())
             rad = r.height() / 2
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 28))
+            p.setBrush(QColor(DARK["trough"]))
             p.drawRoundedRect(r, rad, rad)
             g = QLinearGradient(r.topLeft(), r.topRight())
             g.setColorAt(0, QColor(s.c1))
@@ -10654,7 +10671,7 @@ def qt_panel_clase():
         def paintEvent(s, e):
             p = QPainter(s)
             p.setRenderHint(QPainter.Antialiasing)
-            off, on = QColor(255, 255, 255, 40), QColor("#a855f7")
+            off, on = QColor(DARK["trough"]), QColor("#1a9fff")
             k = s.k
             c = QColor(int(off.red() + (on.red() - off.red()) * k), int(off.green() + (on.green() - off.green()) * k),
                        int(off.blue() + (on.blue() - off.blue()) * k), int(off.alpha() + (255 - off.alpha()) * k))
@@ -10686,7 +10703,9 @@ def qt_panel_clase():
             tt = QVBoxLayout()
             tt.setSpacing(0)
             tt.addWidget(s.lbl("Diagnóstico", 13, QFont.DemiBold))
-            tt.addWidget(s.lbl("PC · JUEGOS", 7.5, QFont.DemiBold, 150))
+            pj = s.lbl("PC · JUEGOS", 7.5, QFont.DemiBold, 255)
+            s.color(pj, DARK["neon"], 255)
+            tt.addWidget(pj)
             hd.addLayout(tt)
             hd.addStretch(1)
             xb = Card(radio=9, sombra=False, accion=s.cerrar)
@@ -11097,64 +11116,22 @@ def qt_panel_clase():
                 s.ubicar()
 
         # ---- vidrio: lo de atrás, borroso
-        def tomar_fondo(s, x, y, w, h):
-            try:
-                img = QGuiApplication.primaryScreen().grabWindow(0, x, y, w, h).toImage()
-                if img.isNull():
-                    return None
-                for k in (10, 4):
-                    chica = img.scaled(max(1, img.width() // k), max(1, img.height() // k), Qt.IgnoreAspectRatio,
-                                       Qt.SmoothTransformation)
-                    img = chica.scaled(img.width(), img.height(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-                return QPixmap.fromImage(img)
-            except Exception:
-                log_event("WARN", "Panel Qt: no se pudo tomar el fondo", sys.exc_info())
-                return None
-
-        def refrescar_fondo(s):
-            """Con el panel abierto: por un instante se excluye de las capturas (Windows 10 2004+) para fotografiar
-            lo que tapa, y se vuelve a incluir."""
-            if not s.api.get("vidrio") or not IS_WINDOWS or s.cerrando:
-                return
-            try:
-                hw = ctypes.c_void_p(int(s.winId()))
-                u32 = ctypes.windll.user32
-                if not u32.SetWindowDisplayAffinity(hw, 0x11):
-                    return
-                try:
-                    QApplication.processEvents()
-                    time.sleep(0.04)
-                    g = s.geometry()
-                    f = s.tomar_fondo(g.x(), g.y(), g.width(), g.height())
-                finally:
-                    u32.SetWindowDisplayAffinity(hw, 0)
-                if f is not None:
-                    s.fondo = f
-                    s.update()
-            except Exception:
-                log_event("WARN", "Panel Qt: no se pudo refrescar el fondo", sys.exc_info())
-
         def paintEvent(s, e):
             p = QPainter(s)
             p.setRenderHint(QPainter.Antialiasing)
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             r = QRectF(s.rect())
-            if s.fondo is not None:
-                p.drawPixmap(s.rect(), s.fondo)
-                p.fillRect(r, QColor(14, 17, 28, 150))
-            else:
-                p.fillRect(r, QColor(16, 20, 32))
-            g1 = QRadialGradient(QPointF(r.width() * 0.05, -20), r.width() * 0.75)
-            g1.setColorAt(0, QColor(139, 92, 246, 60))
-            g1.setColorAt(1, QColor(139, 92, 246, 0))
+            g0 = QLinearGradient(r.topLeft(), r.bottomLeft())     # azul acero de Steam, más oscuro abajo
+            g0.setColorAt(0, QColor(DARK["bg"]))
+            g0.setColorAt(1, QColor("#171d25"))
+            p.fillRect(r, g0)
+            g1 = QRadialGradient(QPointF(r.width() * 0.9, -30), r.width() * 0.8)
+            g1.setColorAt(0, QColor(102, 192, 244, 38))
+            g1.setColorAt(1, QColor(102, 192, 244, 0))
             p.fillRect(r, g1)
-            g2 = QRadialGradient(QPointF(r.width(), r.height()), r.width() * 0.8)
-            g2.setColorAt(0, QColor(34, 211, 238, 40))
-            g2.setColorAt(1, QColor(34, 211, 238, 0))
-            p.fillRect(r, g2)
-            p.setPen(QPen(QColor(255, 255, 255, 38), 1))
+            p.setPen(QPen(QColor(DARK["border"]), 1))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
             p.end()
 
         # ---- abrir, ubicar y cerrar
@@ -11175,8 +11152,6 @@ def qt_panel_clase():
             s.refrescar()
             s.adjustSize()
             x, y, w, h = s.lugar()
-            if s.api.get("vidrio"):
-                s.fondo = s.tomar_fondo(x, y, w, h)
             s.setGeometry(x, y, w, h)
             s.setWindowOpacity(0.0)
             s.show()
@@ -11195,13 +11170,10 @@ def qt_panel_clase():
             s._an = a1
             s.raise_()
             s.activateWindow()
-            QTimer.singleShot(1200, s.refrescar_fondo)
 
         def changeEvent(s, e):
             if e.type() == QEvent.ActivationChange and s.isVisible() and not s.cerrando:
-                if s.isActiveWindow():
-                    QTimer.singleShot(60, s.refrescar_fondo)
-                else:
+                if not s.isActiveWindow():
                     QTimer.singleShot(150, s.ver_foco)
             super().changeEvent(e)
 
@@ -14555,9 +14527,9 @@ def build_ui():
     F_DESCB = tkfont.Font(root=root, family=base_font, size=9, weight="bold")
     # progreso dentro de la tarjeta que lo lanzó (en vez de una barra abajo de la ventana)
     PGC = {"card": None, "next": None, "done": None, "anim": None, "hide": None}
-    DK_FACE = (("#1b2436", "#121926", "#2a3850") if DK else ("#f4f6f9", "#eceff3", "#c8cfd9"))
+    DK_FACE = (("#1a2737", "#16202d", "#2a3f5a") if DK else ("#f4f6f9", "#eceff3", "#c8cfd9"))
     DECK = {"imgs": {}, "use": {}, "gen": 0, "glow": [], "w": 0, "hover": None, "zone": None}
-    GLOWS = ((("#00c2d4", 0.55), ("#7a3cf0", 0.55), ("#ff2f8a", 0.40)) if DK else
+    GLOWS = ((("#66c0f4", 0.16), ("#2f6f9f", 0.38), ("#0d131a", 0.55)) if DK else
              (("#3fa9c4", 0.34), ("#8a72d6", 0.28), ("#d4689a", 0.22)))     # claro: tonos apagados, se ven sin encandilar
 
     def deck_img(key, make):
@@ -14585,7 +14557,7 @@ def build_ui():
     def face_img(w, h, color, hover, on=True):
         """Fondo de la tarjeta. hover: de 0 a 1 (se redondea a cuartos: así el brillo entra en 4 pasos suaves y
         cada paso se dibuja una sola vez)."""
-        r_, m_ = px(16), px(12)
+        r_, m_ = px(R_CARD), px(12)
         lv = round(max(0.0, min(1.0, float(hover))) * 4) / 4.0
 
         def make():
@@ -14593,9 +14565,9 @@ def build_ui():
             if lv:
                 top = mix_color(top, color, 0.06 * lv)
             return photo_rgba(*card_rgba(w, h, r_, m_, top, bot, mix_color(line, color, lv) if lv else line,
-                                         line=color if on else line, line_h=max(2, px(3)),
+                                         line=None, line_h=0,
                                          glow=color if lv else None, glow_a=(0.45 if DK else 0.30) * lv,
-                                         face_a=0.80 if DK else 0.96, bw=max(1.0, px(1.2))))
+                                         face_a=0.94 if DK else 0.96, bw=max(1.0, px(1.2))))
         return deck_img(("face", w, h, color, lv, on), make)
 
     def icobox_img(color, on=True):
@@ -14716,6 +14688,31 @@ def build_ui():
             tx = x0 + pad + px(44) + px(14)
             cz_ = px(44) if s._cancel_shown() else 0
             tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0) - cz_)
+            # botón de la derecha, como en Steam (verde el principal, azul los demás); toda la tarjeta sigue siendo
+            # el botón: esto solo deja claro qué hace. Mientras corre algo, no va.
+            cta_ = CARD_CTA.get(s._base_text) if (on and not s._prog() and s._text == s._base_text
+                                                   and s._state == "normal") else None
+            if "cta" not in it:
+                it["cta"] = deck.create_image(0, 0, anchor="e", tags=(s._tag,), state="hidden")
+                it["ctat"] = deck.create_text(0, 0, anchor="center", font=F_DESCB, fill="#ffffff", tags=(s._tag,),
+                                              state="hidden")
+            if cta_ and tw > px(260):
+                lab_, verde_ = cta_
+                cw_, ch_ = F_DESCB.measure(lab_) + px(34), px(32)
+                xr_ = x1 - pad - (s._more_w if s._more_shown() else 0)
+                g_ = STEAM_VERDE if verde_ else STEAM_AZUL
+                if s._hl and s._hl >= 0.5:
+                    g_ = (mix_color(g_[0], "#ffffff", 0.12), mix_color(g_[1], "#ffffff", 0.10))
+                deck.coords(it["cta"], xr_, (y0 + y1) // 2)
+                deck.itemconfigure(it["cta"], state="normal", image=deck_img(
+                    ("cta", cw_, ch_, g_), lambda: photo_rgba(*card_rgba(cw_, ch_, px(3), 0, g_[0], g_[1], g_[1],
+                                                                       bw=0.0))))
+                deck.coords(it["ctat"], xr_ - cw_ // 2, (y0 + y1) // 2)
+                deck.itemconfigure(it["ctat"], text=lab_, state="normal")
+                tw -= cw_ + px(14)
+            else:
+                deck.itemconfigure(it["cta"], state="hidden", image="")
+                deck.itemconfigure(it["ctat"], state="hidden")
             deck.coords(it["t"], tx, y0 + px(15))
             deck.itemconfigure(it["t"], text=s._text, width=tw, fill=CARD_FG if on else CARD_MUT)
             tb = deck.bbox(it["t"]) or (0, 0, 0, y0 + px(36))
@@ -15260,10 +15257,8 @@ def build_ui():
     def tile_img(w, h, col):
         def make():
             top, bot, line = DK_FACE
-            top = mix_color(top, col, 0.05 if DK else 0.03)
-            return photo_rgba(*card_rgba(w, h, px(14), 0, top, bot, mix_color(line, col, 0.25), line=col,
-                                         line_h=max(2, px(3)), face_a=0.82 if DK else 0.96,
-                                         bw=max(1.0, px(1.0))))
+            return photo_rgba(*card_rgba(w, h, px(R_CARD), 0, top, bot, line, line=None, line_h=0,
+                                         face_a=0.92 if DK else 0.96, bw=max(1.0, px(1.0))))
         return deck_img(("tile", w, h, col), make)
 
     def draw_tile(x, y, w_, h_, label, val, sub, frac, col, word="", icon=None):
@@ -15308,9 +15303,10 @@ def build_ui():
         m_ = px(12)
         def make():
             top, bot, line = DK_FACE
-            top = mix_color(top, col, 0.10 if DK else 0.06)
-            return photo_rgba(*card_rgba(w, h, px(14), m_, top, bot, col, line=col, line_h=max(2, px(3)), glow=col,
-                                         glow_a=0.45 if DK else 0.30, face_a=0.86 if DK else 0.96,
+            hc_ = ICO if DK else col
+            top = mix_color(top, hc_, 0.06 if DK else 0.06)
+            return photo_rgba(*card_rgba(w, h, px(R_CARD), m_, top, bot, hc_, line=None, line_h=0, glow=hc_,
+                                         glow_a=0.30 if DK else 0.30, face_a=0.92 if DK else 0.96,
                                          bw=max(1.0, px(1.2))))
         return deck_img(("tileh", w, h, col), make), m_
 
@@ -15365,9 +15361,9 @@ def build_ui():
 
     def nav_bg_img(w, h):
         top, bot, line = DK_FACE
-        f_ = mix_color(bot, "#000000", 0.30 if DK else 0.0) if DK else mix_color(bot, "#ffffff", 0.35)
+        f_ = DARK["head"] if DK else mix_color(bot, "#ffffff", 0.35)     # barra casi negra, como Steam
         return deck_img(("navbg", w, h), lambda: photo_rgba(*card_rgba(
-            w, h, 0, 0, f_, f_, f_, face_a=0.88 if DK else 0.94, bw=0.0)))
+            w, h, 0, 0, f_, f_, f_, face_a=1.0 if DK else 0.94, bw=0.0)))
 
     def side_draw():
         """Barra lateral fija (no se mueve con la rueda): logo, secciones y abajo Opciones, Detalles y Reportar."""
@@ -15400,20 +15396,33 @@ def build_ui():
                              tags=("side",))
         y_ += px(56) + px(18)
         run_pg = nav_page_of(PGC["card"]) if PGC.get("card") is not None and PG.get("running") else None
+        keys_ = [k_ for k_, _t, _i in NAV_ITEMS]
+        pos_ = NAV.get("sel_pos")
+        if pos_ is None and NAV["page"] in keys_:
+            pos_ = keys_.index(NAV["page"])
+
+        def nav_sel_draw(yy, k_, bar):
+            h_ = px(40)
+            x0_, x1_ = px(12), Wn - px(12)
+            acc_ = ICO if DK else UI_ACCENT
+            fill = mix_color(DK_FACE[0], acc_, k_)
+            deck.create_image(x0_, yy, anchor="nw", tags=("side",), image=deck_img(
+                ("navsel", x1_ - x0_, h_, fill), lambda: photo_rgba(*card_rgba(
+                    x1_ - x0_, h_, px(4), 0, fill, fill, fill, bw=0.0))))
+            if bar:
+                bw_, bh_ = max(3, px(3)), h_ - px(18)
+                deck.create_image(px(4), yy + px(9), anchor="nw", tags=("side",), image=deck_img(
+                    ("navbar", bw_, bh_, acc_), lambda: photo_rgba(*card_rgba(
+                        bw_, bh_, max(1, bw_ // 2), 0, acc_, acc_, acc_, bw=0.0))))
+        if pos_ is not None:
+            nav_sel_draw(y_ + int(round(pos_ * px(46))), 0.20 if DK else 0.16, bar=True)
 
         def item(key, text, icon, y_, fn, sel):
             h_ = px(40)
             x0_, x1_ = px(12), Wn - px(12)
             hov = NAV["hover"] == key
-            if sel or hov:
-                acc_ = ICO if DK else UI_ACCENT
-                fill = mix_color(DK_FACE[0], acc_, (0.20 if sel else 0.08) if DK else (0.16 if sel else 0.07))
-                deck.create_image(x0_, y_, anchor="nw", tags=("side",), image=pill_img(x1_ - x0_, h_, fill, fill))
-                bw_, bh_ = max(3, px(3)), h_ - px(18)
-                if sel:
-                    deck.create_image(px(4), y_ + px(9), anchor="nw", tags=("side",), image=deck_img(
-                        ("navbar", bw_, bh_, acc_), lambda: photo_rgba(*card_rgba(
-                            bw_, bh_, max(1, bw_ // 2), 0, acc_, acc_, acc_, bw=0.0))))
+            if hov and not sel:                       # la elegida se dibuja aparte (puede venir deslizándose)
+                nav_sel_draw(y_, 0.08 if DK else 0.07, bar=False)
             deck.create_image(x0_ + px(8) + px(14), y_ + h_ // 2, image=T(icon, 28), tags=("side",))
             if not cmp_:
                 deck.create_text(x0_ + px(8) + px(28) + px(12), y_ + h_ // 2, anchor="w", text=text, font=F_NAV,
@@ -15440,12 +15449,33 @@ def build_ui():
             y_ += px(46)
         deck.tag_raise("side")
 
+    NAV_ANIM_S = 0.24                     # lo que tarda cada parte en entrar
+    NAV_CASCADA_S = 0.045                 # cada fila entra un poquito después de la anterior
+    NAV_SUBE = 16                         # cuánto sube (px a 100 %) mientras entra
+
     def nav_go(page, anim=True):
-        """Cambia de sección: se redibuja solo el lado derecho y entra con un deslizamiento corto (≈0,12 s)."""
-        if page not in dict((k_, 1) for k_, _t, _i in NAV_ITEMS):
+        """Cambia de sección. La raya celeste de la barra se desliza hasta la nueva sección y el contenido entra en
+        cascada: cada fila aparece un poquito después de la anterior, subiendo y frenando suave (≈0,25-0,45 s). Solo
+        se mueve lo que ya está dibujado: no se redibuja nada en cada paso."""
+        keys_ = [k_ for k_, _t, _i in NAV_ITEMS]
+        if page not in keys_:
             return
-        same = page == NAV["page"]
+        old = NAV["page"]
+        same = page == old
         NAV["page"] = page
+        if NAV["anim"]:
+            try:
+                root.after_cancel(NAV["anim"])
+            except Exception:
+                pass
+            NAV["anim"] = None
+            for g_ in NAV.get("grupos", ()):      # la animación anterior quedó a medias: todo a su lugar
+                nav_grupo_fin(g_)
+        NAV["grupos"] = []
+        p0 = NAV.get("sel_pos")
+        if p0 is None:
+            p0 = float(keys_.index(old)) if old in keys_ else float(keys_.index(page))
+        NAV["sel_pos"] = None
         try:
             deck.yview_moveto(0)
         except Exception:
@@ -15453,39 +15483,89 @@ def build_ui():
         deck_render()
         if same or not anim or not anim_on():
             return
-        if NAV["anim"]:
-            try:
-                root.after_cancel(NAV["anim"])
-            except Exception:
-                pass
-        tags_ = ["dyn", "hov"] + [c_._tag for c_ in cards if c_._box[2] > c_._box[0]]
-        wins_ = [DECK[k_] for k_ in ("alerts", "resw") if k_ in DECK]
-        off = {"x": px(22)}
-        for t_ in tags_:
-            deck.move(t_, off["x"], 0)
-        for w_ in wins_:
-            deck.move(w_, off["x"], 0)
+        p1 = float(keys_.index(page))
+        # grupos que entran: cada tarjeta, los recuadros de avisos/resultado y el resto por franjas de alto
+        grupos = []
+        for c_ in cards:
+            if c_._box[2] > c_._box[0]:
+                grupos.append({"y": c_._box[1], "ids": list(deck.find_withtag(c_._tag))})
+        for k_ in ("alerts", "resw"):
+            if k_ in DECK and deck.itemcget(DECK[k_], "state") != "hidden":
+                try:
+                    grupos.append({"y": deck.coords(DECK[k_])[1], "ids": [DECK[k_]]})
+                except Exception:
+                    pass
+        franjas = {}
+        for i_ in deck.find_withtag("dyn"):
+            bb = deck.bbox(i_)
+            if bb:
+                franjas.setdefault(bb[1] // px(60), []).append(i_)
+        for f_, ids_ in franjas.items():
+            grupos.append({"y": f_ * px(60), "ids": ids_})
+        grupos.sort(key=lambda g_: g_["y"])
+        dy = px(NAV_SUBE)
+        filas = sorted({g_["y"] // px(40) for g_ in grupos})
+        for g_ in grupos:
+            g_["delay"] = min(8, filas.index(g_["y"] // px(40))) * NAV_CASCADA_S
+            g_["off"] = dy
+            g_["st"] = {i_: deck.itemcget(i_, "state") for i_ in g_["ids"]}
+            g_["vis"] = False
+            for i_ in g_["ids"]:
+                deck.move(i_, 0, dy)
+                deck.itemconfigure(i_, state="hidden")
+        NAV["grupos"] = grupos
         t0 = time.time()
+        fin_ = max([g_["delay"] for g_ in grupos] + [0]) + NAV_ANIM_S
+
+        def ease(e_):
+            return 1.0 - (1.0 - e_) ** 3
 
         def step():
-            e_ = min(1.0, (time.time() - t0) / 0.12)
-            want = int(round(px(22) * (1.0 - e_) ** 3))
-            dx = want - off["x"]
-            if dx:
-                for t_ in tags_:
-                    deck.move(t_, dx, 0)
-                for w_ in wins_:
-                    deck.move(w_, dx, 0)
-                off["x"] = want
-            if e_ < 1.0:
+            t_ = time.time() - t0
+            for g_ in grupos:
+                e_ = (t_ - g_["delay"]) / NAV_ANIM_S
+                if e_ <= 0:
+                    continue
+                if not g_["vis"]:
+                    g_["vis"] = True
+                    for i_ in g_["ids"]:
+                        deck.itemconfigure(i_, state=g_["st"].get(i_) or "normal")
+                want = int(round(dy * (1.0 - ease(min(1.0, e_)))))
+                if want != g_["off"]:
+                    for i_ in g_["ids"]:
+                        deck.move(i_, 0, want - g_["off"])
+                    g_["off"] = want
+            es_ = min(1.0, t_ / NAV_ANIM_S)                    # la raya celeste de la barra
+            NAV["sel_pos"] = None if es_ >= 1.0 else p0 + (p1 - p0) * ease(es_)
+            side_draw()
+            if t_ < fin_:
                 NAV["anim"] = root.after(ANIM_FRAME_MS, step)
             else:
                 NAV["anim"] = None
-                for c_ in cards:                      # las cajas de las tarjetas quedaron donde se dibujaron
-                    pass
+                for g_ in grupos:
+                    nav_grupo_fin(g_)
+                NAV["grupos"] = []
+        NAV["sel_pos"] = p0
+        side_draw()
         NAV["anim"] = root.after(ANIM_FRAME_MS, step)
 
+    def nav_grupo_fin(g_):
+        """Deja un grupo en su lugar final y visible (si la animación se cortó a mitad)."""
+        try:
+            if g_.get("off"):
+                for i_ in g_["ids"]:
+                    deck.move(i_, 0, -g_["off"])
+                g_["off"] = 0
+            if not g_.get("vis"):
+                g_["vis"] = True
+                for i_ in g_["ids"]:
+                    deck.itemconfigure(i_, state=g_["st"].get(i_) or "normal")
+        except tk.TclError:
+            pass
+
     root._nav = lambda p_: nav_go(p_, anim=False)
+    root._nav_anim = lambda p_: nav_go(p_)
+    root._nav_state = NAV
     root._nav_page = lambda: NAV["page"]
     root._side_hits = lambda: DECK.get("side_hits", ())
 
@@ -17193,11 +17273,8 @@ def build_ui():
     opt_row("Tema:", lambda fr: ttk.Combobox(fr, values=THEMES, textvariable=theme_var, state="readonly", width=10), "vista")
     tray_var = tk.BooleanVar(value=bool(ST.get("tray", True)))
     opt_check("Al minimizar, ir a la bandeja", tray_var, "vista")
-    vidrio_var = tk.BooleanVar(value=bool(ST.get("vidrio", True)))
-    opt_check("Efecto vidrio en el panel de la bandeja (fondo borroso)", vidrio_var, "vista").configure(
-        command=lambda: ST.__setitem__("vidrio", bool(vidrio_var.get())))
     panel_qt_var = tk.BooleanVar(value=bool(ST.get("panel_qt", True)))
-    opt_check("Panel de la bandeja nuevo (Qt): vidrio de verdad y animaciones suaves", panel_qt_var, "vista").configure(
+    opt_check("Panel de la bandeja nuevo (Qt): animaciones suaves y bordes lisos", panel_qt_var, "vista").configure(
         command=lambda: ST.__setitem__("panel_qt", bool(panel_qt_var.get())))
     QTI = {"busy": False, "cancel": threading.Event(), "q": queue.Queue()}
 
@@ -18487,7 +18564,6 @@ def build_ui():
         st["target"] = int(tv) if tv.isdigit() and 20 <= int(tv) <= 1000 else 0
         st["theme"] = theme_var.get()
         st["tray"] = bool(tray_var.get())
-        st["vidrio"] = bool(vidrio_var.get())
         st["panel_qt"] = bool(panel_qt_var.get())
         st["autostart"] = bool(autostart_var.get())
         st["ask_admin"] = bool(ask_admin_var.get())
@@ -20254,7 +20330,7 @@ def build_ui():
         except Exception:
             pass
         W_ = px(368)
-        glass = bool(ST.get("vidrio", True)) and vidrio_disponible()     # si Windows no puede, queda liso
+        glass = False                             # 1.66: sin vidrio (al usuario no le gustó); tema tipo Steam
         tema_ = "dark" if DK else "light"
         FC.clear()
         FC.update(FC_BASE)
@@ -21634,7 +21710,7 @@ def build_ui():
             else:
                 QF["uptime"] = None
             api_ = {"model": qf_model, "acts": QF_ACTS, "cerrado": qf_cerrado,
-                    "vidrio": bool(ST.get("vidrio", True)), "retener": lambda: MM.get("win") is not None}
+                    "vidrio": False, "retener": lambda: MM.get("win") is not None}
             w_ = Panel(api_)
             QF["w"] = w_
             w_.mostrar()
