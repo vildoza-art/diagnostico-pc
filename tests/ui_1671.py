@@ -28,6 +28,14 @@ def b():
     pg = root._nav_page()
     dk.event_generate("<Motion>", x=W - 10, y=14); root.update()
     assert any(dk.itemcget(i, "fill") == "#c42b1c" for i in dk.find_withtag("wbar") if dk.type(i) == "rectangle")
+    # 1.68.4: la flecha de agrandar (borde de arriba) no queda puesta al salir del borde
+    dk.event_generate("<Motion>", x=500, y=1); root.update()
+    assert dk.cget("cursor") == "sb_v_double_arrow", dk.cget("cursor")
+    dk.event_generate("<Motion>", x=500, y=14); root.update()
+    assert dk.cget("cursor") == "", dk.cget("cursor")
+    dk.event_generate("<Motion>", x=500, y=1); root.update()
+    dk.event_generate("<Motion>", x=500, y=300); root.update()
+    assert dk.cget("cursor") != "sb_v_double_arrow", dk.cget("cursor")
     assert not ERR
     print("OK ui_1671")
   except Exception:

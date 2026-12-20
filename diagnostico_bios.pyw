@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.4 Al pasar el mouse por el borde de arriba de la ventana y salir, la flecha de agrandar (↕) ya no se queda
+         puesta: vuelve la flecha normal (o la manito si hay un botón) enseguida.
   1.68.3 Se arregló el cierre de golpe del programa: arrastrar una ventana desde la barra propia (la grande,
          Opciones, PC Manager) empezaba el arrastre de Windows adentro de un clic de Python, y si en ese momento
          corría una tarea programada (por ejemplo la que actualiza Opciones cada 2 s) Python 3.13 se cortaba solo
@@ -583,7 +585,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.3"
+VERSION = "1.68.4"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -15844,6 +15846,8 @@ def build_ui():
                 DECK["hover"]._paint(None)
                 DECK["hover"], DECK["zone"] = None, None
             return
+        if DECK.get("cur") in ("sb_v_double_arrow", "size_nw_se", "size_ne_sw"):
+            set_cursor("")                       # salió del borde de arriba: vuelve la flecha normal enseguida
         over2 = deck_motion2(e)
         c_, z_ = deck_hit(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None)
         if over2 and c_ is None:
