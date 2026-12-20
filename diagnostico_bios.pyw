@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.9 PanelPC (la página del celular, la tablet o la TV) tiene un diseño nuevo con los colores del programa
+         (azul oscuro como Steam, tarjetas lisas, un solo azul y el verde para los FPS) y es el que se ve primero.
+         Los otros diseños siguen: se cambian tocando "PANEL PC" arriba a la izquierda.
   1.68.8 La ventana "Ver la PC en el celular" ya no se estira ni salta al moverla: con la barra propia, Windows le
          recalculaba mal el tamaño a las ventanas de tamaño fijo (también Reportar y Refrescar). Además la guía solo
          reacomoda sus textos cuando cambian de verdad, con lugar fijo para el aviso de abajo.
@@ -598,7 +601,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.8"
+VERSION = "1.68.9"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -3918,6 +3921,26 @@ body{background:#060912;
   padding:2vmin 5vmin;border-radius:2vmin;background:rgba(0,0,0,.8);color:#fff;font-size:5vmin;font-weight:bold;letter-spacing:.6vmin}
 #top b{cursor:pointer}
 .card.alerta .in{border-color:#f43f5e!important;-webkit-animation:lat 1s infinite alternate!important;animation:lat 1s infinite alternate!important}
+.t-steam body{background:#1b2838;background-image:-webkit-linear-gradient(top,#1b2838 0%,#171a21 100%);
+  background-image:linear-gradient(180deg,#1b2838 0%,#171a21 100%)}
+.t-steam #fondo,.t-steam #scan,.t-steam .hud{display:none}
+.t-steam #top{background:#171a21;color:#8f98a0;border-bottom:.2vmin solid #2a3f5a;box-sizing:border-box}
+.t-steam #top b{color:#e1e7ec}
+.t-steam #grid{padding-top:.8vmin}
+.t-steam .card .in{background:#16202d;background-image:none;border:.2vmin solid #2a3f5a;border-radius:.8vmin;
+  box-shadow:0 .4vmin 1.4vmin rgba(0,0,0,.35)}
+.t-steam .card .in:before{display:none}
+.t-steam .marca{color:#66c0f4;opacity:.04}
+.t-steam .cab{color:#9fb3c8;letter-spacing:.35vmin}
+.t-steam .cab .max,.t-steam .uni,.t-steam .etq,.t-steam .det2,.t-steam .modelo{color:#8f98a0}
+.t-steam .det{color:#c7d5e0}
+.t-steam #jugando{background:#5c9a1f;background-image:-webkit-linear-gradient(top,#79b52a,#4f7f17);
+  background-image:linear-gradient(180deg,#79b52a,#4f7f17);border-radius:.6vmin;box-shadow:none;-webkit-animation:none;animation:none}
+.t-steam .segs{background:rgba(102,192,244,.15)}.t-steam .segs div{background:#66c0f4;box-shadow:none}
+.t-steam .ok{color:#8fe05a;text-shadow:none}.t-steam .mal{text-shadow:none}
+.t-steam #full{border-color:#2a3f5a;background:#3d4450;color:#e1e7ec}
+.t-steam #aviso{background:#3a2c00;color:#ffcc66;box-shadow:none}
+.t-steam #tema{background:#171a21;border:.2vmin solid #2a3f5a}
 .t-cockpit body{background:#0c0d10;background-image:-webkit-repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0,rgba(255,255,255,.03) 2px,transparent 2px,transparent 6px);
   background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.03) 0,rgba(255,255,255,.03) 2px,transparent 2px,transparent 6px)}
 .t-cockpit #fondo,.t-cockpit #scan,.t-cockpit .hud{display:none}
@@ -4209,18 +4232,23 @@ function linea(id, arr, col, desdeCero){
   x.stroke(); x.shadowBlur = 0;
 }
 var TEMAS = {
+  steam: {n: 'COMO EL PROGRAMA', cpu: '#66c0f4', gpu: '#66c0f4', fps: '#8fe05a', fps2: '#b7f08a', ram: '#66c0f4', red: '#66c0f4', hora: '#c7d5e0', brillo: false, estilo: 'arco'},
   neon: {n: 'NE&Oacute;N', cpu: '#ff7a30', gpu: '#22d3ee', fps: '#c060ff', fps2: '#d58bff', ram: '#4ade80', red: '#2dd4bf', hora: '#facc15', brillo: true, estilo: 'arco'},
   cockpit: {n: 'COCKPIT', cpu: '#ff4b2b', gpu: '#2b9bff', fps: '#ff2d2d', fps2: '#ffffff', ram: '#ffb000', red: '#36d97a', hora: '#ffb000', brillo: false, estilo: 'aguja'},
   terminal: {n: 'TERMINAL', cpu: '#33ff66', gpu: '#33ff66', fps: '#33ff66', fps2: '#33ff66', ram: '#33ff66', red: '#33ff66', hora: '#33ff66', brillo: true, estilo: 'barra'},
   mosaico: {n: 'MOSAICO', cpu: '#ffffff', gpu: '#ffffff', fps: '#ffffff', fps2: '#ffffff', ram: '#ffffff', red: '#ffffff', hora: '#ffffff', brillo: false, estilo: 'relleno'}
 };
-var ORDEN = ['cockpit', 'neon', 'terminal', 'mosaico'], TEMA = 'cockpit', ACC = TEMAS.cockpit;
+var ORDEN = ['steam', 'cockpit', 'neon', 'terminal', 'mosaico'], TEMA = 'steam', ACC = TEMAS.steam;
 function brillo(c, t){ return ACC.brillo ? '0 0 ' + t + ' ' + c : 'none'; }
 function guardarTema(k){ try { window.localStorage.setItem('panel_tema', k); } catch (e) {} }
 function leerTema(){
   var m = /[?&]tema=([a-z]+)/.exec(location.search); if (m && TEMAS[m[1]]) return m[1];
-  try { var k = window.localStorage.getItem('panel_tema'); if (k && TEMAS[k]) return k; } catch (e) {}
-  return 'cockpit';
+  try {
+    // 1.68.9: el diseño nuevo (como el programa) aparece una vez en cada aparato; después queda el que elijas
+    if (window.localStorage.getItem('panel_tema_v') !== '2') { window.localStorage.setItem('panel_tema_v', '2'); guardarTema('steam'); return 'steam'; }
+    var k = window.localStorage.getItem('panel_tema'); if (k && TEMAS[k]) return k;
+  } catch (e) {}
+  return 'steam';
 }
 function ponerTema(k){
   TEMA = k; ACC = TEMAS[k]; document.documentElement.className = 't-' + k;

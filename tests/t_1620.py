@@ -62,6 +62,6 @@ srv.detener()
 
 # temas en la página
 html = m["PANEL_PAGINA"]
-for t in ("neon:", "cockpit:", "terminal:", "mosaico:", ".t-cockpit", ".t-terminal", ".t-mosaico", "function aguja", "function barra", "function relleno", "id=\"c_ram\"", "localStorage", "img class=\"ico\""):
+for t in ("steam:", ".t-steam", "neon:", "cockpit:", "terminal:", "mosaico:", ".t-cockpit", ".t-terminal", ".t-mosaico", "function aguja", "function barra", "function relleno", "id=\"c_ram\"", "localStorage", "img class=\"ico\""):
     assert t in html, t
 print("OK t_1620")
