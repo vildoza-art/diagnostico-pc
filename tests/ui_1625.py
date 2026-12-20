@@ -46,7 +46,7 @@ def _p3():
     root.update()
     subprocess.run(["import", "-window", "root", os.path.join(OUT, "acerca.png")])
     print(R["title"], R["msgs"], R["about"])
-    assert R["msgs"] and R["about"] and "By: Vildoza-art" in R["title"]
+    assert R["msgs"] and R["about"] and R["title"] == "Diagnóstico PC"
     print("OK ui_1625"); os._exit(0)
 root.after(800, p1)
 root.mainloop()

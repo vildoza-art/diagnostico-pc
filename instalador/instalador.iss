@@ -3,7 +3,7 @@
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
 #endif
-#define MyAppName "Diagnóstico de PC y juegos"
+#define MyAppName "Diagnóstico PC"
 
 [Setup]
 AppId={{A5492B13-0779-4385-96BC-2D8850F3E240}

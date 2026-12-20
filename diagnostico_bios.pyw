@@ -17,6 +17,15 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.3 Se arregló el cierre de golpe del programa: arrastrar una ventana desde la barra propia (la grande,
+         Opciones, PC Manager) empezaba el arrastre de Windows adentro de un clic de Python, y si en ese momento
+         corría una tarea programada (por ejemplo la que actualiza Opciones cada 2 s) Python 3.13 se cortaba solo
+         (código 0xC0000409, lo encontró la caja negra). Ahora el arrastre se pide con PostMessage y empieza desde
+         el bucle normal de la ventana.
+         Nombre corto: "Diagnóstico PC" en la ventana, la barra de tareas, la bandeja y los accesos directos (los que
+         ya estaban con el nombre largo se renombran una vez). La marca By: Vildoza-art queda en Acerca de, en la
+         cabecera del código y en error_log.txt. Mientras se mide un juego, al apoyar el mouse en el ícono de la
+         bandeja se ve CPU y GPU en vivo (temperatura, uso y watts; se actualiza cada 2 s, sin costo).
   1.68.2 Doble clic en el ícono de la bandeja: también vale el aviso de "doble clic" de Windows (a veces había que
          hacer tres clics). Caja negra para encontrar el cierre solo: el programa guarda en memoria lo último que
          pasó (sin escribir a disco); si se cierra sin tocar Salir, queda en error_log.txt, y si desaparece de golpe
@@ -570,8 +579,11 @@ import shutil
 import base64
 import tempfile
 
-APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.2"
+APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra de tareas, bandeja y ventanas
+APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
+# marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
+# APP_TITLE = "Diagnóstico de PC y juegos"
+VERSION = "1.68.3"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -589,7 +601,7 @@ ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medici
                 ("acerca", "Acerca de"))
 EXPERT_SECTION = ("cc", "Curve Optimizer por núcleo (CoreCycler)")
 EXPERT_SHOW, EXPERT_HIDE = "▸ Mostrar opciones de experto (overclock)", "▾ Ocultar opciones de experto"
-WINDOW_TITLE = "%s v%s — %s" % (APP_TITLE, VERSION, CREDITO)
+WINDOW_TITLE = APP_TITLE        # (la marca By: Vildoza-art queda en Acerca de, la cabecera del código y error_log.txt)
 # colores de la interfaz (estilos fijos: no cuestan nada mientras el programa corre)
 UI_ACCENT, UI_ACCENT_SUB = "#1f4e8c", "#c9d8ef"
 LIGHT_BG = "#e2e6ec"                                    # fondo del modo claro (no blanco: encandila menos)
@@ -922,8 +934,16 @@ def marco_mover(win, borde=None):
         hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
         if hwnd not in MARCOS:
             return
+        from ctypes import wintypes
+        pt = wintypes.POINT()
+        u32.GetCursorPos(ctypes.byref(pt))
         u32.ReleaseCapture()
-        u32.SendMessageW(hwnd, 0x00A1, {None: 2, "n": 12, "nw": 13, "ne": 14}[borde], 0)   # WM_NCLBUTTONDOWN
+        # PostMessage (no SendMessage): arrastrar es un bucle de Windows que sigue atendiendo al programa; si se
+        # empezara acá adentro (dentro de un clic que está atendiendo Python), cualquier tarea programada que
+        # corriera durante el arrastre hacía caer el programa (Python 3.13: "falla grave", código 0xC0000409).
+        # Mandado con PostMessage, el arrastre empieza un instante después, desde el bucle normal de la ventana.
+        u32.PostMessageW(wintypes.HWND(hwnd), 0x00A1, {None: 2, "n": 12, "nw": 13, "ne": 14}[borde],
+                         ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF))   # WM_NCLBUTTONDOWN
     except Exception:
         pass
 
@@ -2680,20 +2700,41 @@ def format_dump(snap, title):
 
 
 def live_summary(snap):
-    """Valores resumidos para mostrar en pantalla durante el monitoreo."""
+    """Valores resumidos para mostrar en pantalla durante el monitoreo: CPU (temperatura, watts, uso) y GPU
+    (temperatura del núcleo, watts, uso). Lo que no se pudo leer queda en None. Lógica pura."""
     temp = power = load = None
+    gtemp = gpower = gload = None
     for (ht, hn, st, sn), v in snap.items():
-        if "cpu" not in ht.lower():
-            continue
+        h_ = ht.lower()
         s = st.lower()
         n = sn.lower()
-        if s == "temperature":
-            temp = v if temp is None else max(temp, v)
-        elif s == "power" and "package" in n:
-            power = v
-        elif s == "load" and "total" in n:
-            load = v
-    return temp, power, load
+        if "cpu" in h_:
+            if s == "temperature":
+                temp = v if temp is None else max(temp, v)
+            elif s == "power" and "package" in n:
+                power = v
+            elif s == "load" and "total" in n:
+                load = v
+        elif "gpu" in h_:
+            if s == "temperature" and ("core" in n or n in ("gpu", "gpu temperature")) and "hot" not in n:
+                gtemp = v if gtemp is None else max(gtemp, v)
+            elif s == "power" and ("package" in n or "total" in n or n in ("gpu power", "gpu")):
+                gpower = v if gpower is None else max(gpower, v)
+            elif s == "load" and ("core" in n or n in ("gpu", "gpu utilization", "gpu load")) and "memory" not in n:
+                gload = v if gload is None else max(gload, v)
+    return temp, power, load, gtemp, gpower, gload
+
+
+def tray_tip_texto(vals):
+    """Texto del ícono de la bandeja al apoyar el mouse mientras se mide un juego (Windows corta en 127)."""
+    t, p, l = vals[0], vals[1], vals[2]
+    gt, gp, gl = (list(vals[3:6]) + [None, None, None])[:3]
+    f = lambda v, u: ("%.0f%s" % (v, u)) if v is not None else "—"
+    lin = ["%s · midiendo" % APP_TITLE,
+           "CPU %s · %s · %s" % (f(t, " °C"), f(l, " %"), f(p, " W"))]
+    if any(v is not None for v in (gt, gp, gl)):
+        lin.append("GPU %s · %s · %s" % (f(gt, " °C"), f(gl, " %"), f(gp, " W")))
+    return "\n".join(lin)[:127]
 
 
 def start_stress(seconds):
@@ -4984,6 +5025,34 @@ def update_check_source(data):
     if 'if __name__ == "__main__":' not in txt[-3000:]:      # cortado justo en un fin de línea: compila, pero falta el final
         return None, "el archivo está incompleto o dañado (le falta el final)"
     return m.group(1), None
+
+
+def accesos_renombrar(carpetas=None):
+    """Los accesos directos del escritorio y del menú Inicio con el nombre viejo ("Diagnóstico de PC y juegos")
+    pasan a llamarse con el nombre corto. Solo se renombra (no se borra ni se crea nada); si ya existe uno con el
+    nombre nuevo, no se toca. Devuelve la lista de rutas renombradas."""
+    hechos = []
+    if carpetas is None:
+        carpetas = []
+        if IS_WINDOWS:
+            try:
+                import ctypes
+                for csidl in (0x19, 0x10, 0x17, 0x02):        # escritorio público y propio, menú Inicio común y propio
+                    b_ = ctypes.create_unicode_buffer(520)
+                    if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, b_) == 0 and b_.value:
+                        carpetas.append(b_.value)
+            except Exception:
+                pass
+    for c_ in carpetas:
+        viejo = os.path.join(c_, APP_TITLE_VIEJO + ".lnk")
+        nuevo = os.path.join(c_, APP_TITLE + ".lnk")
+        try:
+            if os.path.isfile(viejo) and not os.path.exists(nuevo):
+                os.rename(viejo, nuevo)
+                hechos.append(nuevo)
+        except OSError:
+            pass
+    return hechos
 
 
 def downloads_dir():
@@ -14475,7 +14544,7 @@ HELP_TEXT = (
 )
 
 
-SETTINGS_KEYS = {"theme": "Oscuro", "panel_qt": True, "barra_windows": False, "tray": True, "autostart": False, "ask_admin": True, "target": 0, "game": "", "source": "Automática", "expected": "Automático", "days": 7,
+SETTINGS_KEYS = {"theme": "Oscuro", "nombre_v": 0, "panel_qt": True, "barra_windows": False, "tray": True, "autostart": False, "ask_admin": True, "target": 0, "game": "", "source": "Automática", "expected": "Automático", "days": 7,
                  "ram_min": 30, "ram_pct": 70, "hud": True,
                  "hud_mode": HUD_MODES[0], "hud_corner": HUD_CORNERS[0], "hud_size": "Normal",
                  "cc_on": False, "cc_dir": "", "co_values": "", "upd_checked": 0.0, "last_version": "", "upd_seen": "", "gm_auto": True,
@@ -19942,6 +20011,15 @@ def build_ui():
                         save_settings(dict(ST))
                     except Exception:
                         pass
+                if ST.get("nombre_v") != 1:
+                    ren_ = accesos_renombrar()
+                    ST["nombre_v"] = 1
+                    try:
+                        save_settings(dict(ST))
+                    except Exception:
+                        pass
+                    if ren_:
+                        log_event("INFO", "Accesos directos con el nombre corto", context="; ".join(ren_))
                 ex_ = autostart_exists()
                 if ex_ and is_admin() and ST.get("autostart_v") != AUTOSTART_V:
                     ok_a, _m = autostart_enable()          # tarea vieja (30 s de espera): se actualiza una vez
@@ -20039,8 +20117,24 @@ def build_ui():
         task_sources(False, pref, need_lhm=True, quiet=False)
         return S["sensors_ok"]
 
+    def tray_tip(txt):
+        """Texto del ícono de la bandeja: con datos en vivo mientras se mide un juego, y el nombre del programa el
+        resto del tiempo. Se cambia como mucho cada 2 s (es un aviso a Windows, no gasta)."""
+        ic_ = TRAY.get("icon")
+        if ic_ is None:
+            return
+        want = txt or APP_TITLE
+        if want == TRAY.get("tip") or (txt and time.time() - TRAY.get("tip_t", 0) < 2.0):
+            return
+        TRAY["tip"], TRAY["tip_t"] = want, time.time()
+        try:
+            ic_.icon.title = want
+        except Exception:
+            pass
+
     def release_sensors():
         """Cierra LibreHardwareMonitor cuando ya nada lo usa (HWiNFO no deja nada abierto)."""
+        tray_tip(None)
         busy_ = (S["pm"] is not None or (S["monitor"] is not None and S["monitor"].is_alive())
                  or (S["ramtest"] is not None and S["ramtest"].is_alive()))
         if busy_ or not S["lhm_open"]:
@@ -20878,6 +20972,7 @@ def build_ui():
                         prog_set(title="Registrando sensores — %s" % fmt_dur(secs), detail=sens_txt)
                     elif S["pm"] is not None and PG["running"] and not S["busy"]:
                         prog_set(detail="Sensores: " + sens_txt)
+                    tray_tip(tray_tip_texto(m[1]) if S["pm"] is not None else None)
                 elif kind == "monitor_done":
                     mon = S["monitor"]
                     S["mon_summary"] = mon.summary() if mon else None

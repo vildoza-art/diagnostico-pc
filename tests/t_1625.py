@@ -4,7 +4,7 @@ _ld = importlib.machinery.SourceFileLoader("diag", os.path.join(os.path.dirname(
 _sp = importlib.util.spec_from_loader("diag", _ld); d = importlib.util.module_from_spec(_sp); _ld.exec_module(d)
 import re
 assert re.fullmatch(r"SV-[A-Z0-9]{6}", d.PROGRAM_ID) and d.CREDITO == "By: Vildoza-art"
-assert d.WINDOW_TITLE == "Diagnóstico de PC y juegos v%s — By: Vildoza-art" % d.VERSION
+assert d.WINDOW_TITLE == "Diagnóstico PC"          # 1.68.3: nombre corto (la marca queda en Acerca de y en el registro)
 src = open(_ld.path, encoding="utf-8").read()
 assert "© 2026 Vildoza-art. Todos los derechos reservados." in src[:600] and d.PROGRAM_ID in src[:600]
 # primera línea del registro, también en un registro viejo, una sola vez
