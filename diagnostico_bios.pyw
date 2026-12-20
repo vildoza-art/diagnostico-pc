@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.7 Últimas partidas muestra también los juegos que jugaste sin medir (con "Sin medir" y cuándo): los de Steam
+         (Steam anota cuándo abriste cada uno) y los demás (Epic, EA, Battle.net, tu carpeta de juegos...) según la
+         lista de juegos que arma Windows y la carpeta Prefetch (necesita administrador). Solo juegos, nunca otros
+         programas. Se lee al abrir, en segundo plano y sin quedar vigilando.
   1.68.6 Reportar un problema, Refrescar PC y la guía del celular con el estilo nuevo: barra propia (sin la de
          Windows), títulos en mayúsculas como Steam y el botón principal en color (Mandar por mail y Activar en azul,
          Refrescar en verde).
@@ -591,7 +595,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.6"
+VERSION = "1.68.7"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -5678,6 +5682,98 @@ def prefetch_last_runs(exes, folder=None):
             if mt > out.get(k_, 0):
                 out[k_] = mt
     return out
+
+
+_JUEGO_SISTEMA_RE = re.compile(r"\\windows\\|\\windowsapps\\|\\program files( \(x86\))?\\(microsoft|windows|common "
+                               r"files|nvidia|amd|google|mozilla)|\\appdata\\local\\(microsoft|discord)", re.I)
+
+
+def juegos_conocidos(gcs=None, epic_dir=None):
+    """Los juegos instalados que Windows y Epic reconocen como juegos: {nombre.exe en minúsculas: nombre lindo}.
+    De la lista de juegos de la Barra de juego de Windows (registro: GameConfigStore, la arma Windows con lo que
+    detecta como juego, de cualquier tienda) y de Epic. Solo lectura. gcs/epic_dir: para pruebas."""
+    import ntpath                                  # rutas de Windows (también al probar en otro sistema)
+    out = {}
+
+    def agregar(ruta, nombre=None):
+        ruta = (ruta or "").strip().strip('"')
+        exe = ntpath.basename(ruta).lower()
+        if not exe.endswith(".exe") or exe in NOT_GAMES or any(x in exe for x in PANEL_NO_JUEGOS):
+            return
+        if _JUEGO_SISTEMA_RE.search(ruta) and not PANEL_GAME_PATH_RE.search(ruta):
+            return
+        if not nombre:
+            m_ = re.search(r"\\steamapps\\common\\([^\\]+)", ruta, re.I)
+            nombre = m_.group(1) if m_ else ntpath.basename(ntpath.dirname(ruta)) or game_label(exe)
+            if nombre.lower() in ("bin", "binaries", "win64", "x64", "game", "retail", "client"):
+                nombre = game_label(exe)
+        out.setdefault(exe, nombre)
+    if gcs is None:
+        gcs = []
+        if IS_WINDOWS:
+            try:
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"System\GameConfigStore\Children") as k_:
+                    i_ = 0
+                    while i_ < 2000:
+                        try:
+                            sub = winreg.EnumKey(k_, i_)
+                        except OSError:
+                            break
+                        i_ += 1
+                        try:
+                            with winreg.OpenKey(k_, sub) as s_:
+                                gcs.append(winreg.QueryValueEx(s_, "MatchedExeFullPath")[0])
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    for r_ in gcs:
+        agregar(r_)
+    if epic_dir is None and IS_WINDOWS:
+        epic_dir = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Epic", "EpicGamesLauncher", "Data",
+                                "Manifests")
+    try:
+        for n_ in (os.listdir(epic_dir) if epic_dir and os.path.isdir(epic_dir) else []):
+            if n_.lower().endswith(".item"):
+                try:
+                    with open(os.path.join(epic_dir, n_), encoding="utf-8", errors="replace") as f:
+                        j_ = json.load(f)
+                    agregar(ntpath.join(j_.get("InstallLocation") or "", j_.get("LaunchExecutable") or ""),
+                            j_.get("DisplayName"))
+                except (OSError, ValueError):
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def juegos_recientes(medidos=(), dias=30, n=8, steam=None, conocidos=None, runs=None, ahora=None):
+    """Los juegos que jugaste hace poco, los hayas medido o no: [{"name", "exe", "exes", "last", "mins", "running",
+    "src"}], el más nuevo primero. Steam anota cuándo abriste cada juego; para los demás (Epic, EA, Battle.net,
+    los de tu carpeta de juegos...) se mira la carpeta Prefetch de Windows (necesita administrador). Solo juegos
+    (nunca el navegador u otros programas). Los parámetros de más son para pruebas."""
+    ahora = ahora or time.time()
+    lim = ahora - dias * 86400
+    res = []
+    for a_ in (steam if steam is not None else steam_recent(8)):
+        if a_.get("last", 0) >= lim or a_.get("running"):
+            res.append(dict(a_, src="Steam", exe=(sorted(a_.get("exes") or []) or [""])[0]))
+    con = dict(conocidos if conocidos is not None else juegos_conocidos())
+    for g_ in medidos:
+        if g_:
+            con.setdefault(g_.lower(), game_label(g_))
+    if runs is None:
+        runs = prefetch_last_runs(list(con))
+    for exe, t_ in runs.items():
+        if t_ < lim:
+            continue
+        if any(exe in (a_.get("exes") or ()) or steam_matches_session(a_, exe) for a_ in res if a_["src"] == "Steam"):
+            continue                                       # ya está como juego de Steam (con su fecha de Steam)
+        res.append({"name": con.get(exe) or game_label(exe), "exe": exe, "exes": [exe], "last": t_, "mins": 0,
+                    "running": False, "src": "Windows"})
+    res.sort(key=lambda a_: (bool(a_.get("running")), a_["last"]), reverse=True)
+    return res[:n]
 
 
 def session_end_ts(sdir, sm):
@@ -16663,7 +16759,8 @@ def build_ui():
               ("database",),
               ("Red",) + (T["net"] if "net" in T else ("—", "tocá Probar la red", None, None, "")) + ("wifi",)]
         g_ = T.get("game")
-        tl.append(("Último juego", ("%s · %s" % (g_[0], g_[1])) if g_ else "—", g_[4] if g_ else "medí un juego",
+        tl.append(("Último juego", (("%s · %s" % (g_[0], g_[1])) if g_[1] else g_[0]) if g_ else "—",
+                   g_[4] if g_ else "medí un juego",
                    None, g_[2] if g_ else None, g_[3] if g_ else "", "device-gamepad-2"))
         acts = [lambda: card_go("PC Manager"), lambda: card_go("PC Manager"), lambda: card_go("Probar la red"),
                 (lambda d_=(LAST.get("rows") or [{}])[0].get("dir"): open_report(d_)) if (
@@ -17165,6 +17262,39 @@ def build_ui():
                 "fps_big": fps_big, "grade_pill": "%s · %s" % (fps_big, word),
                 "grade_col": LVL_COL_MAIN[GRADE_KIND.get(color, "warn")],
                 "has_rep": os.path.isfile(os.path.join(d, "informe.html"))})
+        # juegos jugados que no se midieron (Steam, Epic, EA...): también van, con "sin medir", ordenados por fecha
+        try:
+            t_rows = []
+            for r_, (d, sm) in zip(rows, ss):
+                try:
+                    t_rows.append((datetime.datetime.strptime(os.path.basename(d)[:15], "%Y%m%d_%H%M%S").timestamp(),
+                                   r_))
+                except Exception:
+                    t_rows.append((0, r_))
+            for a_ in (STEAM_UI.get("rec") or [])[:8]:
+                medida = None
+                for d, sm in all_:
+                    g_ = sm.get("game") or ""
+                    if (a_["src"] == "Steam" and steam_matches_session(a_, g_)) or g_.lower() == a_.get("exe"):
+                        medida = (d, sm)
+                        break
+                if medida and not a_.get("running") and a_["last"] <= session_end_ts(*medida) + 120:
+                    continue                                     # esa partida es la medida: ya está su fila
+                nm_ = re.sub(r"[™®©]", "", a_.get("name") or "").strip() or game_label(a_.get("exe"))
+                if any(r_["name"].lower() == nm_.lower() and r_.get("sin_medir") for _t, r_ in t_rows):
+                    continue
+                hrs_ = (" · %s en total" % human_dur(a_["mins"] * 60)) if a_.get("mins") and not compact else ""
+                cuando_ = "jugando ahora" if a_.get("running") else "jugado " + ago_text(a_["last"])
+                t_rows.append((time.time() if a_.get("running") else a_["last"], {
+                    "dir": None, "name": nm_, "icon": I("device-gamepad-2", 20, CARD_MUT), "sin_medir": True,
+                    "meta": cuando_ + ("" if compact else " · %s%s" % (
+                        "Steam" if a_["src"] == "Steam" else "fuera de Steam", hrs_)), "gm": False,
+                    "fps_small": "", "fps_big": "", "grade_pill": "Sin medir", "grade_col": UI_MUT,
+                    "has_rep": False}))
+            t_rows.sort(key=lambda x_: -x_[0])
+            rows = [r_ for _t, r_ in t_rows][:5]
+        except Exception:
+            log_event("WARN", "No se pudieron sumar los juegos sin medir", sys.exc_info())
         LAST["rows"] = rows
         cmp_ = ""
         if ss:
@@ -21952,7 +22082,7 @@ def build_ui():
         w_.after_idle(go)
 
     # ---- último juego (panel y ventana): lo medido + lo que anota Steam (leído en un hilo, solo al abrir)
-    STEAM_UI = {"st": None, "match": None, "pf": None, "busy": False}
+    STEAM_UI = {"st": None, "match": None, "pf": None, "rec": None, "busy": False}
 
     def steam_refresh_async():
         """Lee Steam en un hilo (no traba la interfaz) y avisa por la cola. Si ya está leyendo, no repite."""
@@ -21984,6 +22114,8 @@ def build_ui():
                                            "running": g_.lower() in live, "src": "pf", "match": known[g_]})
                 info["pf"].sort(key=lambda a_: -a_["last"])
                 info["pf"] = info["pf"][:3]
+                # todos los juegos jugados hace poco (medidos o no) para "Últimas partidas"
+                info["rec"] = juegos_recientes(list(known), steam=steam_recent(8))
             except Exception:
                 log_event("WARN", "No se pudo leer el último juego jugado", sys.exc_info())
             q.put(("steam_info", info))
@@ -21992,12 +22124,17 @@ def build_ui():
 
     def steam_info_done(info):
         STEAM_UI["busy"] = False
+        rec_changed = info.get("rec") != STEAM_UI.get("rec")
         changed = ((info.get("st"), info.get("match"), info.get("pf")) !=
                    (STEAM_UI["st"], STEAM_UI["match"], STEAM_UI["pf"]))
-        STEAM_UI.update(st=info.get("st"), match=info.get("match"), pf=info.get("pf"))
+        STEAM_UI.update(st=info.get("st"), match=info.get("match"), pf=info.get("pf"), rec=info.get("rec"))
         if changed:
             fly_last_render()
             main_steam_line()
+        if rec_changed:
+            refresh_last()
+
+    root._steam_info_done = lambda i_: steam_info_done(i_)      # para las pruebas automáticas
 
     def steam_top_newer(sd_, sm_=None):
         """El último juego abierto (Steam, o uno ya medido de otra app según Prefetch), si se abrió después de que
