@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.9 Al buscar caídas en el registro de eventos de Windows también se miran las de .NET (LibreHardwareMonitor,
+         que usa el panel para tablet cuando HWiNFO no está abierto).
   1.67.8 Opciones ordenadas como la ventana principal: lista de secciones a la izquierda (Apariencia, Modo juego,
          Medición, Indicador, Sensores, Panel celular/tablet, Memoria RAM, Informes, Actualizaciones, Experto,
          Acerca de) y a la derecha solo la elegida. Barra propia (sin la de Windows) y títulos en mayúsculas.
@@ -557,7 +559,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.8"
+VERSION = "1.67.9"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -1515,7 +1517,8 @@ def caidas_windows_leer(desde_s, correr=None):
             return subprocess.run(args, capture_output=True, text=True, timeout=15,
                                   creationflags=CREATE_NO_WINDOW, errors="replace").stdout
     ms = max(60000, int((time.time() - desde_s) * 1000))
-    q = ("*[System[(Provider[@Name='Application Error'] or Provider[@Name='Windows Error Reporting']) "
+    q = ("*[System[(Provider[@Name='Application Error'] or Provider[@Name='Windows Error Reporting'] or "
+         "Provider[@Name='.NET Runtime']) "
          "and TimeCreated[timediff(@SystemTime) <= %d]]]" % ms)
     try:
         out = correr(["wevtutil", "qe", "Application", "/q:" + q, "/rd:true", "/c:20", "/f:text"]) or ""
@@ -1530,7 +1533,8 @@ def caidas_windows_leer(desde_s, correr=None):
         lineas = [l_.strip() for l_ in ev.splitlines() if l_.strip()]
         desc = " | ".join(l_ for l_ in lineas if re.search(
             r"(?i)faulting|módulo|modulo|module|exception|excepción|excepcion|offset|desplazamiento|"
-            r"event name|nombre de evento|p[1-9]:|application|aplicaci", l_) and not l_.startswith(("Log Name", "Source", "Task", "Level", "Opcode", "Keyword", "User", "Computer")))
+            r"event name|nombre de evento|p[1-9]:|application|aplicaci|framework|exception info|"
+            r"información de excepción|stack|pila|   at |   en ", l_) and not l_.startswith(("Log Name", "Source", "Task", "Level", "Opcode", "Keyword", "User", "Computer")))
         res.append(((fecha.group(1) + " ") if fecha else "") + desc[:700])
     return res[:5]
 
@@ -1541,7 +1545,7 @@ def caidas_windows_revisar():
     if not (IS_WINDOWS and LOG_PATH):
         return
     # fuera de 'temporales' (esa carpeta se vacía al cerrar y se volvían a anotar las mismas caídas)
-    marca = os.path.join(os.path.dirname(LOG_PATH), "caidas_revisado.txt")
+    marca = os.path.join(os.path.dirname(LOG_PATH), "caidas_revisado2.txt")   # (2: ahora también mira .NET)
 
     def work():
         try:
