@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.4 Nueva tarjeta "Ver la PC en el celular" (en Inicio, Mi PC y Red): guía paso a paso para usar el panel en el
+         celular, la tablet o la TV, con botón para activarlo, la dirección y un código QR para escanear con la
+         cámara (el QR lo dibuja el programa, sin bibliotecas extra).
   1.67.3 Sin franja de arriba: minimizar / maximizar / cerrar van en el mismo fondo del programa (arriba a la
          derecha) y no hay texto de título; la ventana se arrastra desde la parte de arriba o desde el logo.
   1.67.2 Al actualizar desde el panel de la bandeja, la versión nueva vuelve a abrir el panel (antes parecía que se
@@ -544,7 +547,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.3"
+VERSION = "1.67.4"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -578,11 +581,12 @@ BTN_PCM = "PC Manager"
 BTN_REFRESH = "Refrescar PC"
 BTN_NET = "Probar la red"
 BTN_CHECK, BTN_RAM, BTN_RAM_STOP, BTN_HTML = "Chequeo de la PC", "Test de memoria RAM", "Detener test de RAM", "Ver resultados"
+BTN_PANEL = "Ver la PC en el celular"
 BTN_ICON = {BTN_REFRESH: "refresh", BTN_NET: "wifi", BTN_GAME: "device-gamepad-2", BTN_GAME_STOP: "player-stop", BTN_PCM: "adjustments", BTN_CHECK: "stethoscope",
-            BTN_RAM: "stack-2", BTN_RAM_STOP: "player-stop", BTN_HTML: "report-analytics"}
+            BTN_RAM: "stack-2", BTN_RAM_STOP: "player-stop", BTN_HTML: "report-analytics", BTN_PANEL: "device-mobile"}
 CARD_CTA = {BTN_GAME: ("Empezar", True), BTN_PCM: ("Abrir", False), BTN_REFRESH: ("Refrescar", False),
             BTN_RAM: ("Probar", False), BTN_NET: ("Probar", False), BTN_CHECK: ("Revisar", False),
-            BTN_HTML: ("Ver", False)}
+            BTN_HTML: ("Ver", False), BTN_PANEL: ("Ver cómo", False)}
 
 
 # logo del programa (PNG en base64, dentro del propio .pyw): ícono de la ventana y de la barra de tareas, y cabecera
@@ -9531,6 +9535,7 @@ def pcm_collect():
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 ICON_MASKS = {
+    "device-mobile": "eNpjYBgF1AXqJQtWYQULilQJ65bf9O8/TvBvnQwB7WZv/uMFr0zw205AO9AAvC7Y9J8gWIsv6CB+PwcOrsMIPYfBAhchYYAnEEvAKrIhHG2Efi2ISCGYU4hb/zyw7TBeF0x7J0wE7II5uPWvAsmvhnO1QkKBIEQLLrAaJL+KgP5R+VH5UflR+VH5UfmRLs/i6MhCgX6B8///nxcgX389iF9Pvv6FIP5C8vXHg/jx5OtnbPn4sYVxiMX/atzyhNpP4Pbbedzylwi034rBzb18/NIFuPWrQdqvl7C3/y9B2q8qeBrA6wm3n9fga3/LviKk/aU03g6AyWuK+g9AF6zF139ZI024B6RSOAd7+M0pUBntXVIbAAAFb1DZ",
     "home": "eNrt1z1Lw0AYB/C0dDN0ETdxFEGQfAVBUUvQqRVfBr+EYLCb4KxLvoC43GBx1KClU110FYROnVREKoUkDjnNmaTX5l6eXO2WZ7rL3e+fENp7iKblNbkybNsYg5sexp6pzDdc/Fv+1lhcOcD0cVS+OcbdFZ8gurvvqz1BdHd/c91VeYKEa5pKAMVVAoZ49oARnjUgxbMFMHiWACaHB3A4NIDLYQECDgkQcnmAhMsCpFwcAOCiABDnBwA5LyA+61oFmS+0GGei4cUnXVPmm/FOj2osdnJSBjIfJFttlsfJtZnjh/7fpX77aDq5jFnecFP+oIep+txPedcY6pMItWlv4ZE6pH0boXRfrVG+Eoz6YJXyNdaboXzxBafquQj3K2T4blVJ1T/IdBnuT8kvZDFeWfoO5ydwfxmObgZLTji/gHsUjtBgiZrnPveT8VWIL5BNVZavkKV5sV8gm9ZYfo4s3U6JvE7+SXiWebQ+kbXXK4S64aCLkornjTey5ZF9NO9gYG1zWss1jDd4TUq/h/A7ndtcSvUvme5ZJVF7Ku+dhy/M6XQcRFU8P9st5x+V/1o/0oU9Og==",
     "gpu-2fan": "eNrtV01oVFcUPvdn3hiymJkoiBbdCW6kGodGajSZmQRxU7BWuhTTZt3ELlpIqxODO2FcipTQxpWguA2JQSsq1UWxpdUWodBFS5ImkxrFOO/de0/PfTPGybz7IBPBguTbve+d79xzzzvn3PsA1rGO/x+sSaxUC970epLVrQ2QSqczq0c6Q7KXa5K67/psuSnM3yumag4Y2ziOa8Dv71UdcD6JFeU3CeXjzGZGDgScQH8t6/v4HYmBs1tGGTV2ergY4szI8FdDQ8WRkWIdImRpwWjzZKNNffofDMhVk+jDQOsuEAwyCxTKkGiRhCTAwdKdhaeLP1462grJhIwhk7ITlcJCqC+TfhgkOZXQPrG8v18+pr3FkALyVp9f1hetXkDfIvqqallBLNntxZC5qF5Av7XQ988Xz04togrwIhNO0qkX0GtfX94V5uedEcQXRDtJ4dAn2KZp7eOgbQ0pqTAOlXUF3/dmI6TpAi+qb4HT5LsEkjPJJWMefET6q186yBtMRvUi+diYh+JVW3rwLernZYWNZBDshKge9lCgnwMtkj51/VSaMcGyWiPVViPp42cu/SfkuJ0Jzm03jnPOWOufqI2Jkjjm0lNuyxn6jPvQNtc+O5OmUBkHid+79GcQ51MrTSetPkriTZd+ANXSDpoGL0MF5v1q44+SeM2l76QyO85epYrzHb5BVBEywCGHnqenDU6FbVRFAopkQ5XfSPpmv0O/Ab6hAE5QHYalQpa7/g3M3VF62Ug+Sjjq12M7abFn5FoKIahWt/yMS3hss46SxyHp7J8BCsAf8KqRHv6LKveKgMEoyUVM/16kveGj0of5Q8W7ttPuZ6jSHSRz6mkaX7AGtfGq8XaGho2LjPZ/OL/I7acz1sonO6yUEvaAcJKR+fW1TFKCRAK2fvHDU7J+8VvpXRA2aU7SE13L+jY7f8/VjWZvd3ZvqnFeN5KHMVDYQ4Ew+YDOj/n+fCFnUejNd2az2f3dvdVnJ5kvHPmJzo/n22kvEobXdn4pvMltfnjqD8qrqkHHQdWDngJj9oYHMIfs34g1Cx23mlb1HsLB1F+7AHDYOjrXbPTPJjrs6VtzAG0Hw7zkPlhE47A2eDLXk6vHNliWhzVSg5x36jV2RC5QK65cLKwUKTaVY/QFqpl6OC9sYTG69bm6cOMvda+vn9OuEgh09+r0bZWY79WzGj3l/0DOjQywN3IPFzFg678obyX+A7ZrNpY=",
     "gpu-3fan": "eNrtV81LVFEUP/e9N6NC4cxoKH24DNqWaAtL54MyA8FdrVLDP8AKCioc0WVk0EYQpIKWLXRhH2plRFGrAje2KEgrSh0/CHPee/eezps3jm8+3nWeQUH4Yz74zb2/c+8759xz7gDsYAf/HswjstWq4nk9jTnWBigPBILFIxAk2caapO6c+JHwhMU38fK0AcYqHuE2MFNnG1CUcUyaukeYOn6vYmRAhQ7Ut7O+jndJDAp7IUxh3uvpjXvAwJLgYqXCcn1gHg0y5RGdaHDeCCqD4BJt5apapmk+f2lZWanfp6Xhzku0BjRNjKb0CdL3gkaOTMdTtb8lXIWIpY9k9HHQaNa+tp6e9kOWTyH14cpVCOfqS+HggxXLr8arZkjFRcJ9eXoGnSsoKJCGiTgAirYFz9l/P5xHTCIuJ9AaGARol/EhiGXrr1T/4jpOtFVXNgyjSGJr1ZqUNx/O1ncPkfVrtn9bkiafeUw/yngLik29gYOfBT4DODk6eoJBP9IzGjJuiJsGbuo5TutCnGZRy79hpXpJCMppKZ9OOvQC6bW8Bx6K9XUxBmwKza04GeLZ+kRoYxzGrflynqOfNYVRxyKp/bFds8gFl3Ix53x+E+/PC7wDLDYyElPgnO0vCSfifH4dL4+hzlvs+NR84+bCB2FIOF8464yfjhdrSZ/sqwEIdHyhVLh0VM67c/KnD26jLnB16umclaev/XBLxt9CU+75YYM0QIGwsvxliGkg45UQzT2/fjjzyS6Mq3Ef9QRFyvPPv6bA7taBycnhjv2plgIynnf+rfqlZrqh3dokPK9+XddKVFXzl/h89FbTcOd+tTGjD1n194bX+n3KKkQx2hPT3tHZWuyKRMNFIxJte0/9Y62GnKJB7/b6l4nPrYrOlPKPlFtmGtwNphPEDCGOpBqwArVf6TDaM7jbatx0WuA0z+hKXwAU2Du84HX3P5/UZwJKZkLHU34Jt65axSQPAi+EY1kuPODIh0yHA9AWC+o51uddoLKuXMxOELUy4aKPUs44UfDCtlEMC+jDju26X+r+XL/AC6WAwZuK04eSLvGKFaMn/x9zSfkgsL9yD1ddwHb+ovyX+A22GnMu",   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
@@ -9931,6 +9936,7 @@ ICONOS = {   # regla 25: un degradado por uso (mismo significado = mismo ícono 
     "history": ("#6366f1", "#0ea5e9"), "download": ("#22c55e", "#0ea5e9"), "cloud-download": ("#38bdf8", "#22c55e"),
     "bolt": ("#facc15", "#f97316"), "alert-triangle": ("#f59e0b", "#ef4444"), "circle-check": ("#22c55e", "#10b981"),
     "circle-x": ("#f43f5e", "#e11d48"), "circle-minus": ("#64748b", "#94a3b8"), "home": ("#8b5cf6", "#22d3ee"),
+    "device-mobile": ("#22d3ee", "#8b5cf6"),
 }
 TILE_GRIS = ("#4b5563", "#374151")                   # botón deshabilitado o sin dato: mismo dibujo, en gris
 _TILE = {"png": {}, "fail": set()}
@@ -11449,6 +11455,145 @@ def qt_panel_clase():
 
     _QT["cls"] = Panel
     return Panel
+
+
+def qr_matriz(texto):
+    """Código QR (modo bytes, corrección L, versiones 1 a 5) como lista de filas de True/False. Lógica pura; sigue
+    el estándar ISO 18004 (mismo método que la biblioteca libre de Nayuki). None si el texto no entra."""
+    data = texto.encode("utf-8")
+    CAP = {1: (19, 7), 2: (34, 10), 3: (55, 15), 4: (80, 20), 5: (108, 26)}   # palabras de datos, de corrección
+    ver = next((v for v in CAP if len(data) + 2 <= CAP[v][0]), None)
+    if ver is None:
+        return None
+    ndat, necc = CAP[ver]
+    bits = [0, 1, 0, 0] + [(len(data) >> i) & 1 for i in range(7, -1, -1)]
+    for b_ in data:
+        bits += [(b_ >> i) & 1 for i in range(7, -1, -1)]
+    bits += [0] * min(4, ndat * 8 - len(bits))
+    bits += [0] * (-len(bits) % 8)
+    cw = [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)]
+    pad = 0xEC
+    while len(cw) < ndat:
+        cw.append(pad)
+        pad ^= 0xEC ^ 0x11
+
+    def mul(x, y):                                   # multiplicación en GF(256), polinomio 0x11D
+        z = 0
+        for i in range(7, -1, -1):
+            z = (z << 1) ^ ((z >> 7) * 0x11D)
+            z ^= ((y >> i) & 1) * x
+        return z
+    div = [0] * (necc - 1) + [1]
+    root = 1
+    for _ in range(necc):
+        for j in range(necc):
+            div[j] = mul(div[j], root)
+            if j + 1 < necc:
+                div[j] ^= div[j + 1]
+        root = mul(root, 0x02)
+    rem = [0] * necc
+    for b_ in cw:
+        f = b_ ^ rem.pop(0)
+        rem.append(0)
+        for i in range(necc):
+            rem[i] ^= mul(div[i], f)
+    todo = cw + rem
+    n = ver * 4 + 17
+    M = [[False] * n for _ in range(n)]
+    F = [[False] * n for _ in range(n)]
+
+    def fset(x, y, on):
+        M[y][x] = on
+        F[y][x] = True
+    for i in range(n):
+        fset(6, i, i % 2 == 0)
+        fset(i, 6, i % 2 == 0)
+    for cx, cy in ((3, 3), (n - 4, 3), (3, n - 4)):
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                x, y = cx + dx, cy + dy
+                if 0 <= x < n and 0 <= y < n:
+                    fset(x, y, max(abs(dx), abs(dy)) not in (2, 4))
+    if ver >= 2:
+        a = n - 7
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                fset(a + dx, a + dy, max(abs(dx), abs(dy)) != 1)
+
+    def formato(mask):
+        d = (1 << 3) | mask                          # corrección L = 01
+        r = d
+        for _ in range(10):
+            r = (r << 1) ^ ((r >> 9) * 0x537)
+        b = ((d << 10) | r) ^ 0x5412
+        g = lambda i: ((b >> i) & 1) != 0
+        for i in range(6):
+            fset(8, i, g(i))
+        fset(8, 7, g(6))
+        fset(8, 8, g(7))
+        fset(7, 8, g(8))
+        for i in range(9, 15):
+            fset(14 - i, 8, g(i))
+        for i in range(8):
+            fset(n - 1 - i, 8, g(i))
+        for i in range(8, 15):
+            fset(8, n - 15 + i, g(i))
+        fset(8, n - 8, True)
+    formato(0)
+    i = 0
+    right = n - 1
+    while right >= 1:
+        if right == 6:
+            right = 5
+        for vert in range(n):
+            for j in range(2):
+                x = right - j
+                y = (n - 1 - vert) if ((right + 1) & 2) == 0 else vert
+                if not F[y][x] and i < len(todo) * 8:
+                    M[y][x] = ((todo[i >> 3] >> (7 - (i & 7))) & 1) == 1
+                    i += 1
+        right -= 2
+    MASKS = (lambda x, y: (x + y) % 2 == 0, lambda x, y: y % 2 == 0, lambda x, y: x % 3 == 0,
+             lambda x, y: (x + y) % 3 == 0, lambda x, y: (x // 3 + y // 2) % 2 == 0,
+             lambda x, y: x * y % 2 + x * y % 3 == 0, lambda x, y: (x * y % 2 + x * y % 3) % 2 == 0,
+             lambda x, y: ((x + y) % 2 + x * y % 3) % 2 == 0)
+
+    def aplicar(m):
+        for y in range(n):
+            for x in range(n):
+                if not F[y][x] and MASKS[m](x, y):
+                    M[y][x] = not M[y][x]
+
+    def castigo():                                   # reglas 1, 2 y 4 del estándar (alcanza para elegir bien)
+        p = 0
+        for filas in (M, [list(c) for c in zip(*M)]):
+            for fila in filas:
+                run, prev = 0, None
+                for v in fila:
+                    run = run + 1 if v == prev else 1
+                    prev = v
+                    if run == 5:
+                        p += 3
+                    elif run > 5:
+                        p += 1
+        for y in range(n - 1):
+            for x in range(n - 1):
+                if M[y][x] == M[y][x + 1] == M[y + 1][x] == M[y + 1][x + 1]:
+                    p += 3
+        oscuro = sum(map(sum, M))
+        p += abs(oscuro * 20 - n * n * 10) // (n * n) * 10
+        return p
+    mejor = None
+    for m in range(8):
+        aplicar(m)
+        formato(m)
+        c = castigo()
+        if mejor is None or c < mejor[0]:
+            mejor = (c, m)
+        aplicar(m)                                   # deshacer (la máscara es XOR)
+    aplicar(mejor[1])
+    formato(mejor[1])
+    return M
 
 
 def round_corners(win):
@@ -15862,8 +16007,8 @@ def build_ui():
     NAV_ITEMS = (("inicio", "Inicio", "home"), ("juegos", "Juegos", "device-gamepad-2"),
                  ("pc", "Mi PC", "adjustments"), ("red", "Red", "wifi"), ("chequeo", "Chequeo", "stethoscope"),
                  ("informes", "Informes", "report-analytics"))
-    NAV_CARDS = {"inicio": (BTN_GAME,), "juegos": (BTN_GAME,), "pc": (BTN_PCM, BTN_REFRESH, BTN_RAM),
-                 "red": (BTN_NET,), "chequeo": (BTN_CHECK,), "informes": (BTN_HTML,)}
+    NAV_CARDS = {"inicio": (BTN_GAME, BTN_PANEL), "juegos": (BTN_GAME,),
+                 "pc": (BTN_PCM, BTN_REFRESH, BTN_RAM, BTN_PANEL), "red": (BTN_NET, BTN_PANEL), "chequeo": (BTN_CHECK,), "informes": (BTN_HTML,)}
     NAV_TILES = {"inicio": (0, 1, 2, 3), "juegos": (3,), "pc": (0, 1), "red": (2,)}    # cuadros de estado de cada una
     F_NAV = tkfont.Font(root=root, family=base_font, size=10, weight="bold")
     F_LOGO = tkfont.Font(root=root, family=base_font, size=13, weight="bold")
@@ -18664,6 +18809,152 @@ def build_ui():
     # ---- Refrescar PC: ventana chica propia (se abre desde el panel de la bandeja, sin abrir el programa completo)
     RF = {"win": None, "busy": False, "vars": {}, "rows": {}, "hung": [], "cancel": None, "w": {}, "step": ""}
 
+    # ---- "Ver la PC en el celular": guía visible (antes solo estaba en Opciones avanzadas → Panel para tablet)
+    PGUIA = {"win": None, "job": None, "dir": None, "qr": None}
+
+    def qr_photo(texto, mod):
+        """Imagen del QR (negro sobre blanco, con su margen) para escanear con la cámara del celular."""
+        M_ = qr_matriz(texto)
+        if not M_:
+            return None
+        n_ = len(M_) + 8
+        fila = []
+        for y_ in range(n_):
+            for x_ in range(n_):
+                on_ = 4 <= y_ < n_ - 4 and 4 <= x_ < n_ - 4 and M_[y_ - 4][x_ - 4]
+                fila.append(b"\x00\x00\x00\xff" if on_ else b"\xff\xff\xff\xff")
+        return photo_rgba(n_, n_, b"".join(fila), zoom=mod)
+
+    def panel_guia():
+        if PGUIA["win"] is not None:
+            try:
+                PGUIA["win"].deiconify()
+                PGUIA["win"].lift()
+                PGUIA["win"].focus_force()
+                return
+            except Exception:
+                PGUIA["win"] = None
+        win = tk.Toplevel(root)
+        win.withdraw()
+        win.title("Ver la PC en el celular — " + APP_TITLE)
+        win.configure(bg=PBG)
+        win.resizable(False, False)
+        PGUIA["win"] = win
+        WRAP = px(520)
+        fr = tk.Frame(win, bg=PBG, padx=px(18), pady=px(16))
+        fr.pack(fill="both", expand=True)
+        tk.Label(fr, text="Ver la PC en el celular, la tablet o la TV", bg=PBG, fg=PFG,
+                 font=(base_font, 14, "bold"), anchor="w", image=I("device-mobile", 22, gap=10),
+                 compound="left").pack(fill="x")
+        tk.Label(fr, text="Una página con temperaturas, uso de CPU y GPU, VRAM y los FPS de tus juegos, en vivo. "
+                          "Anda en cualquier aparato con navegador conectado al mismo wifi o router de tu casa. "
+                          "No hay que instalar nada en el celular.", bg=PBG, fg=PMUT, font=(base_font, 9),
+                 justify="left", anchor="w", wraplength=WRAP).pack(fill="x", pady=(px(4), px(10)))
+        est = tk.Frame(fr, bg=PSURF, padx=px(12), pady=px(10))
+        est.pack(fill="x")
+        st_l = tk.Label(est, text="", bg=PSURF, fg=PFG, font=(base_font, 10, "bold"), anchor="w", justify="left",
+                        wraplength=WRAP - px(140))
+        st_l.pack(side="left", fill="x", expand=True)
+        b_on = ttk.Button(est, text="", command=lambda: guia_toggle())
+        b_on.pack(side="right")
+        mid = tk.Frame(fr, bg=PBG)
+        mid.pack(fill="x", pady=(px(12), 0))
+        qr_l = tk.Label(mid, bg=PBG, bd=0)
+        qr_l.pack(side="left", padx=(0, px(16)))
+        der = tk.Frame(mid, bg=PBG)
+        der.pack(side="left", fill="both", expand=True)
+        tk.Label(der, text="Escaneá el código con la cámara del celular, o escribí esto en el navegador:", bg=PBG,
+                 fg=PMUT, font=(base_font, 9), anchor="w", justify="left", wraplength=px(300)).pack(fill="x")
+        dir_l = tk.Label(der, text="", bg=PBG, fg=DARK["neon"] if DK else UI_ACCENT, font=(base_font, 15, "bold"),
+                         anchor="w", cursor="hand2")
+        dir_l.pack(fill="x", pady=(px(6), px(8)))
+        bts = tk.Frame(der, bg=PBG)
+        bts.pack(fill="x")
+        ttk.Button(bts, text="Copiar dirección", command=lambda: panel_copy()).pack(side="left", padx=(0, px(8)))
+        ttk.Button(bts, text="Probar en esta PC", command=lambda: panel_try()).pack(side="left")
+        pasos = ("1.  Conectá el celular, la tablet o la TV al mismo wifi (o router) que la PC.",
+                 "2.  Escaneá el código con la cámara, o abrí el navegador (Chrome, Safari, el de la TV) y escribí "
+                 "la dirección de arriba.",
+                 "3.  Tocá “Pantalla completa” (arriba a la derecha de la página) para sacar la barra del navegador.",
+                 "4.  En la TV: abrí su navegador y escribí la dirección. Si la TV no trae navegador, instalá uno "
+                 "desde su tienda de apps.",
+                 "Mientras nadie mira, el programa no gasta nada. Solo responde a aparatos de tu casa.")
+        pz = tk.Frame(fr, bg=PBG)
+        pz.pack(fill="x", pady=(px(14), 0))
+        for i_, t_ in enumerate(pasos):
+            tk.Label(pz, text=t_, bg=PBG, fg=PFG if i_ < 4 else PMUT, font=(base_font, 9 if i_ == 4 else 10),
+                     anchor="w", justify="left", wraplength=WRAP).pack(fill="x", pady=(px(3) if i_ < 4 else px(8), 0))
+        nota = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 9), anchor="w", justify="left",
+                        wraplength=WRAP)
+        nota.pack(fill="x", pady=(px(10), 0))
+        pie = tk.Frame(fr, bg=PBG)
+        pie.pack(fill="x", pady=(px(12), 0))
+        ttk.Button(pie, text="Cerrar", command=lambda: guia_cerrar()).pack(side="right")
+        ttk.Button(pie, text="Más opciones (puerto)", command=lambda: (guia_cerrar(), adv_toggle.invoke())
+                   if adv.state() == "withdrawn" else guia_cerrar()).pack(side="right", padx=(0, px(8)))
+        dir_l.bind("<Button-1>", lambda e: panel_copy())
+
+        def guia_toggle():
+            panel_var.set(not PANEL["srv"].activo)
+            on_panel_toggle()
+            guia_tick(reprogramar=False)
+
+        def guia_tick(reprogramar=True):
+            if PGUIA["win"] is None:
+                return
+            try:
+                panel_refresh()
+                on_ = PANEL["srv"].activo
+                dirs_ = PANEL["srv"].direcciones() if on_ else []
+                d_ = dirs_[0] if dirs_ else None
+                if on_:
+                    st_l.configure(text="Encendido: listo para ver desde otro aparato.", fg=LVL_COL["ok"])
+                    b_on.configure(text="Apagar")
+                else:
+                    st_l.configure(text="Apagado. Tocá Activar para empezar.", fg=PFG)
+                    b_on.configure(text="Activar")
+                if d_ != PGUIA["dir"]:
+                    PGUIA["dir"] = d_
+                    PGUIA["qr"] = qr_photo(d_, max(3, px(5))) if d_ else None
+                    qr_l.configure(image=PGUIA["qr"] or "", width=0 if PGUIA["qr"] else px(150),
+                                   height=0 if PGUIA["qr"] else px(150), bg=PBG if PGUIA["qr"] else PSURF)
+                    dir_l.configure(text=d_ or ("—" if on_ else "(activalo primero)"))
+                nota.configure(text=panel_st_var.get() if on_ else "")
+            except Exception:
+                log_event("WARN", "Guía del panel: no se pudo actualizar", sys.exc_info())
+            if reprogramar and PGUIA["win"] is not None:
+                PGUIA["job"] = win.after(2000, guia_tick)     # solo mientras esta ventana está abierta
+
+        def guia_cerrar():
+            w_ = PGUIA["win"]
+            PGUIA.update(win=None, dir=None, qr=None)
+            if PGUIA["job"]:
+                try:
+                    w_.after_cancel(PGUIA["job"])
+                except Exception:
+                    pass
+                PGUIA["job"] = None
+            if w_ is not None:
+                w_.destroy()
+        win.protocol("WM_DELETE_WINDOW", guia_cerrar)
+        win.bind("<Escape>", lambda e: guia_cerrar())
+        root._guia_cerrar = guia_cerrar
+        guia_tick()
+        win.update_idletasks()
+        W_, H_ = win.winfo_reqwidth(), win.winfo_reqheight()
+        try:
+            x_ = root.winfo_rootx() + max(0, (root.winfo_width() - W_) // 2)
+            y_ = root.winfo_rooty() + max(0, (root.winfo_height() - H_) // 3)
+            win.geometry("+%d+%d" % (x_, y_))
+        except Exception:
+            pass
+        if DK and IS_WINDOWS:
+            show_dark(win, win.deiconify)
+        else:
+            win.deiconify()
+        win.lift()
+    root._panel_guia = panel_guia
+
     def rf_open():
         if RF["win"] is not None:
             try:
@@ -19985,6 +20276,8 @@ def build_ui():
                                     "La flechita: elegir qué refrescar.", lambda: rf_quick(),
                        more=lambda w__: rf_open())
     btn_html = card(BTN_HTML, "Abre el último informe con gráficos.", on_results)
+    btn_panel = card(BTN_PANEL, "Temperaturas, FPS y uso en vivo en el celu, la tablet o la TV, por el wifi de "
+                                "tu casa. Sin instalar nada.", lambda: panel_guia())
     btn_adm = ttk.Button(adm, text="Abrir como administrador", command=on_admin)
     btn_adm.grid(row=0, column=1, sticky="e", padx=(px(8), px(0)))
 

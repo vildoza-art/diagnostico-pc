@@ -38,7 +38,7 @@ def c():
     for p_, want in (("red", d.BTN_NET), ("chequeo", d.BTN_CHECK), ("informes", d.BTN_HTML), ("juegos", d.BTN_GAME)):
         root._nav(p_); root.update()
         assert shown(card(want)), p_
-        assert sum(shown(c_) for c_ in root._deck_cards) == 1, p_
+        assert sum(shown(c_) for c_ in root._deck_cards) == (2 if p_ == "red" else 1), p_   # Red: + "Ver la PC en el celular"
     # fundido del brillo al pasar el mouse
     c_ = card(d.BTN_GAME); x0, y0, x1, y1 = c_._box
     dk.event_generate("<Motion>", x=x0 + 40, y=y0 - int(dk.canvasy(0)) + 20); root.update()
