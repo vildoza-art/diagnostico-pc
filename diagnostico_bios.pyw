@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.7 PC Manager con el estilo de la ventana principal: sin la barra de Windows (barra propia con minimizar y
+         cerrar), pestañas y tarjetas como Steam y botones planos (el principal en azul). Los botones y pestañas de
+         las demás ventanas también toman el estilo Steam (en modo oscuro).
   1.67.6 Se quitó el rastro de 15 s al tocar la versión: el volcado repetido de los hilos (faulthandler) podía
          tirar el programa (lo encontró una prueba). La caída original ya estaba arreglada en la 1.66.8.
   1.67.5 Al cerrar el panel de la bandeja (con la ventana escondida o minimizada) se devuelve a Windows la memoria que
@@ -551,7 +554,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.6"
+VERSION = "1.67.7"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -768,21 +771,30 @@ def show_dark(win, show=None):
     win.after(40, reveal)
 
 
-MARCO = {"hwnd": None, "proc": None, "old": None, "b": 0, "ok": False}
+MARCO = {"hwnd": None, "proc": None, "old": None, "b": 0, "ok": False}     # la ventana principal
+MARCOS = {}                                                              # todas (ventana → su estado)
 
 
-def marco_propio_instalar(win):
+def marco_propio_instalar(win, principal=True):
     """Saca la barra de título de Windows (como Steam): el programa dibuja la suya. Se quita el título del marco y
     se sigue con el borde invisible de Windows (para agrandar/achicar desde los costados y abajo, con sombra,
-    esquinas redondeadas y el acomodo al arrastrar al borde de la pantalla). Devuelve True si quedó puesto."""
-    if not IS_WINDOWS or MARCO["ok"]:
-        return MARCO["ok"]
+    esquinas redondeadas y el acomodo al arrastrar al borde de la pantalla). Devuelve True si quedó puesto.
+    principal=False: una ventana secundaria (PC Manager, Opciones...), con su propio estado."""
+    if not IS_WINDOWS:
+        return False
+    st = MARCO if principal else None
+    if st is not None and st["ok"]:
+        return True
     try:
         import ctypes
         from ctypes import wintypes
         u32 = ctypes.windll.user32
         win.update_idletasks()
         hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+        if hwnd in MARCOS:
+            return MARCOS[hwnd]["ok"]
+        if st is None:
+            st = {"hwnd": None, "proc": None, "old": None, "b": 0, "ok": False}
         LRESULT = ctypes.c_ssize_t
         WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
         u32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM,
@@ -810,24 +822,24 @@ def marco_propio_instalar(win):
 
         def proc(h, msg, wp, lp):
             try:
-                if msg == WM_NCCALCSIZE and wp and MARCO["old"]:
+                if msg == WM_NCCALCSIZE and wp and st["old"]:
                     r_ = ctypes.cast(lp, ctypes.POINTER(wintypes.RECT)).contents
                     top0 = r_.top
-                    res = u32.CallWindowProcW(MARCO["old"], h, msg, wp, lp)
+                    res = u32.CallWindowProcW(st["old"], h, msg, wp, lp)
                     if u32.IsZoomed(h):
                         return res              # maximizada: el área queda justo en la pantalla (sin tapar la barra)
-                    MARCO["b"] = r_.top - top0
+                    st["b"] = r_.top - top0
                     r_.top = top0               # arriba no queda borde: empieza la barra propia
                     return res
                 if msg in (WM_NCACTIVATE, WM_NCPAINT):
                     return 1                    # que Windows no dibuje su título encima
                 if msg == WM_GETMINMAXINFO:     # maximizar = el área de trabajo (no tapa la barra de tareas)
-                    res = u32.CallWindowProcW(MARCO["old"], h, msg, wp, lp)
+                    res = u32.CallWindowProcW(st["old"], h, msg, wp, lp)
                     mon = u32.MonitorFromWindow(h, 2)
                     mi = MONITORINFO()
                     mi.cbSize = ctypes.sizeof(MONITORINFO)
                     if mon and u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
-                        b_ = MARCO["b"] or 8
+                        b_ = st["b"] or 8
                         mm = ctypes.cast(lp, ctypes.POINTER(MINMAXINFO)).contents
                         w_, m_ = mi.rcWork, mi.rcMonitor
                         mm.ptMaxPosition.x = w_.left - m_.left - b_
@@ -837,15 +849,16 @@ def marco_propio_instalar(win):
                     return res
             except Exception:
                 pass
-            return u32.CallWindowProcW(MARCO["old"], h, msg, wp, lp)
+            return u32.CallWindowProcW(st["old"], h, msg, wp, lp)
 
-        MARCO["proc"] = WNDPROC(proc)                   # se guarda: si Python lo borrara, Windows se caería
-        MARCO["old"] = u32.GetWindowLongPtrW(hwnd, GWLP_WNDPROC)
-        u32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(MARCO["proc"], ctypes.c_void_p).value)
-        st_ = u32.GetWindowLongPtrW(hwnd, GWL_STYLE)
-        u32.SetWindowLongPtrW(hwnd, GWL_STYLE, st_ & ~WS_CAPTION)
+        st["proc"] = WNDPROC(proc)                       # se guarda: si Python lo borrara, Windows se caería
+        st["old"] = u32.GetWindowLongPtrW(hwnd, GWLP_WNDPROC)
+        u32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(st["proc"], ctypes.c_void_p).value)
+        sty = u32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+        u32.SetWindowLongPtrW(hwnd, GWL_STYLE, sty & ~WS_CAPTION)
         u32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)   # recalcular el marco
-        MARCO.update(hwnd=hwnd, ok=True)
+        st.update(hwnd=hwnd, ok=True)
+        MARCOS[hwnd] = st
         return True
     except Exception:
         log_event("WARN", "No se pudo sacar la barra de título de Windows (queda la normal)", sys.exc_info())
@@ -855,13 +868,16 @@ def marco_propio_instalar(win):
 def marco_mover(win, borde=None):
     """Arrastrar desde la barra propia (o agrandar desde el borde de arriba): lo hace Windows, así que funciona
     el acomodo al borde de la pantalla (mitad, maximizar arriba) igual que con su barra."""
-    if not (IS_WINDOWS and MARCO["ok"]):
+    if not IS_WINDOWS:
         return
     try:
         import ctypes
         u32 = ctypes.windll.user32
+        hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
+        if hwnd not in MARCOS:
+            return
         u32.ReleaseCapture()
-        u32.SendMessageW(MARCO["hwnd"], 0x00A1, {None: 2, "n": 12, "nw": 13, "ne": 14}[borde], 0)   # WM_NCLBUTTONDOWN
+        u32.SendMessageW(hwnd, 0x00A1, {None: 2, "n": 12, "nw": 13, "ne": 14}[borde], 0)   # WM_NCLBUTTONDOWN
     except Exception:
         pass
 
@@ -14599,9 +14615,18 @@ def build_ui():
                             selectbackground="#24476b", selectforeground=D["fg"], insertcolor=D["fg"],
                             arrowcolor=D["fg"], focuscolor=D["neon"])
             style.map(".", foreground=[("disabled", D["disabled"])])
-            style.configure("TButton", background=D["surf"], foreground=D["fg"], bordercolor=D["border"])
-            style.map("TButton", background=[("pressed", D["head"]), ("active", D["surf2"])],
-                      foreground=[("disabled", D["disabled"])])
+            # botones como Steam: planos, gris azulado; el principal en azul y el de "empezar" en verde
+            style.configure("TButton", background="#3d4450", foreground="#dfe3e6", bordercolor="#3d4450",
+                            lightcolor="#3d4450", darkcolor="#3d4450", relief="flat", padding=(px(12), px(5)))
+            style.map("TButton", background=[("disabled", "#2a313b"), ("pressed", "#2f3540"), ("active", "#4a5260")],
+                      bordercolor=[("active", "#4a5260")], lightcolor=[("active", "#4a5260")],
+                      darkcolor=[("active", "#4a5260")], foreground=[("disabled", D["disabled"])])
+            for n_, (c0_, c1_) in (("Steam.TButton", ("#1a9fff", "#47b4ff")), ("Verde.TButton", ("#5c8a1c", "#79b52a"))):
+                style.configure(n_, background=c0_, foreground="#ffffff", bordercolor=c0_, lightcolor=c0_,
+                                darkcolor=c0_)
+                style.map(n_, background=[("disabled", "#2a313b"), ("pressed", c0_), ("active", c1_)],
+                          bordercolor=[("active", c1_)], lightcolor=[("active", c1_)], darkcolor=[("active", c1_)],
+                          foreground=[("disabled", D["disabled"])])
             for w_ in ("TEntry", "TCombobox", "TSpinbox"):
                 style.configure(w_, fieldbackground=D["surf"], foreground=D["fg"], background=D["surf2"])
                 style.map(w_, fieldbackground=[("readonly", D["surf"])], foreground=[("readonly", D["fg"])])
@@ -18406,13 +18431,86 @@ def build_ui():
     PFG = DARK["fg"] if DK else "#1d1d1b"
     PMUT = DARK["muted"] if DK else "#5f5e5a"
     PLINE = DARK["surf2"] if DK else "#dddcd6"
+
+    def barra_ventana(win, titulo, icono, al_cerrar, minimizar=True):
+        """Barra de arriba propia para una ventana secundaria (como la principal): ícono y nombre a la izquierda,
+        minimizar y cerrar a la derecha; se arrastra desde acá. Si Windows no deja sacar su barra (o se eligió la de
+        Windows en Opciones), no se pone nada y queda la normal."""
+        if not ((IS_WINDOWS and not ST.get("barra_windows", False)) or os.environ.get("DIAGPC_BARRA_PRUEBA")):
+            return None
+        h = tk.Frame(win, bg=PBG)
+        h.pack(side="top", fill="x")
+        izq = tk.Label(h, text=titulo, bg=PBG, fg=PFG, font=(base_font, 11, "bold"), anchor="w",
+                       image=I(icono, 18, gap=8), compound="left", padx=px(14), pady=px(8))
+        izq.pack(side="left", fill="x", expand=True)
+        BW_, H_ = px(46), px(36)
+        cv = tk.Canvas(h, bg=PBG, width=BW_ * (2 if minimizar else 1), height=H_, highlightthickness=0, bd=0)
+        cv.pack(side="right", anchor="n")
+        B = {"hover": None, "press": None}
+        ks = ("min", "x") if minimizar else ("x",)
+
+        def dib():
+            cv.delete("all")
+            lw = max(1, px(1))
+            for i_, k_ in enumerate(ks):
+                x0 = i_ * BW_
+                if B["hover"] == k_:
+                    cv.create_rectangle(x0, 0, x0 + BW_, H_, width=0,
+                                        fill="#c42b1c" if k_ == "x" else ("#2a3f5a" if DK else "#d6dce5"))
+                cx, cy, r_ = x0 + BW_ // 2, H_ // 2, px(5)
+                if k_ == "min":
+                    cv.create_line(cx - r_, cy, cx + r_ + 1, cy, fill=PFG, width=lw)
+                else:
+                    c_ = "#ffffff" if B["hover"] == "x" else PFG
+                    cv.create_line(cx - r_, cy - r_, cx + r_ + 1, cy + r_ + 1, fill=c_, width=lw)
+                    cv.create_line(cx - r_, cy + r_, cx + r_ + 1, cy - r_ - 1, fill=c_, width=lw)
+
+        def zona(x):
+            i_ = int(x // BW_)
+            return ks[i_] if 0 <= i_ < len(ks) else None
+
+        def mov(e):
+            z_ = zona(e.x) if 0 <= e.y < H_ else None
+            if z_ != B["hover"]:
+                B["hover"] = z_
+                dib()
+        cv.bind("<Motion>", mov)
+        cv.bind("<Leave>", lambda e: (B.update(hover=None), dib()))
+        cv.bind("<ButtonPress-1>", lambda e: B.update(press=zona(e.x)))
+
+        def suelta(e):
+            z_ = zona(e.x) if 0 <= e.y < H_ else None
+            if z_ and z_ == B.pop("press", None):
+                if z_ == "x":
+                    al_cerrar()
+                else:
+                    win.iconify()
+        cv.bind("<ButtonRelease-1>", suelta)
+        for w_ in (h, izq):
+            w_.bind("<ButtonPress-1>", lambda e: marco_mover(win))
+        dib()
+        h._estado = B
+
+        def al_mostrar(e):
+            if e.widget is not win or getattr(h, "_puesta", False):
+                return
+            h._puesta = True
+            if not marco_propio_instalar(win, principal=False) and not os.environ.get("DIAGPC_BARRA_PRUEBA"):
+                h.destroy()                          # quedó la barra de Windows: no se repite el título
+        win.bind("<Map>", al_mostrar, add="+")
+        return h
     if DK:
         try:
-            style.configure("TNotebook", background=DARK["bg"], bordercolor=DARK["border"], tabmargins=(0, 0, 0, 0))
-            style.configure("TNotebook.Tab", background=DARK["bg"], foreground=DARK["muted"], bordercolor=DARK["border"],
-                            lightcolor=DARK["bg"], padding=(px(12), px(5)))
-            style.map("TNotebook.Tab", background=[("selected", DARK["surf"])],
-                      foreground=[("selected", DARK["neon"]), ("disabled", DARK["disabled"])])
+            # pestañas como las de Steam (TIENDA, BIBLIOTECA...): sin cajas; la elegida en blanco sobre un tono apenas
+            # más claro, las otras en gris
+            style.configure("TNotebook", background=DARK["bg"], bordercolor=DARK["bg"], lightcolor=DARK["bg"],
+                            darkcolor=DARK["bg"], tabmargins=(0, 0, 0, 0))
+            style.configure("TNotebook.Tab", background=DARK["bg"], foreground=DARK["muted"], bordercolor=DARK["bg"],
+                            lightcolor=DARK["bg"], darkcolor=DARK["bg"], padding=(px(14), px(7)),
+                            font=(base_font, 10, "bold"))
+            style.map("TNotebook.Tab", background=[("selected", DARK["surf2"]), ("active", DARK["surf"])],
+                      foreground=[("selected", "#ffffff"), ("active", DARK["fg"]), ("disabled", DARK["disabled"])],
+                      lightcolor=[("selected", DARK["surf2"])])
         except Exception:
             pass
 
@@ -18473,7 +18571,7 @@ def build_ui():
                             compound="left")
         b_scan.grid(row=1, column=1, sticky="e", padx=(px(8), px(0)), pady=(px(4), px(0)))
         b_go = ttk.Button(foot, text="Limpiar", command=lambda: cl_confirm_and_run(), image=I("brush", 16, gap=6),
-                          compound="left")
+                          compound="left", style="Steam.TButton" if DK else "TButton")
         b_go.grid(row=1, column=2, sticky="e", padx=(px(8), px(0)), pady=(px(4), px(0)))
         b_cancel = ttk.Button(foot, text="Cancelar", command=lambda: CL["cancel"] and CL["cancel"].set())
         CL["w"] = {"intro": intro, "st": st, "pb": pb, "scan": b_scan, "go": b_go, "cancel": b_cancel, "nt": nt, "lst": lst}
@@ -19207,6 +19305,7 @@ def build_ui():
         win.title("PC Manager — " + WINDOW_TITLE)
         win.configure(bg=PBG)
         win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        PCM["barra"] = barra_ventana(win, "PC Manager", "adjustments", win.withdraw)
         nb = ttk.Notebook(win)
         nb.pack(fill="both", expand=True, padx=px(10), pady=(px(10), px(0)))
         tab = tk.Frame(nb, bg=PBG, padx=px(12), pady=px(12))
@@ -19224,32 +19323,36 @@ def build_ui():
         tiles.grid(row=0, column=0, sticky="ew")
         tw = []
         for i in range(4):
-            f = tk.Frame(tiles, bg=PSURF)
-            bar = tk.Frame(f, bg=LVL_COL["na"], height=max(3, px(3)))
-            bar.pack(fill="x")
-            inner = tk.Frame(f, bg=PSURF, padx=px(10), pady=px(8))
+            # tarjeta como las de la ventana principal: fondo azul oscuro y borde fino (el color va en el dato)
+            f = tk.Frame(tiles, bg=PSURF, highlightthickness=1,
+                         highlightbackground=DARK["border"] if DK else "#d6dce5")
+            bar = tk.Frame(f, bg=LVL_COL["na"], height=max(3, px(3)))      # (ya no se muestra)
+            inner = tk.Frame(f, bg=PSURF, padx=px(12), pady=px(10))
             inner.pack(fill="both", expand=True)
-            lb = tk.Label(inner, text="", bg=PSURF, fg=PMUT, font=(base_font, 9), anchor="w")
-            val = tk.Label(inner, text="…", bg=PSURF, fg=PFG, font=(base_font, 16, "bold"), anchor="w")
+            lb = tk.Label(inner, text="", bg=PSURF, fg=PMUT, font=(base_font, 8, "bold"), anchor="w")
+            val = tk.Label(inner, text="…", bg=PSURF, fg=PFG, font=(base_font, 17, "bold"), anchor="w")
             sub = tk.Label(inner, text="", bg=PSURF, fg=PMUT, font=(base_font, 9), anchor="w")
             for x_ in (lb, val, sub):
                 x_.pack(fill="x")
             meter = tk.Frame(inner, bg=DARK["trough"] if DK else "#e6e4dd", height=max(4, px(5)))
             fill = tk.Frame(meter, bg=LVL_COL["na"], height=max(4, px(5)))
             tw.append({"f": f, "bar": bar, "lb": lb, "val": val, "sub": sub, "meter": meter, "fill": fill})
-        tk.Label(tab, text="Lo que más memoria usa ahora", bg=PBG, fg=PMUT, font=(base_font, 9, "bold"),
-                 anchor="w").grid(row=1, column=0, sticky="ew", pady=(px(14), px(4)))
-        tbl = tk.Frame(tab, bg=PBG)
+        tk.Label(tab, text="LO QUE MÁS MEMORIA USA AHORA", bg=PBG, fg=PMUT, font=(base_font, 8, "bold"),
+                 anchor="w").grid(row=1, column=0, sticky="ew", pady=(px(16), px(6)))
+        tbl = tk.Frame(tab, bg=PSURF, padx=px(12), pady=px(8), highlightthickness=1,
+                       highlightbackground=DARK["border"] if DK else "#d6dce5")
         tbl.grid(row=2, column=0, sticky="ew")
         tbl.columnconfigure(0, weight=1)
         for c_, t_ in enumerate(("Programa", "RAM", "")):
-            tk.Label(tbl, text=t_, bg=PBG, fg=PMUT, font=(base_font, 9), anchor="w" if c_ != 1 else "e").grid(
+            tk.Label(tbl, text=t_.upper(), bg=PSURF, fg=PMUT, font=(base_font, 8, "bold"),
+                     anchor="w" if c_ != 1 else "e").grid(
                 row=0, column=c_, sticky="ew", padx=(px(0), px(14)))
         rows = []
         for r_ in range(6):
             rw = []
             for c_ in range(3):
-                l_ = tk.Label(tbl, text="", bg=PBG, fg=PFG, font=(base_font, 10), anchor="w" if c_ != 1 else "e")
+                l_ = tk.Label(tbl, text="", bg=PSURF, fg=PFG, font=(base_font, 10, "bold" if c_ == 1 else "normal"),
+                              anchor="w" if c_ != 1 else "e")
                 l_.grid(row=1 + r_, column=c_, sticky="ew", padx=(px(0), px(14)), pady=px(2))
                 rw.append(l_)
             rows.append(rw)
@@ -19268,7 +19371,7 @@ def build_ui():
         b_upd = ttk.Button(foot, text="Actualizar", command=pcm_refresh, image=I("refresh", 16, gap=6), compound="left")
         b_upd.grid(row=0, column=3, sticky="e", padx=(px(8), px(0)))
         b_opt = ttk.Button(foot, text="Liberar RAM", command=lambda: pcm_ram_free(), image=I("bolt", 16, gap=6),
-                           compound="left")
+                           compound="left", style="Steam.TButton" if DK else "TButton")
         b_opt.grid(row=0, column=4, sticky="e", padx=(px(8), px(0)))
         note_l = tk.Label(tab, text="Los datos se leen al abrirla o al tocar Actualizar; el programa no queda vigilando en "
                  "segundo plano. 'Liberar RAM' les pide a los programas en segundo plano que devuelvan la memoria que no "
@@ -19312,7 +19415,7 @@ def build_ui():
         for t_, (lab, val, sub, lvl, frac) in zip(W["tiles"], res["tiles"]):
             col = LVL_COL.get(lvl, LVL_COL["na"])
             t_["bar"].configure(bg=col)
-            t_["lb"].configure(text=lab)
+            t_["lb"].configure(text=lab.upper())
             anim_number(t_["val"], val)
             t_["sub"].configure(text=("%s %s" % (LVL_MARK.get(lvl, ""), sub)).strip(), fg=col if lvl != "na" else PMUT)
             if frac is not None:
