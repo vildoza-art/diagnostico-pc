@@ -43,9 +43,18 @@ def f():
     assert QF["w"] is not None
     R["reabre_s"] = round(time.time() - R["t1"], 2)
     p = QF["proc"]
-    root._qf_send(("quit",)); root.after(2000, lambda: g(p))
+    # si el programa desaparece sin avisar, el panel lo anota (con lo último que pasó)
+    d.caja("prueba: antes de cortar")
+    import socket
+    def cortar():
+        sk = socket.socket(fileno=os.dup(QF["conn"].fileno())); sk.shutdown(socket.SHUT_RDWR); sk.close()
+        root.after(3000, lambda: g(p))
+    root.after(300, cortar)
 def g(p):
     assert p.poll() is not None, "el proceso del panel no terminó"
+    log = open(d.LOG_PATH, encoding="utf-8").read()
+    i = log.rfind("se cerró sin avisar")
+    assert i > 0 and "prueba: antes de cortar" in log[i:] and "panel: botón ram" in log[i:], log[-1500:]
     assert not ERR
     print("OK ui_1680", R); root.destroy()
 root.after(300, a); root.mainloop()

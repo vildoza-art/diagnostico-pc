@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.2 Doble clic en el ícono de la bandeja: también vale el aviso de "doble clic" de Windows (a veces había que
+         hacer tres clics). Caja negra para encontrar el cierre solo: el programa guarda en memoria lo último que
+         pasó (sin escribir a disco); si se cierra sin tocar Salir, queda en error_log.txt, y si desaparece de golpe
+         lo anota el proceso del panel con el código de salida (caída, cierre de Windows u otro programa, etc.).
   1.68.1 Doble clic en el ícono de la bandeja: vuelve a abrir el programa completo (con el panel en otro proceso,
          Windows dejaba la ventana atrás). Cuenta como doble clic todo el tiempo que tiene Windows para eso, y si el
          panel llegó a abrirse se cierra. Lo mismo al abrir PC Manager u otra ventana desde el panel.
@@ -567,7 +571,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.1"
+VERSION = "1.68.2"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -792,6 +796,27 @@ def show_dark(win, show=None):
 
 
 PANEL_QT_HIJO = "--panel-qt" in sys.argv     # este proceso es solo el panel de la bandeja (ver panel_qt_hijo_main)
+CAJA = {"ev": None, "enviar": None}           # caja negra: lo último que pasó (solo en memoria, sin escribir a disco)
+
+
+def caja(txt):
+    """Anota en memoria lo que acaba de pasar (las últimas 40 cosas). Si el programa se cierra solo, se escribe en
+    error_log.txt (al salir, o desde el proceso del panel si el programa desaparece de golpe)."""
+    try:
+        import collections
+        if CAJA["ev"] is None:
+            CAJA["ev"] = collections.deque(maxlen=40)
+        t_ = "%s %s" % (time.strftime("%H:%M:%S"), str(txt)[:160])
+        CAJA["ev"].append(t_)
+        f_ = CAJA["enviar"]
+        if f_ is not None:
+            f_(("bb", t_))
+    except Exception:
+        pass
+
+
+def caja_texto():
+    return "\n".join(CAJA["ev"] or [])
 MARCO = {"hwnd": None, "proc": None, "old": None, "b": 0, "ok": False}     # la ventana principal
 MARCOS = {}                                                              # todas (ventana → su estado)
 
@@ -2057,16 +2082,21 @@ def tray_icon_class(base, on_event):
             self._timer = t_
             t_.start()
 
+        _dbl_win = False          # Windows avisó "doble clic" después del último "soltó"
+
         def _on_notify(self, wparam, lparam):
             if lparam in (0x0201, 0x0204, 0x0202, 0x0205, 0x0203, 0x0206):
                 self._note(lparam)
+                caja("bandeja: 0x%x" % lparam)
             if lparam in (0x0201, 0x0204):                         # WM_LBUTTONDOWN / WM_RBUTTONDOWN
                 self._down_ok = self._down_seen = True
+                self._dbl_win = False                              # un "apretó" nuevo: el aviso viejo no cuenta
             if lparam in (0x0203, 0x0206):
                 # "doble clic" que avisa Windows: cuenta solo como el segundo "apretó". Lo que abre el programa
                 # completo es el segundo "soltó" a tiempo (más abajo). Windows a veces manda este aviso con un solo
                 # clic (íconos ocultos de la flecha ^): sin un segundo "soltó" no pasa nada y se abre el panel.
                 self._down_seen = True
+                self._dbl_win = True
                 return None
             if lparam in (0x0202, 0x0205):                         # WM_LBUTTONUP, WM_RBUTTONUP
                 try:
@@ -2086,8 +2116,11 @@ def tray_icon_class(base, on_event):
                 self._front()
                 # además, con el reloj propio: si GetMessageTime quedó viejo, dos clics separados por segundos
                 # parecían un doble clic y se abría el programa completo
-                if self._last_up is not None and ((t_ms - self._last_up) & 0xFFFFFFFF) <= self._dbl_real_ms() \
-                        and now - self._last_up_real <= self._dbl_real_ms() / 1000.0 + 0.6:
+                dbl_win, self._dbl_win = self._dbl_win, False
+                cerca_real = self._last_up is not None and now - self._last_up_real <= self._dbl_real_ms() / 1000.0 + 0.6
+                # doble clic: por la hora de Windows de cada clic, o porque Windows mismo avisó "doble clic" (la hora
+                # de Windows a veces llega vieja y un doble clic de verdad no se tomaba: había que hacer tres)
+                if cerca_real and (((t_ms - self._last_up) & 0xFFFFFFFF) <= self._dbl_real_ms() or dbl_win):
                     self._cancel()                                 # segundo clic a tiempo: programa completo
                     self._last_up = None
                     self._why_open("dos clics seguidos")
@@ -11660,8 +11693,46 @@ def panel_qt_hijo_main():
     try:
         i_ = sys.argv.index("--panel-qt")
         puerto, clave = int(sys.argv[i_ + 1]), bytes.fromhex(sys.argv[i_ + 2])
+        padre = int(sys.argv[i_ + 3]) if len(sys.argv) > i_ + 3 else 0
     except Exception:
         return
+    import collections
+    BB = collections.deque(maxlen=40)
+    HP = {"h": None, "quit": False}
+    if IS_WINDOWS and padre:
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            k32.OpenProcess.restype = ctypes.c_void_p
+            HP["h"] = k32.OpenProcess(0x00100000 | 0x1000, False, padre)    # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        except Exception:
+            HP["h"] = None
+
+    def padre_murio():
+        """Se cortó la conexión sin que el programa avisara: se anota cómo terminó (código de salida) y lo último
+        que había hecho. Así se sabe si fue una caída, si lo cerró Windows u otro programa, etc."""
+        if HP["quit"]:
+            return
+        cod = None
+        if HP["h"]:
+            try:
+                import ctypes
+                from ctypes import wintypes
+                k32 = ctypes.windll.kernel32
+                k32.WaitForSingleObject(ctypes.c_void_p(HP["h"]), 3000)
+                c_ = wintypes.DWORD()
+                if k32.GetExitCodeProcess(ctypes.c_void_p(HP["h"]), ctypes.byref(c_)):
+                    cod = c_.value
+            except Exception:
+                pass
+        conocidos = {0: "salida normal", 1: "error de Python o salida con error", 0xC0000005: "caída (acceso a memoria)",
+                     0xC0000409: "caída (falla grave detectada)", 0xC00000FD: "caída (desborde de pila)",
+                     0xC000013A: "cerrado con Ctrl+C / cierre de sesión", 0x40010004: "cerrado por Windows o por otro "
+                     "programa (terminar tarea)", 259: "sigue vivo"}
+        log_event("ERROR", "El programa principal se cerró sin avisar (lo vio el panel)",
+                  context="código de salida: %s%s\nlo último que pasó:\n%s" % (
+                      ("0x%08X" % cod) if cod is not None else "?",
+                      (" (%s)" % conocidos[cod]) if cod in conocidos else "", "\n".join(BB)))
     if not qt_cargar():
         log_event("WARN", "Panel (proceso aparte): Qt no se pudo cargar", context=_QT.get("err") or "")
         return
@@ -11716,6 +11787,9 @@ def panel_qt_hijo_main():
 
     def recibir(m_):
         k_ = m_[0]
+        if k_ == "bb":
+            BB.append(m_[1])
+            return
         if k_ == "model":
             E["model"] = m_[1]
         elif k_ == "show":
@@ -11735,6 +11809,10 @@ def panel_qt_hijo_main():
             if E["w"] is not None:
                 E["w"].cerrar()
         elif k_ == "quit":
+            HP["quit"] = True
+            app.quit()
+        elif k_ == "eof":
+            padre_murio()
             app.quit()
     pu.llego.connect(recibir)
 
@@ -11743,7 +11821,7 @@ def panel_qt_hijo_main():
             try:
                 m_ = conn.recv()
             except Exception:                    # el programa se cerró: este proceso también
-                pu.llego.emit(("quit",))
+                pu.llego.emit(("eof",))
                 return
             pu.llego.emit(m_)
     threading.Thread(target=escuchar, name="panel_conexion", daemon=True).start()
@@ -20523,6 +20601,7 @@ def build_ui():
 
     def close():
         CIERRE["pedido"] = True
+        caja("cerrar (Salir o actualizar)")
         rastro_fin(forzar=True)                   # cierre normal: el rastro no es una caída
         try:
             root._qf_send(("quit",))              # el proceso del panel también se cierra
@@ -20681,11 +20760,15 @@ def build_ui():
         MAIN_RF["job"] = root.after(60, run_)
     root.bind("<Configure>", on_resize)
 
+    CAJA_RUIDO = {"tick", "log", "prog", "cl_prog", "net_prog", "fps", "hud", "sens", "live"}
+
     def poll():
         try:
             while True:
                 m = q.get_nowait()
                 kind = m[0]
+                if kind not in CAJA_RUIDO:
+                    caja("cola: %s %s" % (kind, (repr(m[1])[:80] if len(m) > 1 else "")))
                 if kind == "log":
                     say(m[1])
                 elif kind == "cl_prog":
@@ -23068,7 +23151,7 @@ def build_ui():
             if os.path.isfile(w_):
                 exe = w_
             QF["proc"] = subprocess.Popen([exe, os.path.abspath(__file__), "--panel-qt", str(lst.address[1]),
-                                           clave.hex()], cwd=APP_DIR, close_fds=True,
+                                           clave.hex(), str(os.getpid())], cwd=APP_DIR, close_fds=True,
                                           creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
         except Exception:
             log_event("ERROR", "No se pudo abrir el panel en un proceso aparte: se usa el de siempre", sys.exc_info())
@@ -23110,6 +23193,9 @@ def build_ui():
 
     def qf_conectado(c_):
         QF["conn"] = c_
+        for t_ in list(CAJA["ev"] or []):            # lo anotado hasta ahora, y desde acá cada cosa nueva
+            qf_send(("bb", t_))
+        CAJA["enviar"] = lambda m_: qf_send(m_) if QF.get("conn") is not None else None
         ensure_poll()
 
     def qf_mensaje(m_):
@@ -23120,6 +23206,7 @@ def build_ui():
             if QF["w"] is not None:
                 qf_mostrar_remoto()
         elif k_ == "act":
+            caja("panel: botón %s" % m_[1])
             f_ = QF_ACTS.get(m_[1])
             if f_ is not None:
                 try:
@@ -23574,7 +23661,8 @@ def build_ui():
     set_status()
     reflow()
     S["poll_id"] = None
-    root.after(300, lambda: bg(lambda: task_startup(source_var.get()), "Preparando", done_msg="Listo para usar"))
+    root.after(300, lambda src_=None: (lambda s_: bg(lambda: task_startup(s_), "Preparando",
+                                                     done_msg="Listo para usar"))(source_var.get()))
     if ST.get("panel_on"):                        # panel para tablet: se prende solo si el usuario lo activó
         root.after(1500, lambda: panel_start(quiet=True))
     if ST.get("last_version") != VERSION:          # recién actualizado (o primera vez)
@@ -23650,6 +23738,7 @@ def main():
         log_event("INFO", "Se intentó abrir una segunda copia; se trajo al frente la existente")
         return
     caidas_windows_revisar()
+    CAJA_MAIN["activo"] = True
     hang_watch(45, "arranque")
     root = build_ui()
     root.after(800, hang_ok)                       # el bucle de la ventana ya responde: se deja de vigilar
@@ -23712,9 +23801,31 @@ def proc_age_s():
         return 0.0
 
 
+def al_salir_python():
+    """Python está terminando (no se lo mató de afuera): si no fue por Salir/actualizar, se anota con lo último que
+    pasó. Si el programa desaparece sin que esto se anote, lo cerró algo fuera de Python."""
+    try:
+        if PANEL_QT_HIJO or not CAJA_MAIN["activo"] or CIERRE["pedido"]:
+            return
+        log_event("ERROR", "El programa terminó sin tocar Salir (Python salió normalmente)",
+                  context="hilos vivos: %s\nlo último que pasó:\n%s" % (
+                      ", ".join(t_.name for t_ in threading.enumerate()), caja_texto()))
+    except Exception:
+        pass
+
+
+CAJA_MAIN = {"activo": False}
+
+
 if __name__ == "__main__":
+    import atexit
+    atexit.register(al_salir_python)
     try:
         main()
     except Exception:
         log_event("ERROR", "Fallo al iniciar", sys.exc_info())
         notify_error(APP_TITLE, "No se pudo iniciar el programa.\n\n%s" % _where_log())
+    except BaseException:
+        log_event("ERROR", "El programa se cortó por %s" % sys.exc_info()[0].__name__, sys.exc_info(),
+                  context=caja_texto())
+        raise

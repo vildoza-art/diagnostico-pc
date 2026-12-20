@@ -40,4 +40,7 @@ assert ev == ["panel", "open"], ev
 ev.clear(); click(0x0201, 25000); click(0x0202, 25050); time.sleep(0.7); click(0x0201, 25800); click(0x0202, 25850)
 time.sleep(0.5)
 assert ev == ["panel", "panel"], ev
+# 1.68.2: doble clic con la hora de Windows vieja en el segundo clic: vale el aviso "doble clic" de Windows
+ev.clear(); click(0x0201, 40000); click(0x0202, 40050); i._on_notify(0, 0x0203); click(0x0202, 90000); time.sleep(0.5)
+assert ev == ["open"], ev
 print("OK t_1575")
