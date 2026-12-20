@@ -17,6 +17,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.0 El panel de la bandeja (Qt) corre en un proceso aparte. Qt y la ventana del programa (Tk) en el mismo proceso
+         compartían los mensajes de Windows y eso podía cerrar el programa de golpe (por ejemplo al tocar la versión
+         en el panel). Ahora se pasan los datos y los botones por una conexión local con clave; si el panel fallara,
+         el programa sigue. La primera vez tarda un poco más en abrir (arranca ese proceso); después abre al
+         instante. El programa principal ya no carga Qt.
   1.67.9 Al buscar caídas en el registro de eventos de Windows también se miran las de .NET (LibreHardwareMonitor,
          que usa el panel para tablet cuando HWiNFO no está abierto).
   1.67.8 Opciones ordenadas como la ventana principal: lista de secciones a la izquierda (Apariencia, Modo juego,
@@ -559,7 +564,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.9"
+VERSION = "1.68.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -783,6 +788,7 @@ def show_dark(win, show=None):
     win.after(40, reveal)
 
 
+PANEL_QT_HIJO = "--panel-qt" in sys.argv     # este proceso es solo el panel de la bandeja (ver panel_qt_hijo_main)
 MARCO = {"hwnd": None, "proc": None, "old": None, "b": 0, "ok": False}     # la ventana principal
 MARCOS = {}                                                              # todas (ventana → su estado)
 
@@ -1491,7 +1497,8 @@ def fallo_nativo_vigilar():
     se cerró normalmente, el archivo queda vacío y se borra. No escribe nada mientras todo anda bien."""
     if not LOG_PATH:
         return
-    ruta = os.path.join(os.path.dirname(LOG_PATH), "temporales", "fallo_nativo.txt")
+    ruta = os.path.join(os.path.dirname(LOG_PATH), "temporales",
+                        "fallo_nativo_panel.txt" if PANEL_QT_HIJO else "fallo_nativo.txt")
     try:
         if os.path.isfile(ruta) and os.path.getsize(ruta) > 0:
             with open(ruta, "r", encoding="utf-8", errors="replace") as f:
@@ -1633,7 +1640,8 @@ def rastro_fin(forzar=False):
 _init_log_path()
 install_global_handlers()
 fallo_nativo_vigilar()
-rastro_revisar()
+if not PANEL_QT_HIJO:
+    rastro_revisar()
 
 # ----------------------------------------------------------------------------------------------
 # UTILIDADES DE SISTEMA
@@ -11233,9 +11241,10 @@ def qt_panel_clase():
             if fn is None:
                 return
             pos = None
-            if ancla is not None:
-                g = ancla.mapToGlobal(ancla.rect().bottomLeft())
-                pos = (int(g.x() * s.dpr), int(g.y() * s.dpr))
+            if ancla is not None:                        # rectángulo del botón en píxeles reales (para menús)
+                g = ancla.mapToGlobal(ancla.rect().topLeft())
+                pos = (int(g.x() * s.dpr), int(g.y() * s.dpr), int(ancla.width() * s.dpr),
+                       int(ancla.height() * s.dpr))
             try:
                 fn(pos) if ancla is not None else fn()
             except Exception:
@@ -11628,6 +11637,96 @@ def qr_matriz(texto):
     aplicar(mejor[1])
     formato(mejor[1])
     return M
+
+
+def panel_qt_hijo_main():
+    """Proceso aparte para el panel de la bandeja en Qt. Qt y Tkinter en el mismo proceso compartían los mensajes de
+    Windows y eso podía tirar el programa (al tocar la versión dos veces, por ejemplo): acá Qt queda solo. Recibe
+    del programa los datos a mostrar y le manda los botones tocados, por una conexión local con clave. Cuando el
+    programa se cierra (o se corta la conexión), este proceso termina solo. Escondido no gasta CPU."""
+    try:
+        i_ = sys.argv.index("--panel-qt")
+        puerto, clave = int(sys.argv[i_ + 1]), bytes.fromhex(sys.argv[i_ + 2])
+    except Exception:
+        return
+    if not qt_cargar():
+        log_event("WARN", "Panel (proceso aparte): Qt no se pudo cargar", context=_QT.get("err") or "")
+        return
+    from multiprocessing.connection import Client
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QObject, Signal, QTimer
+    try:
+        conn = Client(("127.0.0.1", puerto), authkey=clave)
+    except Exception:
+        log_event("WARN", "Panel (proceso aparte): no se pudo conectar con el programa", sys.exc_info())
+        return
+    app = QApplication.instance() or QApplication([APP_TITLE])
+    app.setQuitOnLastWindowClosed(False)
+    Panel = qt_panel_clase()
+    E = {"model": {}, "w": None, "dicho": False}
+    lk = threading.Lock()
+
+    def mandar(m_):
+        try:
+            with lk:
+                conn.send(m_)
+        except Exception:
+            pass
+
+    class Puente(QObject):
+        llego = Signal(object)
+    pu = Puente()
+
+    class Acciones:
+        def get(self, nombre):
+            return lambda *a: mandar(("act", nombre, a))
+
+    def cerrado():
+        E["w"] = None
+        mandar(("closed",))
+        QTimer.singleShot(2000, lambda: trim_memory() if E["w"] is None else None)
+
+    api = {"model": lambda: E["model"], "acts": Acciones(), "cerrado": cerrado, "vidrio": False,
+           "retener": lambda: bool(E["model"].get("retener"))}
+
+    def recibir(m_):
+        k_ = m_[0]
+        if k_ == "model":
+            E["model"] = m_[1]
+        elif k_ == "show":
+            if E["w"] is None:
+                t0 = time.perf_counter()
+                E["w"] = Panel(api)
+                E["w"].mostrar()
+                if not E["dicho"]:
+                    E["dicho"] = True
+                    log_event("INFO", "Panel de la bandeja con Qt %s en proceso aparte (abrió en %.0f ms)" % (
+                        QT_VERSION_REQ, (time.perf_counter() - t0) * 1000))
+                mandar(("shown",))
+            else:
+                E["w"].cerrar()
+        elif k_ == "close":
+            if E["w"] is not None:
+                E["w"].cerrar()
+        elif k_ == "quit":
+            app.quit()
+    pu.llego.connect(recibir)
+
+    def escuchar():
+        while True:
+            try:
+                m_ = conn.recv()
+            except Exception:                    # el programa se cerró: este proceso también
+                pu.llego.emit(("quit",))
+                return
+            pu.llego.emit(m_)
+    threading.Thread(target=escuchar, name="panel_conexion", daemon=True).start()
+    mandar(("ready", os.getpid()))
+    app.exec()
+    try:
+        conn.close()
+    except Exception:
+        pass
 
 
 def round_corners(win):
@@ -20400,6 +20499,10 @@ def build_ui():
         CIERRE["pedido"] = True
         rastro_fin(forzar=True)                   # cierre normal: el rastro no es una caída
         try:
+            root._qf_send(("quit",))              # el proceso del panel también se cierra
+        except Exception:
+            pass
+        try:
             quien = " ← ".join(f_.name for f_ in traceback.extract_stack(limit=6)[:-1][::-1])
         except Exception:
             quien = ""
@@ -20625,6 +20728,10 @@ def build_ui():
                     hz_done(m[1], m[2], m[3], m[4], m[5])
                 elif kind == "pcm":
                     pcm_done(m[1])
+                elif kind == "qf_conn":
+                    qf_conectado(m[1])
+                elif kind == "qf_msg":
+                    qf_mensaje(m[1])
                 elif kind == "tray_ready":
                     start_tray()
                 elif kind == "tray":
@@ -22453,7 +22560,8 @@ def build_ui():
         return QF["w"] is not None
 
     def qf_usar():
-        return bool(ST.get("panel_qt", True)) and not QF["fallo"] and qt_cargar()
+        return bool(ST.get("panel_qt", True)) and not QF["fallo"] and (
+            qt_cargar() if os.environ.get("DIAGPC_QT_INPROC") else qt_instalado())   # Qt se carga en el proceso del panel
 
     class _Ancla:
         """Lo mínimo de un widget de Tk que necesita meas_menu, a partir de un rectángulo del panel Qt."""
@@ -22682,18 +22790,13 @@ def build_ui():
             w_.cerrar()
         root.after(10, fn)
 
-    def qf_game_zone(pos):
+    def qf_game_zone(pos=None):
         if qf_game()["mode"] == "cancel":
             fly_game_cancel()
             return
-        w_ = QF["w"]
-        z_ = w_.btn["game"]["zone"] if w_ is not None else None
-        if z_ is None:
+        if not pos or len(pos) < 4:
             return
-        g_ = z_.mapToGlobal(z_.rect().topLeft())
-        d_ = w_.dpr
-        meas_menu(_Ancla(int(g_.x() * d_), int(g_.y() * d_), int(z_.width() * d_), int(z_.height() * d_)),
-                  topmost=True)
+        meas_menu(_Ancla(int(pos[0]), int(pos[1]), int(pos[2]), int(pos[3])), topmost=True)
 
     def qf_salir():
         q.put(("tray", "quit"))
@@ -22757,6 +22860,12 @@ def build_ui():
 
     def qf_cerrado():
         QF["w"] = None
+        if QF.get("push"):
+            try:
+                root.after_cancel(QF["push"])
+            except Exception:
+                pass
+            QF["push"] = None
         FLY["closed_at"] = time.time()
         QF["pump_hasta"] = time.time() + 0.5             # termina de borrar la ventana y se detiene
         root.after(2000, qf_soltar_memoria)
@@ -22779,6 +22888,8 @@ def build_ui():
             return True
         if not qf_usar():
             return False
+        if not os.environ.get("DIAGPC_QT_INPROC"):          # de fábrica: el panel corre en un proceso aparte
+            return qf_abrir_remoto()
         t0 = time.perf_counter()
         try:
             from PySide6.QtWidgets import QApplication
@@ -22824,6 +22935,182 @@ def build_ui():
                 pass
             QF["w"] = None
             return False
+
+    # ---- panel en proceso aparte (ver panel_qt_hijo_main): este lado manda los datos y recibe los botones
+    class _PanelRemoto:
+        def cerrar(s_):
+            qf_send(("close",))
+        hide = cerrar
+
+    def qf_send(m_):
+        c_ = QF.get("conn")
+        if c_ is None:
+            return False
+        try:
+            c_.send(m_)
+            return True
+        except Exception:
+            qf_corte()
+            return False
+
+    def qf_corte():
+        """Se cortó la conexión con el panel (se cerró o se cayó ese proceso): el programa sigue igual."""
+        c_ = QF.get("conn")
+        QF.update(conn=None, pid=None)
+        if QF["w"] is not None:
+            QF["w"] = None
+            FLY["closed_at"] = time.time()
+        try:
+            if c_ is not None:
+                c_.close()
+        except Exception:
+            pass
+
+    def qf_datos_abrir():
+        d_ = fly_data()
+        QF.update(data=d_, ram_res=None, disk_res=None)
+        up = d_.get("up")
+        if up is not None:
+            warn_ = up >= PCM_UPTIME_WARN_D * 86400
+            t_up = "Windows sin reiniciar hace %s%s" % (_ago(up), " · conviene reiniciar" if warn_ else "")
+            if d_.get("fast") and up >= 6 * 3600:
+                t_up += " · apagar no cuenta (inicio rápido): solo 'Reiniciar'"
+            QF["uptime"] = (t_up, LVL_COL["warn"] if warn_ else "#ffffff")
+        else:
+            QF["uptime"] = None
+
+    def qf_modelo_remoto():
+        m_ = qf_model()
+        m_["retener"] = MM.get("win") is not None
+        return m_
+
+    def qf_abrir_remoto():
+        if QF.get("lanzando"):
+            return True
+        qf_datos_abrir()
+        QF["w"] = _PanelRemoto()
+        if QF.get("conn") is not None and QF.get("proc") is not None and QF["proc"].poll() is None:
+            qf_mostrar_remoto()
+        else:
+            qf_hijo_lanzar()
+        upd_scan()
+        link_refresh_async()
+        steam_refresh_async()
+        return True
+
+    def qf_mostrar_remoto():
+        if IS_WINDOWS and QF.get("pid"):
+            try:                                   # el clic en la bandeja fue en este proceso: le pasa el permiso
+                import ctypes                      # de ponerse adelante al panel (si no, se cerraría solo)
+                ctypes.windll.user32.AllowSetForegroundWindow(int(QF["pid"]))
+            except Exception:
+                pass
+        if qf_send(("model", qf_modelo_remoto())) and qf_send(("show",)):
+            qf_empujar()
+        else:
+            QF["w"] = None
+
+    def qf_empujar():
+        """Mientras el panel se ve, le manda los datos cada medio segundo (el panel se redibuja solo si cambian)."""
+        if QF.get("push"):
+            try:
+                root.after_cancel(QF["push"])
+            except Exception:
+                pass
+            QF["push"] = None
+        if QF["w"] is None or QF.get("conn") is None:
+            return
+        try:
+            qf_send(("model", qf_modelo_remoto()))
+        except Exception:
+            log_event("WARN", "Panel: no se pudieron armar los datos", sys.exc_info())
+        QF["push"] = root.after(500, qf_empujar)
+
+    def qf_hijo_lanzar():
+        from multiprocessing.connection import Listener
+        try:
+            clave = os.urandom(16)
+            lst = Listener(("127.0.0.1", 0), authkey=clave)
+            try:
+                lst._listener._socket.settimeout(30)
+            except Exception:
+                pass
+            exe = sys.executable
+            w_ = os.path.join(os.path.dirname(exe), "pythonw.exe")
+            if os.path.isfile(w_):
+                exe = w_
+            QF["proc"] = subprocess.Popen([exe, os.path.abspath(__file__), "--panel-qt", str(lst.address[1]),
+                                           clave.hex()], cwd=APP_DIR, close_fds=True,
+                                          creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+        except Exception:
+            log_event("ERROR", "No se pudo abrir el panel en un proceso aparte: se usa el de siempre", sys.exc_info())
+            QF["w"], QF["fallo"] = None, True
+            return
+        QF["lanzando"] = True
+
+        def aceptar():
+            try:
+                c_ = lst.accept()
+            except Exception:
+                q.put(("qf_msg", ("fallo",)))
+                try:
+                    root.event_generate("<<TrayEvent>>", when="tail")
+                except Exception:
+                    pass
+                return
+            finally:
+                try:
+                    lst.close()
+                except Exception:
+                    pass
+            def avisar(item_):
+                q.put(item_)
+                try:                                 # despierta el bucle de la ventana (como el ícono de la bandeja)
+                    root.event_generate("<<TrayEvent>>", when="tail")
+                except Exception:
+                    pass
+            avisar(("qf_conn", c_))
+            while True:
+                try:
+                    m_ = c_.recv()
+                except Exception:
+                    avisar(("qf_msg", ("eof",)))
+                    return
+                avisar(("qf_msg", m_))
+        threading.Thread(target=aceptar, name="panel_conexion", daemon=True).start()
+        ensure_poll()
+
+    def qf_conectado(c_):
+        QF["conn"] = c_
+        ensure_poll()
+
+    def qf_mensaje(m_):
+        k_ = m_[0] if m_ else ""
+        if k_ == "ready":
+            QF["lanzando"] = False
+            QF["pid"] = m_[1]
+            if QF["w"] is not None:
+                qf_mostrar_remoto()
+        elif k_ == "act":
+            f_ = QF_ACTS.get(m_[1])
+            if f_ is not None:
+                try:
+                    f_(*m_[2])
+                except Exception:
+                    log_event("ERROR", "Panel: falló la acción %s" % m_[1], sys.exc_info())
+                root.after(10, lambda: qf_send(("model", qf_modelo_remoto())) if QF["w"] is not None else None)
+        elif k_ == "closed":
+            qf_cerrado()
+        elif k_ == "fallo":
+            QF["lanzando"] = False
+            QF["w"] = None
+            log_event("WARN", "El panel en proceso aparte no respondió: se usa el panel de siempre")
+            QF["fallo"] = True
+        elif k_ == "eof":
+            QF["lanzando"] = False
+            qf_corte()
+    root._qf_send = qf_send
+    root._qf_mensaje = qf_mensaje
 
     root._qf = QF                      # para las pruebas automáticas
     root._qf_model = qf_model
@@ -23303,6 +23590,9 @@ def selftest():
 
 
 def main():
+    if PANEL_QT_HIJO:
+        panel_qt_hijo_main()
+        return
     log_event("INFO", "Inicio del programa", context="Python %s, %s, admin=%s" % (sys.version.split()[0], sys.platform, is_admin()))
     if "--selftest" in sys.argv:
         selftest()

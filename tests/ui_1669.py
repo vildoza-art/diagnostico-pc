@@ -1,4 +1,5 @@
 # 1.66.9: barras del panel Qt en vivo y con deslizamiento; franja mientras libera; menos cuadros quieto
+import os as _os; _os.environ["DIAGPC_QT_INPROC"] = "1"
 import importlib.machinery, importlib.util, tempfile, os, sys, time, traceback
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 loader = importlib.machinery.SourceFileLoader("diag", "/home/claude/work/diagnostico_bios.pyw")

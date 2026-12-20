@@ -1,4 +1,5 @@
 # 1.65.0: panel de la bandeja con Qt (offscreen): abre, muestra los datos, acciones, cierra; sin Qt cae al de Tk
+import os as _os; _os.environ["DIAGPC_QT_INPROC"] = "1"
 import importlib.machinery, importlib.util, tempfile, os, sys, time, traceback
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 loader = importlib.machinery.SourceFileLoader("diag", "/home/claude/work/diagnostico_bios.pyw")

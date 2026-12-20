@@ -1,4 +1,5 @@
 # 1.66.8: acciones del panel Qt diferidas al bucle de Tk; doble clic en la versión = uno
+import os as _os; _os.environ["DIAGPC_QT_INPROC"] = "1"
 import importlib.machinery, importlib.util, tempfile, os, sys, time, traceback
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 loader = importlib.machinery.SourceFileLoader("diag", "/home/claude/work/diagnostico_bios.pyw")
