@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.0 Panel de la bandeja: al abrirse, las barras de RAM y disco se llenan desde cero (0,6 s, junto con la
+         aparición del panel). Ventana grande: al terminar de cambiarle el tamaño se tiran las imágenes de los
+         tamaños anteriores y se devuelve esa memoria (antes quedaban guardadas).
   1.66.9 Panel de la bandeja: las barras de RAM y disco se actualizan en vivo (cada 2 s) y se deslizan al valor
          nuevo; mientras libera, la barra muestra una franja que va y viene. El panel abierto gasta menos CPU (60
          cuadros solo cuando algo se mueve o el mouse está encima; quieto, 20).
@@ -531,7 +534,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.9"
+VERSION = "1.67.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10695,9 +10698,12 @@ def qt_panel_clase():
             else:
                 s.an.stop()
                 f_ = max(0.0, min(1.0, float(frac)))
-                if s.meta is None or not s.isVisible():
+                if s.meta is None:                       # al abrir el panel: se llena desde cero (una vez, 0,6 s)
                     s.mv.stop()
-                    s.frac = f_
+                    s.frac = 0.0
+                    s.mv.setStartValue(0.0)
+                    s.mv.setEndValue(f_)
+                    s.mv.start()
                 elif abs(f_ - s.meta) > 0.001:
                     s.mv.stop()
                     s.mv.setStartValue(s.frac)
@@ -14663,15 +14669,38 @@ def build_ui():
         DECK["use"][key] = DECK["gen"]
         return im
 
-    def deck_img_trim():
+    def deck_img_trim(todo=False):
         """Después de redibujar todo: si se juntaron muchas imágenes (por cambiar el tamaño), se tiran solo las que
-        no se usaron en este dibujo. Nunca una que está a la vista (eso dejaba tarjetas en blanco)."""
-        if len(DECK["imgs"]) <= 120:
+        no se usaron en este dibujo. Nunca una que está a la vista (eso dejaba tarjetas en blanco).
+        todo=True (cuando se terminó de cambiar el tamaño): se tiran todas las de otros tamaños, aunque sean pocas."""
+        if W_ := DECK.get("w"):
+            if DECK.get("w_trim") != W_:              # cambió el ancho: limpieza completa cuando se quede quieto
+                DECK["w_trim"] = W_
+                if DECK.get("trim_job"):
+                    root.after_cancel(DECK["trim_job"])
+                DECK["trim_job"] = root.after(2000, deck_img_trim_quieto)
+        if len(DECK["imgs"]) <= 120 and not todo:
             return
         g_ = DECK["gen"]
         for k_ in [k_ for k_, u_ in DECK["use"].items() if u_ < g_]:
             DECK["imgs"].pop(k_, None)
             DECK["use"].pop(k_, None)
+
+    root._deck_dict = DECK                        # para las pruebas automáticas
+
+    def deck_img_trim_quieto():
+        DECK["trim_job"] = None
+        antes_ = len(DECK["imgs"])
+        g0_ = DECK["gen"]
+        deck_img_trim(todo=True)
+        if len(DECK["imgs"]) < antes_:
+            try:
+                deck_render()                            # en el mismo paso: lo que se ve vuelve a tener su imagen
+            except Exception:
+                log_event("WARN", "No se pudo redibujar después de limpiar imágenes", sys.exc_info())
+            if antes_ - len(DECK["imgs"]) > 20:      # se soltaron muchas: devolver esa memoria a Windows
+                trim_memory()
+        DECK["w_trim"] = DECK.get("w") if DECK["gen"] != g0_ else DECK.get("w_trim")
 
     def face_img(w, h, color, hover, on=True):
         """Fondo de la tarjeta. hover: de 0 a 1 (se redondea a cuartos: así el brillo entra en 4 pasos suaves y

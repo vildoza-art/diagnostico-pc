@@ -16,7 +16,7 @@ root.report_callback_exception = lambda *a: (traceback.print_exception(*a), ERR.
 def a(): root._fly_open(); root.update(); root.after(900, b)
 def b():
     w = root._qf["w"]; bar = w.tiles["ram"]["bar"]
-    R["f0"] = bar.frac
+    R["f0"] = bar.meta
     USO["mb"] = 24000                     # la RAM sube: en ≤ 2.5 s la barra va hacia 75 %
     R["quieto"] = w.ocupado() is False or w.underMouse()
     root.after(2700, c)
