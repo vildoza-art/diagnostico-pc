@@ -27,6 +27,12 @@ def b():
     assert w.btn["game"]["zone"].isVisible() is not None
     if CAP:
         w.grab().save(CAP)
+    # la versión de abajo es un botón: busca o instala
+    llam = []
+    root._qf_acts_ver = None
+    w.api["acts"]["ver"] = lambda: llam.append(1)
+    w.act("ver")
+    R["ver_boton"] = llam == [1]
     # tocar adentro (un texto, no un botón) no lo cierra
     w.ver_foco()
     R["sigue_tras_ver_foco_rapido"] = root._qf["w"] is not None
@@ -59,7 +65,7 @@ def g():
     import tkinter as tk
     R["tk"] = any(isinstance(x, tk.Toplevel) and x.overrideredirect() for x in root.winfo_children())
     print(R, "errores", len(ERR))
-    assert R["abierto"] and R["sigue_tras_ver_foco_rapido"] and R["ram_tras"] == "30 %" and "liberada" in R["ram_sub"]
+    assert R["ver_boton"] and R["abierto"] and R["sigue_tras_ver_foco_rapido"] and R["ram_tras"] == "30 %" and "liberada" in R["ram_sub"]
     assert R["cerrado"] and R["pump_detenido"] and R["reabre"] and R["tk"] and not ERR
     print("OK ui_1650"); os._exit(0)
 root.after(20000, lambda: (print("timeout", R), os._exit(1)))

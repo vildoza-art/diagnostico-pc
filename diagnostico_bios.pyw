@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.65.1 Panel Qt: los botones ya no llevan la rayita de color arriba (como el diseño aprobado). La versión de abajo
+         vuelve a ser un botón: busca si hay una nueva o, si hay, la instala (como en el panel de antes).
   1.65.0 Panel de la bandeja nuevo hecho con Qt: vidrio de verdad (lo de atrás se ve borroso), sombras, bordes lisos,
          letras nítidas y animaciones suaves; no se cierra al tocar adentro del panel, solo afuera, con Esc o la X.
          Misma información y mismos botones que antes. Qt se baja una sola vez con permiso (Opciones → Apariencia) y
@@ -506,7 +508,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.65.0"
+VERSION = "1.65.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10698,7 +10700,7 @@ def qt_panel_clase():
             hd.addWidget(xb)
             lay.addLayout(hd)
             # aviso de versión nueva
-            s.upd = Card(acento="#22d3ee", accion=lambda: s.act("upd"))
+            s.upd = Card(accion=lambda: s.act("upd"))
             ul = QHBoxLayout(s.upd)
             ul.setContentsMargins(12, 10, 12, 10)
             s.upd_ic = QLabel()
@@ -10771,7 +10773,7 @@ def qt_panel_clase():
             s.up.setContentsMargins(4, 0, 0, 0)
             lay.addWidget(s.up)
             # lo que está haciendo el programa
-            s.st = Card(acento="#22d3ee", sombra=False)
+            s.st = Card(sombra=False)
             sl = QVBoxLayout(s.st)
             sl.setContentsMargins(12, 10, 12, 11)
             sl.setSpacing(6)
@@ -10788,7 +10790,7 @@ def qt_panel_clase():
                                                  ("pcm", "PC Manager", "adjustments", "#22c55e"),
                                                  ("check", "Chequeo de la PC", "stethoscope", "#f59e0b"),
                                                  ("informe", "Último informe", "report-analytics", "#6366f1"))):
-                b = Card(acento=ac, accion=lambda k=k: s.act(k))
+                b = Card(accion=lambda k=k: s.act(k))     # sin rayita de color arriba (como el diseño aprobado)
                 bl = QHBoxLayout(b)
                 bl.setContentsMargins(10, 9, 6 if k == "game" else 10, 9)
                 bl.setSpacing(8)
@@ -10885,8 +10887,13 @@ def qt_panel_clase():
                 s.pie_ic[k] = pi
                 if k == "salir":
                     pie.addStretch(1)
+                    vb = Card(radio=12, sombra=False, accion=lambda: s.act("ver"))   # versión: busca o instala
+                    vb.setFixedHeight(26)
+                    vl = QHBoxLayout(vb)
+                    vl.setContentsMargins(10, 0, 10, 0)
                     s.ver = s.lbl("", 8, QFont.Normal, 150)
-                    pie.addWidget(s.ver)
+                    vl.addWidget(s.ver)
+                    pie.addWidget(vb)
                     pie.addStretch(1)
                 pie.addWidget(pb)
             lay.addLayout(pie)
@@ -21578,7 +21585,7 @@ def build_ui():
                "informe": lambda: qf_do(lambda: btn_html.invoke()), "gm": lambda: gm_toggle(),
                "net": lambda: net_start(),
                "last": lambda: QF.get("last_dir") and qf_do(lambda d_=QF["last_dir"]: open_report(d_)),
-               "abrir": lambda: qf_do(restore_window), "salir": qf_salir}
+               "abrir": lambda: qf_do(restore_window), "salir": qf_salir, "ver": lambda: upd_corner_click()}
 
     def qf_pump():
         """Mientras el panel Qt está abierto, Tk le da paso a Qt cada 8 ms (animaciones a 60 cuadros). Cerrado, no
