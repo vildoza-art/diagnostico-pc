@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.6 Al abrir, si Windows anotó que el programa se cayó (registro de eventos), se pasa a error_log.txt con el
+         módulo que falló; cada clic en la versión queda anotado. Para encontrar el cierre al tocar la versión.
   1.66.5 Al actualizar con la ventana maximizada, el programa se reabría escondido en la bandeja (parecía que se
          cerraba). Ahora vuelve a abrirse a la vista; solo se reabre escondido si ya estaba en la bandeja.
   1.66.4 Las tarjetas con botón a la derecha (Abrir, Empezar…) solo hacen la acción al apretar el botón; el borde
@@ -522,7 +524,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.5"
+VERSION = "1.66.6"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -1348,6 +1350,60 @@ def fallo_nativo_vigilar():
         faulthandler.enable(file=NATIVO["f"], all_threads=True)
     except Exception:
         pass
+
+
+def caidas_windows_leer(desde_s, correr=None):
+    """Busca en el registro de eventos de Windows si el programa se cayó (Python/pythonw, 'Application Error' o
+    'Windows Error Reporting') después de 'desde_s' (hora en segundos). Devuelve textos cortos. Lógica pura con
+    'correr' inyectable (para pruebas)."""
+    if correr is None:
+        if not IS_WINDOWS:
+            return []
+        def correr(args):
+            return subprocess.run(args, capture_output=True, text=True, timeout=15,
+                                  creationflags=CREATE_NO_WINDOW, errors="replace").stdout
+    ms = max(60000, int((time.time() - desde_s) * 1000))
+    q = ("*[System[(Provider[@Name='Application Error'] or Provider[@Name='Windows Error Reporting']) "
+         "and TimeCreated[timediff(@SystemTime) <= %d]]]" % ms)
+    try:
+        out = correr(["wevtutil", "qe", "Application", "/q:" + q, "/rd:true", "/c:20", "/f:text"]) or ""
+    except Exception:
+        return []
+    res = []
+    for ev in re.split(r"(?m)^Event\[\d+\]:?\s*$", out):
+        low = ev.lower()
+        if "python" not in low:
+            continue
+        fecha = re.search(r"(?:Date|Fecha):\s*(\S+)", ev)
+        lineas = [l_.strip() for l_ in ev.splitlines() if l_.strip()]
+        desc = " | ".join(l_ for l_ in lineas if re.search(
+            r"(?i)faulting|módulo|modulo|module|exception|excepción|excepcion|offset|desplazamiento|"
+            r"event name|nombre de evento|p[1-9]:|application|aplicaci", l_) and not l_.startswith(("Log Name", "Source", "Task", "Level", "Opcode", "Keyword", "User", "Computer")))
+        res.append(((fecha.group(1) + " ") if fecha else "") + desc[:700])
+    return res[:5]
+
+
+def caidas_windows_revisar():
+    """Al abrir: si Windows anotó que el programa se cayó desde la última revisión, se pasa a error_log.txt.
+    Corre una vez en un hilo aparte (una consulta corta al registro de eventos)."""
+    if not (IS_WINDOWS and LOG_PATH):
+        return
+    marca = os.path.join(os.path.dirname(LOG_PATH), "temporales", "caidas_revisado.txt")
+
+    def work():
+        try:
+            desde = os.path.getmtime(marca)
+        except OSError:
+            desde = time.time() - 2 * 86400
+        try:
+            for txt in caidas_windows_leer(desde):
+                log_event("ERROR", "Windows anotó que el programa se cayó", context=txt)
+            os.makedirs(os.path.dirname(marca), exist_ok=True)
+            with open(marca, "w", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            pass
+    threading.Thread(target=work, name="caidas", daemon=True).start()
 
 
 _init_log_path()
@@ -21901,6 +21957,8 @@ def build_ui():
 
     def upd_corner_click():
         """Clic en la versión (ventana o panel): si hay una nueva, la instala; si no, busca ahora."""
+        log_event("INFO", "Clic en la versión", context="nueva: %s, buscando: %s, instalando: %s" % (
+            bool(upd_available()), UPD["scan"], UPD["busy"]))
         if upd_available():
             upd_install()
             return
@@ -22197,6 +22255,7 @@ def main():
             notify_error(APP_TITLE, "El programa ya está abierto. Buscalo en la barra de tareas.")
         log_event("INFO", "Se intentó abrir una segunda copia; se trajo al frente la existente")
         return
+    caidas_windows_revisar()
     hang_watch(45, "arranque")
     root = build_ui()
     root.after(800, hang_ok)                       # el bucle de la ventana ya responde: se deja de vigilar
