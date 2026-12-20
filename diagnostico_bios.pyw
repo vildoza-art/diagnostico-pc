@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.6 Se quitó el rastro de 15 s al tocar la versión: el volcado repetido de los hilos (faulthandler) podía
+         tirar el programa (lo encontró una prueba). La caída original ya estaba arreglada en la 1.66.8.
   1.67.5 Al cerrar el panel de la bandeja (con la ventana escondida o minimizada) se devuelve a Windows la memoria que
          usó para mostrarse, igual que al esconder la ventana con la X.
   1.67.4 Nueva tarjeta "Ver la PC en el celular" (en Inicio, Mi PC y Red): guía paso a paso para usar el panel en el
@@ -549,7 +551,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.5"
+VERSION = "1.67.6"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -22857,13 +22859,6 @@ def build_ui():
         """Clic en la versión (ventana o panel): si hay una nueva, la instala; si no, busca ahora."""
         log_event("INFO", "Clic en la versión", context="nueva: %s, buscando: %s, instalando: %s" % (
             bool(upd_available()), UPD["scan"], UPD["busy"]))
-        rastro_iniciar(15, "clic en la versión")
-
-        def _rastro_corte():
-            rastro_fin()
-            if RASTRO["f"] is not None:
-                root.after(1000, _rastro_corte)
-        root.after(1000, _rastro_corte)
         if upd_available():
             upd_install()
             return
