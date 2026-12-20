@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.3 Si el programa se iba a cerrar solo (sin tocar Salir), ahora sigue andando y lo anota; cada cierre normal
+         también queda anotado con quién lo pidió (para encontrar el que pasa al tocar la versión).
   1.66.2 El logo del panel de la bandeja se ve nítido (antes se agrandaba el ícono chico). Si el programa se llega a
          cerrar de golpe, la próxima vez queda anotado en error_log.txt qué estaba haciendo.
   1.66.1 Ícono nuevo (velocímetro celeste y verde, estilo Steam) en la ventana, la barra de tareas, la bandeja, el
@@ -516,7 +518,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.2"
+VERSION = "1.66.3"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -19303,6 +19305,12 @@ def build_ui():
             say("No se pudo reiniciar como administrador (¿cancelaste el aviso de Windows?).")
 
     def close():
+        CIERRE["pedido"] = True
+        try:
+            quien = " ← ".join(f_.name for f_ in traceback.extract_stack(limit=6)[:-1][::-1])
+        except Exception:
+            quien = ""
+        log_event("INFO", "Cerrando el programa", context=quien)
         if GM["on"] or gm_state_load():
             try:
                 game_mode_off(GM["state"])            # nunca queda nada pausado al cerrar
@@ -21618,6 +21626,8 @@ def build_ui():
             if QF["app"] is None:
                 QF["app"] = QApplication.instance() or QApplication([APP_TITLE])
                 QF["app"].setQuitOnLastWindowClosed(False)
+                QF["app"].aboutToQuit.connect(lambda: log_event("WARN", "Qt pidió terminar (aboutToQuit)",
+                                                                context="".join(traceback.format_stack(limit=8))[-1200:]))
             Panel = qt_panel_clase()
             d_ = fly_data()
             QF.update(data=d_, ram_res=None, disk_res=None)
@@ -22154,7 +22164,43 @@ def main():
     root.after(800, hang_ok)                       # el bucle de la ventana ya responde: se deja de vigilar
     root.after(0, lambda: log_event("INFO", "Listo en %.1f s desde que Windows lo abrió%s" % (
         proc_age_s(), " (inicio con Windows)" if START_HIDDEN[0] else "")))
+    bucle_ventana(root)
+
+
+def bucle_ventana(root):
+    """Bucle de la ventana. Si termina sin pasar por Salir/actualizar (close), algo de Windows le mandó "terminá"
+    (WM_QUIT): se anota y se sigue andando (hasta 3 veces), sacando ese pedido de la cola."""
     root.mainloop()
+    for _i in range(3):
+        if CIERRE["pedido"]:
+            break
+        try:
+            vivo = bool(root.winfo_exists())
+        except Exception:
+            vivo = False
+        log_event("ERROR", "El programa se iba a cerrar solo (sin tocar Salir)%s" % (
+            ": se sigue andando" if vivo else ""), context="Qt cargado: %s" % bool(_QT.get("ok")))
+        if not vivo:
+            break
+        sacar_wm_quit()
+        root.mainloop()
+
+
+CIERRE = {"pedido": False}
+
+
+def sacar_wm_quit():
+    """Saca de la cola de mensajes de Windows un pedido de 'terminá' (WM_QUIT) que no pidió el usuario."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        msg = wintypes.MSG()
+        while ctypes.windll.user32.PeekMessageW(ctypes.byref(msg), None, 0x0012, 0x0012, 1):   # WM_QUIT, PM_REMOVE
+            pass
+    except Exception:
+        pass
 
 
 def proc_age_s():
