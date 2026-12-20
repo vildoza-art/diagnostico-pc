@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.68.8 La ventana "Ver la PC en el celular" ya no se estira ni salta al moverla: con la barra propia, Windows le
+         recalculaba mal el tamaño a las ventanas de tamaño fijo (también Reportar y Refrescar). Además la guía solo
+         reacomoda sus textos cuando cambian de verdad, con lugar fijo para el aviso de abajo.
   1.68.7 Últimas partidas muestra también los juegos que jugaste sin medir (con "Sin medir" y cuándo): los de Steam
          (Steam anota cuándo abriste cada uno) y los demás (Epic, EA, Battle.net, tu carpeta de juegos...) según la
          lista de juegos que arma Windows y la carpeta Prefetch (necesita administrador). Solo juegos, nunca otros
@@ -595,7 +598,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.7"
+VERSION = "1.68.8"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -888,7 +891,7 @@ def marco_propio_instalar(win, principal=True):
                         ("ptMaxPosition", wintypes.POINT), ("ptMinTrackSize", wintypes.POINT),
                         ("ptMaxTrackSize", wintypes.POINT)]
         WM_NCCALCSIZE, WM_NCACTIVATE, WM_NCPAINT, WM_GETMINMAXINFO = 0x0083, 0x0086, 0x0085, 0x0024
-        GWL_STYLE, GWLP_WNDPROC, WS_CAPTION = -16, -4, 0x00C00000
+        GWL_STYLE, GWLP_WNDPROC, WS_CAPTION, WS_THICKFRAME = -16, -4, 0x00C00000, 0x00040000
 
         def proc(h, msg, wp, lp):
             try:
@@ -905,6 +908,14 @@ def marco_propio_instalar(win, principal=True):
                     return 1                    # que Windows no dibuje su título encima
                 if msg == WM_GETMINMAXINFO:     # maximizar = el área de trabajo (no tapa la barra de tareas)
                     res = u32.CallWindowProcW(st["old"], h, msg, wp, lp)
+                    if not (u32.GetWindowLongPtrW(h, GWL_STYLE) & WS_THICKFRAME):
+                        # ventana de tamaño fijo (guía del celular, Reportar...): Tk calcula su tope de tamaño como si
+                        # todavía tuviera la barra de Windows; con la barra propia esa cuenta no da y Windows la
+                        # estiraba al arrastrarla. El tamaño lo maneja Tk solo (y sin borde no se puede estirar a mano).
+                        mm = ctypes.cast(lp, ctypes.POINTER(MINMAXINFO)).contents
+                        mm.ptMinTrackSize.x = mm.ptMinTrackSize.y = 1
+                        mm.ptMaxTrackSize.x = mm.ptMaxTrackSize.y = 32000
+                        return res
                     mon = u32.MonitorFromWindow(h, 2)
                     mi = MONITORINFO()
                     mi.cbSize = ctypes.sizeof(MONITORINFO)
@@ -19491,8 +19502,8 @@ def build_ui():
         for i_, t_ in enumerate(pasos):
             tk.Label(pz, text=t_, bg=PBG, fg=PFG if i_ < 4 else PMUT, font=(base_font, 9 if i_ == 4 else 10),
                      anchor="w", justify="left", wraplength=WRAP).pack(fill="x", pady=(px(3) if i_ < 4 else px(8), 0))
-        nota = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 9), anchor="w", justify="left",
-                        wraplength=WRAP)
+        nota = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 9), anchor="nw", justify="left",
+                        wraplength=WRAP, height=2)     # 2 renglones fijos: que la ventana no cambie de alto sola
         nota.pack(fill="x", pady=(px(10), 0))
         pie = tk.Frame(fr, bg=PBG)
         pie.pack(fill="x", pady=(px(12), 0))
@@ -19515,12 +19526,15 @@ def build_ui():
                 on_ = PANEL["srv"].activo
                 dirs_ = PANEL["srv"].direcciones() if on_ else []
                 d_ = dirs_[0] if dirs_ else None
+                def pon(w_, **kw):                   # solo si cambió (cada cambio reacomoda la ventana)
+                    if any(str(w_.cget(k_)) != str(v_) for k_, v_ in kw.items()):
+                        w_.configure(**kw)
                 if on_:
-                    st_l.configure(text="Encendido: listo para ver desde otro aparato.", fg=LVL_COL["ok"])
-                    b_on.configure(text="Apagar")
+                    pon(st_l, text="Encendido: listo para ver desde otro aparato.", fg=LVL_COL["ok"])
+                    pon(b_on, text="Apagar")
                 else:
-                    st_l.configure(text="Apagado. Tocá Activar para empezar.", fg=PFG)
-                    b_on.configure(text="Activar")
+                    pon(st_l, text="Apagado. Tocá Activar para empezar.", fg=PFG)
+                    pon(b_on, text="Activar")
                 if d_ != PGUIA["dir"]:
                     PGUIA["dir"] = d_
                     PGUIA["qr"] = qr_photo(d_, max(3, px(5))) if d_ else None
@@ -19531,7 +19545,7 @@ def build_ui():
                         qr_l.configure(image="")
                         qr_l.pack_forget()
                     dir_l.configure(text=d_ or ("—" if on_ else "(activalo primero)"))
-                nota.configure(text=panel_st_var.get() if on_ else "")
+                pon(nota, text=panel_st_var.get() if on_ else "")
             except Exception:
                 log_event("WARN", "Guía del panel: no se pudo actualizar", sys.exc_info())
             if reprogramar and PGUIA["win"] is not None:

@@ -33,6 +33,13 @@ def c(win):
     out = os.path.join(t, "qr.png"); root.tk.call(img, "write", out, "-format", "png")
     r = subprocess.run(["python3", "-c", "import cv2,sys; im=cv2.imread(sys.argv[1]); print(cv2.QRCodeDetector().detectAndDecode(im)[0])", out], capture_output=True, text=True)
     assert r.stdout.strip().startswith("http://192.168.5.234:"), r.stdout + r.stderr
+    # 1.68.8: el aviso de abajo cambia de 1 a 2 renglones y la ventana no cambia de alto
+    win.update(); h0 = win.winfo_height()
+    for txt in ("corto", "un aviso bastante largo " * 8, "corto"):
+        notas = [w for w in fr.winfo_children() if w.winfo_class() == "Label" and str(w.cget("height")) == "2"]
+        assert notas, "sin nota de alto fijo"
+        notas[0].configure(text=txt); win.update()
+        assert win.winfo_height() == h0, (h0, win.winfo_height(), txt[:10])
     if CAP:
         win.update(); subprocess.run(["import", "-window", "root", CAP])
     root._guia_cerrar(); root.update()
