@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.4 Las tarjetas con botón a la derecha (Abrir, Empezar…) solo hacen la acción al apretar el botón; el borde
+         se sigue iluminando al pasar el mouse, y el botón se aclara, brilla y se hunde al apretarlo.
   1.66.3 Si el programa se iba a cerrar solo (sin tocar Salir), ahora sigue andando y lo anota; cada cierre normal
          también queda anotado con quién lo pidió (para encontrar el que pasa al tocar la versión).
   1.66.2 El logo del panel de la bandeja se ve nítido (antes se agrandaba el ícono chico). Si el programa se llega a
@@ -518,7 +520,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.3"
+VERSION = "1.66.4"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -14549,7 +14551,7 @@ def build_ui():
             """Un paso del fundido del brillo: solo cambia la imagen de fondo (lo demás no se toca)."""
             s._hl_job = None
             on = s._state == "normal" or s._prog() is not None
-            want_ = 1.0 if (DECK["hover"] is s and DECK["zone"] == "main" and on) else 0.0
+            want_ = 1.0 if (DECK["hover"] is s and DECK["zone"] in ("main", "body", "cta") and on) else 0.0
             if s._hl is None or s._hl == want_:
                 return
             s._hl = min(want_, s._hl + 0.25) if want_ > s._hl else max(want_, s._hl - 0.25)
@@ -14584,7 +14586,7 @@ def build_ui():
             w_, h_ = x1 - x0, y1 - y0
             it = s._items
             m_ = px(12)
-            want_ = 1.0 if (hover == "main" and on) else 0.0
+            want_ = 1.0 if (hover in ("main", "body", "cta") and on) else 0.0
             if s._hl is None or not anim_on():
                 s._hl = want_
             elif s._hl != want_ and s._hl_job is None:
@@ -14615,8 +14617,9 @@ def build_ui():
             # el botón: esto solo deja claro qué hace. Mientras corre algo, no va.
             cta_ = CARD_CTA.get(s._base_text) if (on and not s._prog() and s._text == s._base_text
                                                    and s._state == "normal") else None
+            s._cta_box = None
             if "cta" not in it:
-                it["cta"] = deck.create_image(0, 0, anchor="e", tags=(s._tag,), state="hidden")
+                it["cta"] = deck.create_image(0, 0, anchor="center", tags=(s._tag,), state="hidden")
                 it["ctat"] = deck.create_text(0, 0, anchor="center", font=F_DESCB, fill="#ffffff", tags=(s._tag,),
                                               state="hidden")
             if cta_ and tw > px(260):
@@ -14624,14 +14627,22 @@ def build_ui():
                 cw_, ch_ = F_DESCB.measure(lab_) + px(34), px(32)
                 xr_ = x1 - pad - (s._more_w if s._more_shown() else 0)
                 g_ = STEAM_VERDE if verde_ else STEAM_AZUL
-                if s._hl and s._hl >= 0.5:
-                    g_ = (mix_color(g_[0], "#ffffff", 0.12), mix_color(g_[1], "#ffffff", 0.10))
-                deck.coords(it["cta"], xr_, (y0 + y1) // 2)
+                sobre_ = hover == "cta"
+                apre_ = sobre_ and DECK.get("press") is s
+                if apre_:                             # apretado: más oscuro y medio píxel abajo
+                    g_ = (mix_color(g_[0], "#000000", 0.18), mix_color(g_[1], "#000000", 0.18))
+                elif sobre_:                          # mouse encima: más claro, con brillo alrededor y un poco arriba
+                    g_ = (mix_color(g_[0], "#ffffff", 0.16), mix_color(g_[1], "#ffffff", 0.12))
+                mg_ = px(8) if (sobre_ and not apre_) else 0
+                cy_ = (y0 + y1) // 2 + (px(1) if apre_ else (-px(1) if sobre_ else 0))
+                deck.coords(it["cta"], xr_ - cw_ // 2, cy_)
                 deck.itemconfigure(it["cta"], state="normal", image=deck_img(
-                    ("cta", cw_, ch_, g_), lambda: photo_rgba(*card_rgba(cw_, ch_, px(3), 0, g_[0], g_[1], g_[1],
-                                                                       bw=0.0))))
-                deck.coords(it["ctat"], xr_ - cw_ // 2, (y0 + y1) // 2)
+                    ("cta", cw_, ch_, g_, mg_), lambda: photo_rgba(*card_rgba(
+                        cw_, ch_, px(3), mg_, g_[0], g_[1], g_[1], glow=g_[0] if mg_ else None, glow_a=0.55,
+                        bw=0.0))))
+                deck.coords(it["ctat"], xr_ - cw_ // 2, cy_)
                 deck.itemconfigure(it["ctat"], text=lab_, state="normal")
+                s._cta_box = (xr_ - cw_, (y0 + y1) // 2 - ch_ // 2, xr_, (y0 + y1) // 2 + ch_ // 2)
                 tw -= cw_ + px(14)
             else:
                 deck.itemconfigure(it["cta"], state="hidden", image="")
@@ -14795,7 +14806,12 @@ def build_ui():
             if x0 <= x < x1 and y0 <= y < y1:
                 if c_._cancel_shown() and x >= x1 - px(44):
                     return c_, "cancel"
-                return c_, ("more" if c_._more_shown() and x >= x1 - c_._more_w else "main")
+                if c_._more_shown() and x >= x1 - c_._more_w:
+                    return c_, "more"
+                cb_ = getattr(c_, "_cta_box", None)
+                if cb_:                               # con botón a la derecha, solo el botón hace la acción
+                    return c_, ("cta" if cb_[0] <= x < cb_[2] and cb_[1] <= y < cb_[3] else "body")
+                return c_, "main"
         return None, None
 
     def deck_hit2(x, y):
@@ -14879,7 +14895,7 @@ def build_ui():
         if c_ is not None:
             c_._paint(z_)
         if not over2:
-            set_cursor("hand2" if c_ is not None else "")
+            set_cursor("hand2" if c_ is not None and z_ != "body" else "")
 
     def set_cursor(cur):
         if DECK.get("cur") != cur:
@@ -14905,10 +14921,15 @@ def build_ui():
                 upd_corner_click()
             return
         c_, z_ = deck_hit(ex, ey)
+        prev_ = DECK.pop("press", None)
+        if prev_ is not None:
+            prev_._paint(DECK["zone"] if DECK["hover"] is prev_ else None)
         if z_ == "cancel":
             on_cancel_click()
             return
-        if c_ is None or c_._state != "normal":
+        if c_ is None or c_._state != "normal" or z_ == "body":
+            return
+        if z_ == "cta" and prev_ is not c_:           # el clic tiene que empezar y terminar en el botón
             return
         PGC["next"] = (c_, time.time() + (120 if z_ == "more" else 5))
         if z_ == "more":
@@ -14919,6 +14940,13 @@ def build_ui():
     deck.bind("<Motion>", deck_motion)
     deck.bind("<Leave>", lambda e: deck_motion(None))
     deck.bind("<ButtonRelease-1>", deck_click)
+
+    def deck_press(e):
+        c_, z_ = deck_hit(deck.canvasx(e.x), deck.canvasy(e.y))
+        if c_ is not None and z_ == "cta":
+            DECK["press"] = c_
+            c_._paint("cta")
+    deck.bind("<ButtonPress-1>", deck_press)
 
     # ---- toda la parte de arriba es un solo lienzo: cabecera con chips, estado al instante, tarjetas y últimas
     # partidas, sobre las luces de fondo. Se redibuja al abrir, al cambiar el tamaño y cuando cambian los datos.
