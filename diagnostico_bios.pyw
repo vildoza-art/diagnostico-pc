@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.65.0 Panel de la bandeja nuevo hecho con Qt: vidrio de verdad (lo de atrás se ve borroso), sombras, bordes lisos,
+         letras nítidas y animaciones suaves; no se cierra al tocar adentro del panel, solo afuera, con Esc o la X.
+         Misma información y mismos botones que antes. Qt se baja una sola vez con permiso (Opciones → Apariencia) y
+         se carga recién la primera vez que abrís el panel; si no está o falla, queda el panel de siempre.
   1.64.5 Panel con efecto vidrio: los botones son sólidos con relieve (un borde más oscuro abajo) y sin el contorno
          que se notaba en las esquinas sobre fondos claros; el vidrio se ve alrededor y entre los botones.
   1.64.4 Panel de la bandeja: si el aviso de versión nueva aparecía justo mientras el panel se abría, la parte de abajo
@@ -502,7 +506,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.64.5"
+VERSION = "1.65.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10382,6 +10386,858 @@ def vidrio_aplicar(win, tema):
         return False
 
 
+# ----------------------------------------------------------------------------------------------
+# PANEL DE LA BANDEJA CON QT (1.65): vidrio de verdad, sombras y animaciones suaves. Qt (PySide6) se baja una sola
+# vez a C:\DiagnosticoPC\qt (con permiso) y se carga recién la primera vez que se abre el panel. Si no está o falla,
+# queda el panel de siempre (Tkinter).
+# ----------------------------------------------------------------------------------------------
+QT_VERSION_REQ = "6.12.1"
+QT_PAQUETES = (("shiboken6", QT_VERSION_REQ), ("PySide6-Essentials", QT_VERSION_REQ))
+QT_RED_TIMEOUT_S = 30
+QT_RED_REINTENTOS = 3
+_QT = {"ok": None, "app": None, "cls": None, "err": ""}
+
+
+def qt_dir():
+    return os.path.join(DATA_ROOT or os.path.join(tempfile.gettempdir(), DATA_NAME), "qt")
+
+
+def qt_instalado():
+    """True si en la carpeta qt están PySide6 y shiboken6 (no los carga)."""
+    d = qt_dir()
+    return os.path.isdir(os.path.join(d, "PySide6")) and os.path.isdir(os.path.join(d, "shiboken6"))
+
+
+def qt_cargar():
+    """Carga Qt la primera vez (unos 0,3-0,6 s). True si quedó listo. No lanza excepciones."""
+    if _QT["ok"] is not None:
+        return _QT["ok"]
+    if not qt_instalado():
+        _QT["err"] = "Qt no está instalado"
+        return False
+    try:
+        d = qt_dir()
+        if d not in sys.path:
+            sys.path.insert(0, d)
+        from PySide6 import QtCore, QtGui, QtWidgets  # noqa: F401
+        _QT["ok"] = True
+    except Exception as e:
+        _QT["ok"], _QT["err"] = False, str(e)[:200]
+        log_event("WARN", "Qt no se pudo cargar: queda el panel de siempre", sys.exc_info())
+    return _QT["ok"]
+
+
+def qt_bajar(progreso, cancel):
+    """Baja Qt de PyPI (sitio oficial de Python) a la carpeta qt: verifica la huella SHA-256 de cada archivo, lo
+    descomprime en una carpeta aparte y recién al final la pone en su lugar (si se corta, no queda nada a medias).
+    progreso(pct, hecho, total, eta_s|None, texto). Lanza la excepción si falla; InterruptedError si se canceló."""
+    import zipfile
+    base = os.path.dirname(qt_dir())
+    tmp = os.path.join(base, "temporales", "qt_bajando")
+    nuevo = qt_dir() + "_nuevo"
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(nuevo, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        archivos = []
+        for nombre, ver in QT_PAQUETES:
+            info = None
+            for i in range(QT_RED_REINTENTOS):
+                try:
+                    with urllib.request.urlopen("https://pypi.org/pypi/%s/%s/json" % (nombre, ver),
+                                                timeout=QT_RED_TIMEOUT_S) as r:
+                        info = json.load(r)
+                    break
+                except Exception:
+                    if i == QT_RED_REINTENTOS - 1:
+                        raise
+                    time.sleep(2)
+            f = next(u for u in info["urls"] if u["filename"].endswith("win_amd64.whl") and "abi3" in u["filename"])
+            archivos.append(f)
+        total = sum(f["size"] for f in archivos)
+        hecho, t0 = 0, time.time()
+        for f in archivos:
+            destino = os.path.join(tmp, f["filename"])
+            for i in range(QT_RED_REINTENTOS):
+                base_ = hecho
+                h = hashlib.sha256()
+                try:
+                    with urllib.request.urlopen(f["url"], timeout=QT_RED_TIMEOUT_S) as r, \
+                            open(destino + ".part", "wb") as o:
+                        while True:
+                            if cancel.is_set():
+                                raise InterruptedError()
+                            b = r.read(256 * 1024)
+                            if not b:
+                                break
+                            o.write(b)
+                            h.update(b)
+                            hecho += len(b)
+                            el = time.time() - t0
+                            vel = hecho / el if el > 0.5 else 0
+                            progreso(hecho * 100.0 / total, hecho, total, (total - hecho) / vel if vel else None,
+                                     "Bajando Qt")
+                    break
+                except InterruptedError:
+                    raise
+                except Exception:
+                    hecho = base_
+                    if i == QT_RED_REINTENTOS - 1:
+                        raise
+                    time.sleep(2)
+            if h.hexdigest() != f["digests"]["sha256"]:
+                raise ValueError("la huella de %s no coincide (archivo dañado o cambiado): no se usa" % f["filename"])
+            os.replace(destino + ".part", destino)
+        progreso(None, total, total, None, "Descomprimiendo")
+        for f in archivos:
+            with zipfile.ZipFile(os.path.join(tmp, f["filename"])) as z:
+                z.extractall(nuevo)
+        viejo = qt_dir() + "_viejo"
+        shutil.rmtree(viejo, ignore_errors=True)
+        if os.path.isdir(qt_dir()):
+            os.replace(qt_dir(), viejo)
+        os.replace(nuevo, qt_dir())
+        shutil.rmtree(viejo, ignore_errors=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(nuevo, ignore_errors=True)
+
+
+def qt_panel_clase():
+    """Arma (una sola vez) la clase del panel en Qt. El panel solo muestra lo que le da model() y llama a las
+    acciones de api: no sabe nada del resto del programa."""
+    if _QT["cls"] is not None:
+        return _QT["cls"]
+    import ctypes
+    from PySide6.QtCore import Qt, QRectF, QPointF, QVariantAnimation, QEasingCurve, QTimer, QPropertyAnimation, QEvent
+    from PySide6.QtGui import QPainter, QColor, QLinearGradient, QRadialGradient, QPainterPath, QPen, QPixmap, \
+        QFont, QGuiApplication
+    from PySide6.QtWidgets import QApplication, QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout, \
+        QGraphicsDropShadowEffect
+
+    def col(c, a=255):
+        q_ = QColor(c)
+        q_.setAlpha(a)
+        return q_
+
+    class Card(QWidget):
+        """Tarjeta: fondo apenas más claro, borde fino, rayita de color arriba y brillo suave al pasar el mouse."""
+        def __init__(s, acento=None, hero=False, radio=12, sombra=True, accion=None):
+            super().__init__()
+            s.h, s.acento, s.hero, s.radio, s.accion = 0.0, acento, hero, radio, accion
+            s.enter_cb = s.leave_cb = None
+            s.setAttribute(Qt.WA_Hover)
+            if accion:
+                s.setCursor(Qt.PointingHandCursor)
+            s.an = QVariantAnimation(s)
+            s.an.setDuration(160)
+            s.an.setEasingCurve(QEasingCurve.OutCubic)
+            s.an.valueChanged.connect(lambda v: (setattr(s, "h", float(v)), s.update()))
+            if sombra:
+                ef = QGraphicsDropShadowEffect(s)
+                ef.setBlurRadius(26 if hero else 16)
+                ef.setOffset(0, 5 if hero else 3)
+                ef.setColor(QColor(124, 58, 237, 110) if hero else QColor(0, 0, 0, 70))
+                s.setGraphicsEffect(ef)
+
+        def _ir(s, a):
+            s.an.stop()
+            s.an.setStartValue(s.h)
+            s.an.setEndValue(a)
+            s.an.start()
+
+        def enterEvent(s, e):
+            if s.accion:
+                s._ir(1.0)
+            if s.enter_cb:
+                s.enter_cb()
+
+        def leaveEvent(s, e):
+            s._ir(0.0)
+            if s.leave_cb:
+                s.leave_cb()
+
+        def mouseReleaseEvent(s, e):
+            if s.accion and e.button() == Qt.LeftButton and s.rect().contains(e.position().toPoint()):
+                s.accion()
+
+        def paintEvent(s, e):
+            p = QPainter(s)
+            p.setRenderHint(QPainter.Antialiasing)
+            r = QRectF(s.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            path = QPainterPath()
+            path.addRoundedRect(r, s.radio, s.radio)
+            if s.hero:
+                g = QLinearGradient(r.topLeft(), r.bottomRight())
+                g.setColorAt(0, QColor(139, 92, 246, 235))
+                g.setColorAt(1, QColor(34, 211, 238, 215))
+                p.fillPath(path, g)
+                p.fillPath(path, QColor(255, 255, 255, int(30 * s.h)))
+            else:
+                p.fillPath(path, QColor(255, 255, 255, 20 + int(18 * s.h)))
+                p.setPen(QPen(QColor(255, 255, 255, 32 + int(45 * s.h)), 1))
+                p.drawPath(path)
+                if s.acento:
+                    p.save()
+                    p.setClipPath(path)
+                    p.fillRect(QRectF(r.left(), r.top(), r.width(), 2.2), col(s.acento, 200))
+                    p.restore()
+            p.end()
+
+    class Barra(QWidget):
+        """Barra de progreso fina. frac None = sin porcentaje real: una franja que va y viene."""
+        def __init__(s, alto=5):
+            super().__init__()
+            s.frac, s.c1, s.c2, s.ph = 0.0, "#22d3ee", "#a78bfa", 0.0
+            s.setFixedHeight(alto)
+            s.an = QVariantAnimation(s)
+            s.an.setDuration(1600)
+            s.an.setStartValue(0.0)
+            s.an.setEndValue(1.0)
+            s.an.setLoopCount(-1)
+            s.an.valueChanged.connect(lambda v: (setattr(s, "ph", float(v)), s.update()))
+
+        def poner(s, frac, c1=None, c2=None):
+            s.c1, s.c2 = c1 or s.c1, c2 or s.c2
+            if frac is None:
+                if s.an.state() != QVariantAnimation.Running:
+                    s.an.start()
+            else:
+                s.an.stop()
+                s.frac = max(0.0, min(1.0, float(frac)))
+            s.update()
+
+        def paintEvent(s, e):
+            import math as _m
+            p = QPainter(s)
+            p.setRenderHint(QPainter.Antialiasing)
+            r = QRectF(s.rect())
+            rad = r.height() / 2
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 28))
+            p.drawRoundedRect(r, rad, rad)
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, QColor(s.c1))
+            g.setColorAt(1, QColor(s.c2))
+            p.setBrush(g)
+            if s.an.state() == QVariantAnimation.Running:
+                x = 0.5 - 0.5 * _m.cos(s.ph * 2 * _m.pi)
+                w_ = r.width() * 0.28
+                p.drawRoundedRect(QRectF(r.left() + x * (r.width() - w_), r.top(), w_, r.height()), rad, rad)
+            else:
+                p.drawRoundedRect(QRectF(r.left(), r.top(), max(r.height(), r.width() * s.frac), r.height()), rad, rad)
+            p.end()
+
+    class Switch(QWidget):
+        def __init__(s):
+            super().__init__()
+            s.on, s.busy, s.k = False, False, 0.0
+            s.setFixedSize(40, 22)
+            s.setAttribute(Qt.WA_TransparentForMouseEvents)
+            s.an = QVariantAnimation(s)
+            s.an.setDuration(180)
+            s.an.setEasingCurve(QEasingCurve.OutCubic)
+            s.an.valueChanged.connect(lambda v: (setattr(s, "k", float(v)), s.update()))
+
+        def poner(s, on, busy):
+            s.busy = busy
+            if on != s.on:
+                s.on = on
+                s.an.stop()
+                s.an.setStartValue(s.k)
+                s.an.setEndValue(1.0 if on else 0.0)
+                s.an.start()
+            s.update()
+
+        def paintEvent(s, e):
+            p = QPainter(s)
+            p.setRenderHint(QPainter.Antialiasing)
+            off, on = QColor(255, 255, 255, 40), QColor("#a855f7")
+            k = s.k
+            c = QColor(int(off.red() + (on.red() - off.red()) * k), int(off.green() + (on.green() - off.green()) * k),
+                       int(off.blue() + (on.blue() - off.blue()) * k), int(off.alpha() + (255 - off.alpha()) * k))
+            if s.busy:
+                c = QColor(255, 255, 255, 60)
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(s.rect()), 11, 11)
+            p.setBrush(QColor("#ffffff"))
+            p.drawEllipse(QPointF(11 + 18 * k, 11), 8, 8)
+            p.end()
+
+    class Panel(QWidget):
+        def __init__(s, api):
+            super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
+            s.api, s.fondo, s.ultimo, s.cerrando, s.abierto_en = api, None, {}, False, time.time()
+            s.setWindowTitle("%s v%s — %s" % (APP_TITLE, VERSION, CREDITO))
+            s.setFixedWidth(372)
+            s.dpr = 1.0
+            s.pix = {}
+            lay = QVBoxLayout(s)
+            lay.setContentsMargins(14, 14, 14, 12)
+            lay.setSpacing(10)
+            s.lay = lay
+            # cabecera
+            hd = QHBoxLayout()
+            s.logo = QLabel()
+            hd.addWidget(s.logo)
+            tt = QVBoxLayout()
+            tt.setSpacing(0)
+            tt.addWidget(s.lbl("Diagnóstico", 13, QFont.DemiBold))
+            tt.addWidget(s.lbl("PC · JUEGOS", 7.5, QFont.DemiBold, 150))
+            hd.addLayout(tt)
+            hd.addStretch(1)
+            xb = Card(radio=9, sombra=False, accion=s.cerrar)
+            xb.setFixedSize(30, 30)
+            xl = QHBoxLayout(xb)
+            xl.setContentsMargins(0, 0, 0, 0)
+            s.xi = QLabel()
+            s.xi.setAlignment(Qt.AlignCenter)
+            s.xi.setAttribute(Qt.WA_TransparentForMouseEvents)
+            xl.addWidget(s.xi)
+            hd.addWidget(xb)
+            lay.addLayout(hd)
+            # aviso de versión nueva
+            s.upd = Card(acento="#22d3ee", accion=lambda: s.act("upd"))
+            ul = QHBoxLayout(s.upd)
+            ul.setContentsMargins(12, 10, 12, 10)
+            s.upd_ic = QLabel()
+            ul.addWidget(s.upd_ic)
+            uc = QVBoxLayout()
+            uc.setSpacing(1)
+            s.upd_t = s.lbl("", 9.5, QFont.DemiBold)
+            s.upd_s = s.lbl("", 8.5, QFont.Normal, 180, wrap=True)
+            uc.addWidget(s.upd_t)
+            uc.addWidget(s.upd_s)
+            ul.addLayout(uc, 1)
+            lay.addWidget(s.upd)
+            # RAM y disco
+            fila = QHBoxLayout()
+            fila.setSpacing(10)
+            s.tiles = {}
+            for k in ("ram", "disk"):
+                c = Card(accion=lambda k=k: s.act(k))
+                v = QVBoxLayout(c)
+                v.setContentsMargins(12, 10, 12, 11)
+                v.setSpacing(2)
+                top = QHBoxLayout()
+                cl = QVBoxLayout()
+                cl.setSpacing(1)
+                lab = s.lbl("", 7.5, QFont.DemiBold, 170)
+                val = s.lbl("", 17, QFont.Bold)
+                cl.addWidget(lab)
+                cl.addWidget(val)
+                top.addLayout(cl)
+                top.addStretch(1)
+                ic = QLabel()
+                ic.setAttribute(Qt.WA_TransparentForMouseEvents)
+                top.addWidget(ic, 0, Qt.AlignTop)
+                v.addLayout(top)
+                sub = s.lbl("", 8.5, QFont.Normal, 190)
+                v.addWidget(sub)
+                v.addSpacing(4)
+                bar = Barra()
+                v.addWidget(bar)
+                fila.addWidget(c)
+                t = {"card": c, "lab": lab, "val": val, "ic": ic, "sub": sub, "bar": bar, "hover": False}
+                c.enter_cb = lambda t=t: (t.__setitem__("hover", True), s.pintar_tile(t))
+                c.leave_cb = lambda t=t: (t.__setitem__("hover", False), s.pintar_tile(t))
+                s.tiles[k] = t
+            lay.addLayout(fila)
+            # Refrescar PC (botón principal: un toque refresca, la flecha abre la lista)
+            h = Card(hero=True, accion=lambda: s.act("hero"))
+            hl = QHBoxLayout(h)
+            hl.setContentsMargins(12, 11, 8, 11)
+            s.hero_ic = QLabel()
+            s.hero_ic.setAttribute(Qt.WA_TransparentForMouseEvents)
+            hl.addWidget(s.hero_ic)
+            hc = QVBoxLayout()
+            hc.setSpacing(1)
+            hc.addWidget(s.lbl("Refrescar PC", 11.5, QFont.Bold))
+            s.hero_sub = s.lbl("", 8.5, QFont.Normal, 225, wrap=True)
+            hc.addWidget(s.hero_sub)
+            hl.addLayout(hc, 1)
+            hm = Card(radio=9, sombra=False, accion=lambda: s.act("hero_more", hm))
+            hm.setFixedSize(32, 32)
+            hml = QHBoxLayout(hm)
+            hml.setContentsMargins(0, 0, 0, 0)
+            s.hero_ch = QLabel()
+            s.hero_ch.setAlignment(Qt.AlignCenter)
+            s.hero_ch.setAttribute(Qt.WA_TransparentForMouseEvents)
+            hml.addWidget(s.hero_ch)
+            hl.addWidget(hm)
+            lay.addWidget(h)
+            s.up = s.lbl("", 8, QFont.Normal, 160, wrap=True)
+            s.up.setContentsMargins(4, 0, 0, 0)
+            lay.addWidget(s.up)
+            # lo que está haciendo el programa
+            s.st = Card(acento="#22d3ee", sombra=False)
+            sl = QVBoxLayout(s.st)
+            sl.setContentsMargins(12, 10, 12, 11)
+            sl.setSpacing(6)
+            s.st_t = s.lbl("", 9, QFont.DemiBold, wrap=True)
+            sl.addWidget(s.st_t)
+            s.st_b = Barra(4)
+            sl.addWidget(s.st_b)
+            lay.addWidget(s.st)
+            # los 4 botones
+            gr = QGridLayout()
+            gr.setSpacing(10)
+            s.btn = {}
+            for i, (k, t_, ic, ac) in enumerate((("game", "Medir un juego", "device-gamepad-2", "#a855f7"),
+                                                 ("pcm", "PC Manager", "adjustments", "#22c55e"),
+                                                 ("check", "Chequeo de la PC", "stethoscope", "#f59e0b"),
+                                                 ("informe", "Último informe", "report-analytics", "#6366f1"))):
+                b = Card(acento=ac, accion=lambda k=k: s.act(k))
+                bl = QHBoxLayout(b)
+                bl.setContentsMargins(10, 9, 6 if k == "game" else 10, 9)
+                bl.setSpacing(8)
+                ic_ = QLabel()
+                ic_.setAttribute(Qt.WA_TransparentForMouseEvents)
+                bl.addWidget(ic_)
+                tl = s.lbl(t_, 9.5, QFont.DemiBold)
+                bl.addWidget(tl, 1)
+                z = None
+                if k == "game":
+                    z = Card(radio=8, sombra=False, accion=lambda: s.act("game_zone", s.btn["game"]["zone"]))
+                    z.setFixedSize(28, 28)
+                    zl = QHBoxLayout(z)
+                    zl.setContentsMargins(0, 0, 0, 0)
+                    zi = QLabel()
+                    zi.setAlignment(Qt.AlignCenter)
+                    zi.setAttribute(Qt.WA_TransparentForMouseEvents)
+                    zl.addWidget(zi)
+                    bl.addWidget(z)
+                    z.icon = zi
+                gr.addWidget(b, i // 2, i % 2)
+                s.btn[k] = {"card": b, "ic": ic_, "t": tl, "zone": z, "icon": ic}
+            lay.addLayout(gr)
+            # modo juego y red
+            s.rows = {}
+            for k, t_ in (("gm", "Modo juego"), ("net", "Red")):
+                c = Card(accion=lambda k=k: s.act(k))
+                cl = QHBoxLayout(c)
+                cl.setContentsMargins(12, 10, 12, 10)
+                ic_ = QLabel()
+                ic_.setAttribute(Qt.WA_TransparentForMouseEvents)
+                cl.addWidget(ic_, 0, Qt.AlignTop)
+                cc = QVBoxLayout()
+                cc.setSpacing(1)
+                top = QHBoxLayout()
+                top.setSpacing(6)
+                tl = s.lbl(t_, 9.5, QFont.DemiBold)
+                top.addWidget(tl)
+                extra = s.lbl("", 8, QFont.Normal, 150)
+                top.addWidget(extra)
+                pill = s.lbl("", 7.5, QFont.Bold)
+                top.addWidget(pill)
+                top.addStretch(1)
+                der = s.lbl("", 8, QFont.Normal, 170)
+                top.addWidget(der)
+                cc.addLayout(top)
+                sub = s.lbl("", 8.5, QFont.Normal, 175, wrap=True)
+                cc.addWidget(sub)
+                cl.addLayout(cc, 1)
+                sw = None
+                if k == "gm":
+                    sw = Switch()
+                    cl.addWidget(sw)
+                lay.addWidget(c)
+                s.rows[k] = {"card": c, "ic": ic_, "extra": extra, "pill": pill, "der": der, "sub": sub, "sw": sw}
+            # último juego
+            s.last = Card(accion=lambda: s.act("last"))
+            ll = QHBoxLayout(s.last)
+            ll.setContentsMargins(12, 10, 10, 10)
+            s.last_img = QLabel()
+            s.last_img.setAttribute(Qt.WA_TransparentForMouseEvents)
+            ll.addWidget(s.last_img, 0, Qt.AlignTop)
+            lc = QVBoxLayout()
+            lc.setSpacing(1)
+            lt = QHBoxLayout()
+            s.last_t = s.lbl("", 9.5, QFont.DemiBold)
+            lt.addWidget(s.last_t)
+            lt.addStretch(1)
+            s.last_p = s.lbl("", 7.5, QFont.Bold)
+            lt.addWidget(s.last_p)
+            lc.addLayout(lt)
+            s.last_l = [s.lbl("", 8.5, QFont.Normal, 175, wrap=True) for _i in range(3)]
+            for l_ in s.last_l:
+                l_.setTextFormat(Qt.RichText)
+                lc.addWidget(l_)
+            ll.addLayout(lc, 1)
+            s.last_ch = QLabel()
+            s.last_ch.setAttribute(Qt.WA_TransparentForMouseEvents)
+            ll.addWidget(s.last_ch)
+            lay.addWidget(s.last)
+            # pie
+            pie = QHBoxLayout()
+            s.pie_ic = {}
+            for k, t_ in (("abrir", "Abrir ventana"), ("salir", "Salir")):
+                pb = Card(radio=14, sombra=False, accion=lambda k=k: s.act(k))
+                pb.setFixedHeight(30)
+                pl = QHBoxLayout(pb)
+                pl.setContentsMargins(10, 0, 12, 0)
+                pl.setSpacing(6)
+                pi = QLabel()
+                pi.setAttribute(Qt.WA_TransparentForMouseEvents)
+                pl.addWidget(pi)
+                pl.addWidget(s.lbl(t_, 8.5, QFont.DemiBold))
+                s.pie_ic[k] = pi
+                if k == "salir":
+                    pie.addStretch(1)
+                    s.ver = s.lbl("", 8, QFont.Normal, 150)
+                    pie.addWidget(s.ver)
+                    pie.addStretch(1)
+                pie.addWidget(pb)
+            lay.addLayout(pie)
+            s.timer = QTimer(s)
+            s.timer.timeout.connect(s.refrescar)
+            s.timer.start(500)
+
+        # ---- ayudas
+        def lbl(s, texto, tam, peso, alfa=235, wrap=False):
+            l_ = QLabel(texto)
+            fn = QFont("Segoe UI Variable Text")
+            fn.setPointSizeF(tam)
+            fn.setWeight(peso)
+            l_.setFont(fn)
+            l_.setAttribute(Qt.WA_TransparentForMouseEvents)
+            l_.setWordWrap(wrap)
+            l_.setTextFormat(Qt.PlainText)
+            l_._alfa = alfa
+            s.color(l_, "#ffffff", alfa)
+            return l_
+
+        @staticmethod
+        def color(l_, c, alfa=None):
+            q_ = QColor(c)
+            l_.setStyleSheet("color: rgba(%d,%d,%d,%d); background: transparent;" % (
+                q_.red(), q_.green(), q_.blue(), l_._alfa if alfa is None else alfa))
+
+        @staticmethod
+        def pill(l_, texto, fg, bg):
+            if not texto:
+                l_.hide()
+                return
+            l_.setText(texto)
+            l_.setStyleSheet("color: %s; background: %s; border-radius: 7px; padding: 0px 6px;" % (fg, bg))
+            l_.show()
+
+        def png(s, clave, hacer):
+            """Imagen del programa (PNG) a la resolución de la pantalla, en caché."""
+            k = (clave, s.dpr)
+            pm = s.pix.get(k)
+            if pm is None:
+                data = hacer(s.dpr)
+                pm = QPixmap()
+                if data:
+                    pm.loadFromData(data)
+                    pm.setDevicePixelRatio(s.dpr)
+                s.pix[k] = pm
+            return pm
+
+        def tile(s, nombre, lado, grad=None):
+            return s.png(("t", nombre, lado, grad), lambda d: tile_png(nombre, int(round(lado * d)), grad))
+
+        def linea(s, nombre, lado, c):
+            return s.png(("l", nombre, lado, c), lambda d: icon_png(nombre, int(round(lado * d)), c))
+
+        def act(s, nombre, ancla=None):
+            fn = s.api["acts"].get(nombre)
+            if fn is None:
+                return
+            pos = None
+            if ancla is not None:
+                g = ancla.mapToGlobal(ancla.rect().bottomLeft())
+                pos = (int(g.x() * s.dpr), int(g.y() * s.dpr))
+            try:
+                fn(pos) if ancla is not None else fn()
+            except Exception:
+                log_event("ERROR", "Panel Qt: falló la acción %s" % nombre, sys.exc_info())
+            QTimer.singleShot(120, s.refrescar)
+
+        # ---- datos
+        def pintar_tile(s, t):
+            m = t.get("m")
+            if not m:
+                return
+            if t["hover"] and not m.get("busy") and m.get("accion"):
+                t["lab"].setText("TOCÁ PARA LIBERAR")
+                s.color(t["lab"], "#22d3ee", 255)
+            else:
+                t["lab"].setText(m["label"].upper())
+                s.color(t["lab"], "#22d3ee" if m.get("busy") else "#ffffff", 255 if m.get("busy") else 170)
+
+        def refrescar(s):
+            if s.cerrando:
+                return
+            try:
+                m = s.api["model"]()
+            except Exception:
+                log_event("WARN", "Panel Qt: no se pudieron leer los datos", sys.exc_info())
+                return
+            alto0 = s.sizeHint().height()
+            s.dpr = s.devicePixelRatioF() or 1.0
+            if s.logo.pixmap() is None or s.logo.pixmap().isNull():
+                ico = os.path.join(APP_DIR, "icono.ico")
+                lg = QPixmap(ico) if os.path.isfile(ico) else QPixmap()
+                if not lg.isNull():
+                    lg = lg.scaled(int(34 * s.dpr), int(34 * s.dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    lg.setDevicePixelRatio(s.dpr)
+                s.logo.setPixmap(lg if not lg.isNull() else s.tile("device-desktop", 34, ("#8b5cf6", "#22d3ee")))
+            s.xi.setPixmap(s.linea("x", 15, "#d6dbea"))
+            s.hero_ic.setPixmap(s.tile("refresh", 36))
+            s.hero_ch.setPixmap(s.linea("chevron-right", 18, "#ffffff"))
+            s.hero_sub.setText(m.get("hero_sub") or "")
+            # versión nueva
+            u = m.get("upd")
+            s.upd.setVisible(bool(u))
+            if u:
+                s.upd_ic.setPixmap(s.tile("cloud-download", 30))
+                s.upd_t.setText(u["title"])
+                s.upd_s.setText(u["sub"])
+            # RAM y disco
+            for k in ("ram", "disk"):
+                t, d = s.tiles[k], m[k]
+                t["m"] = d
+                t["val"].setText(d["value"])
+                sub_ = (d.get("word") or "") + d["sub"]
+                t["sub"].setText(sub_)
+                s.color(t["sub"], d.get("sub_col") or "#ffffff", 255 if d.get("sub_col") else 190)
+                t["ic"].setPixmap(s.tile(d["icon"], 28))
+                t["bar"].poner(d["frac"], d["col"], d["col"])
+                t["card"].accion = (lambda k=k: s.act(k)) if d.get("accion") else None
+                s.pintar_tile(t)
+            # tiempo sin reiniciar
+            up = m.get("uptime")
+            s.up.setVisible(bool(up))
+            if up:
+                s.up.setText(up[0])
+                s.color(s.up, up[1], 255 if up[1] != "#ffffff" else 160)
+            # estado
+            st = m.get("status")
+            s.st.setVisible(bool(st))
+            if st:
+                s.st_t.setText(st[0])
+                s.st_b.poner(None if st[1] is None else st[1] / 100.0)
+            # botones
+            g = m["game"]
+            b = s.btn["game"]
+            b["t"].setText(g["text"])
+            s.color(b["t"], "#ff8a8a" if g.get("armed") else "#ffffff", 255 if g["enabled"] else 120)
+            b["ic"].setPixmap(s.tile(g["icon"], 28, None if g["enabled"] else TILE_GRIS))
+            b["card"].accion = (lambda: s.act("game")) if g["enabled"] else None
+            z = b["zone"]
+            z.setVisible(bool(g.get("mode")))
+            if g.get("mode") == "cancel":
+                z.icon.setPixmap(s.linea("x", 14, "#ff8a8a"))
+            elif g.get("mode"):
+                z.icon.setPixmap(s.linea("chevron-down-bold", 14, "#d6dbea"))
+            for k in ("pcm", "check", "informe"):
+                s.btn[k]["ic"].setPixmap(s.tile(s.btn[k]["icon"], 28))
+            # modo juego
+            gm, r_ = m["gm"], s.rows["gm"]
+            r_["ic"].setPixmap(s.tile("rocket", 30, tile_grad(gm["col"]) if gm.get("col") else None))
+            r_["extra"].hide()
+            s.pill(r_["pill"], "…" if gm["busy"] else "", "#7ab8ff", "rgba(80,140,255,0.22)")
+            r_["der"].hide()
+            r_["sub"].setText(gm["sub"])
+            r_["sw"].poner(gm["on"], gm["busy"])
+            # red
+            n, r_ = m["net"], s.rows["net"]
+            r_["ic"].setPixmap(s.tile(n["icon"], 30, tile_grad(n["col"]) if n.get("col") else None))
+            r_["extra"].setText(n.get("link") or "")
+            r_["extra"].setVisible(bool(n.get("link")))
+            p_ = n.get("pill")
+            s.pill(r_["pill"], p_[0] if p_ else "", p_[1] if p_ else "", p_[2] if p_ else "")
+            r_["der"].setText(n.get("ping") or "")
+            r_["der"].setVisible(bool(n.get("ping")))
+            r_["sub"].setText(n["sub"])
+            s.color(r_["sub"], n.get("sub_col") or "#ffffff", 255 if n.get("sub_col") else 175)
+            # último juego
+            L = m.get("last")
+            s.last.setVisible(bool(L))
+            if L:
+                img = s.pix.get(("img", L.get("img")))
+                if img is None:
+                    img = QPixmap()
+                    if L.get("img"):
+                        img.load(L["img"])
+                        if not img.isNull():
+                            img = img.scaled(int(30 * s.dpr), int(30 * s.dpr), Qt.KeepAspectRatio,
+                                             Qt.SmoothTransformation)
+                            img.setDevicePixelRatio(s.dpr)
+                    s.pix[("img", L.get("img"))] = img
+                s.last_img.setPixmap(img if not img.isNull() else s.tile("device-gamepad-2", 30))
+                s.last_t.setText(L["title"])
+                pl = L.get("pill")
+                s.pill(s.last_p, pl[0] if pl else "", pl[1] if pl else "", pl[2] if pl else "")
+                for i, l_ in enumerate(s.last_l):
+                    if i < len(L["lines"]):
+                        l_.setText(L["lines"][i])
+                        l_.show()
+                    else:
+                        l_.hide()
+                s.last_ch.setPixmap(s.linea("chevron-right", 14, "#9aa3b8") if L.get("rep") else QPixmap())
+                s.last.accion = (lambda: s.act("last")) if L.get("rep") else None
+                s.last.setCursor(Qt.PointingHandCursor if L.get("rep") else Qt.ArrowCursor)
+            # pie
+            s.pie_ic["abrir"].setPixmap(s.linea("app-window", 14, "#cfd6ee"))
+            s.pie_ic["salir"].setPixmap(s.linea("power", 14, "#cfd6ee"))
+            s.ver.setText(m["ver"][0])
+            s.color(s.ver, m["ver"][1], 255 if m["ver"][1] != "#ffffff" else 150)
+            if s.isVisible() and abs(s.sizeHint().height() - alto0) > 1:
+                s.ubicar()
+
+        # ---- vidrio: lo de atrás, borroso
+        def tomar_fondo(s, x, y, w, h):
+            try:
+                img = QGuiApplication.primaryScreen().grabWindow(0, x, y, w, h).toImage()
+                if img.isNull():
+                    return None
+                for k in (10, 4):
+                    chica = img.scaled(max(1, img.width() // k), max(1, img.height() // k), Qt.IgnoreAspectRatio,
+                                       Qt.SmoothTransformation)
+                    img = chica.scaled(img.width(), img.height(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+                return QPixmap.fromImage(img)
+            except Exception:
+                log_event("WARN", "Panel Qt: no se pudo tomar el fondo", sys.exc_info())
+                return None
+
+        def refrescar_fondo(s):
+            """Con el panel abierto: por un instante se excluye de las capturas (Windows 10 2004+) para fotografiar
+            lo que tapa, y se vuelve a incluir."""
+            if not s.api.get("vidrio") or not IS_WINDOWS or s.cerrando:
+                return
+            try:
+                hw = ctypes.c_void_p(int(s.winId()))
+                u32 = ctypes.windll.user32
+                if not u32.SetWindowDisplayAffinity(hw, 0x11):
+                    return
+                try:
+                    QApplication.processEvents()
+                    time.sleep(0.04)
+                    g = s.geometry()
+                    f = s.tomar_fondo(g.x(), g.y(), g.width(), g.height())
+                finally:
+                    u32.SetWindowDisplayAffinity(hw, 0)
+                if f is not None:
+                    s.fondo = f
+                    s.update()
+            except Exception:
+                log_event("WARN", "Panel Qt: no se pudo refrescar el fondo", sys.exc_info())
+
+        def paintEvent(s, e):
+            p = QPainter(s)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            r = QRectF(s.rect())
+            if s.fondo is not None:
+                p.drawPixmap(s.rect(), s.fondo)
+                p.fillRect(r, QColor(14, 17, 28, 150))
+            else:
+                p.fillRect(r, QColor(16, 20, 32))
+            g1 = QRadialGradient(QPointF(r.width() * 0.05, -20), r.width() * 0.75)
+            g1.setColorAt(0, QColor(139, 92, 246, 60))
+            g1.setColorAt(1, QColor(139, 92, 246, 0))
+            p.fillRect(r, g1)
+            g2 = QRadialGradient(QPointF(r.width(), r.height()), r.width() * 0.8)
+            g2.setColorAt(0, QColor(34, 211, 238, 40))
+            g2.setColorAt(1, QColor(34, 211, 238, 0))
+            p.fillRect(r, g2)
+            p.setPen(QPen(QColor(255, 255, 255, 38), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            p.end()
+
+        # ---- abrir, ubicar y cerrar
+        def lugar(s):
+            sc = QGuiApplication.primaryScreen()
+            full, ag = sc.geometry(), sc.availableGeometry()
+            w, h = s.width(), s.sizeHint().height()
+            mg = 12
+            x = ag.left() + mg if ag.left() > full.left() else ag.right() + 1 - w - mg
+            y = ag.top() + mg if ag.top() > full.top() else ag.bottom() + 1 - h - mg
+            return x, y, w, h
+
+        def ubicar(s):
+            x, y, w, h = s.lugar()
+            s.setGeometry(x, y, w, h)
+
+        def mostrar(s):
+            s.refrescar()
+            s.adjustSize()
+            x, y, w, h = s.lugar()
+            if s.api.get("vidrio"):
+                s.fondo = s.tomar_fondo(x, y, w, h)
+            s.setGeometry(x, y, w, h)
+            s.setWindowOpacity(0.0)
+            s.show()
+            if IS_WINDOWS:
+                try:
+                    pref = ctypes.c_int(2)                       # Windows 11: esquinas redondeadas
+                    ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(s.winId())), 33,
+                                                               ctypes.byref(pref), 4)
+                except Exception:
+                    pass
+            a1 = QPropertyAnimation(s, b"windowOpacity", s)
+            a1.setDuration(160)
+            a1.setStartValue(0.0)
+            a1.setEndValue(1.0)
+            a1.start()
+            s._an = a1
+            s.raise_()
+            s.activateWindow()
+            QTimer.singleShot(1200, s.refrescar_fondo)
+
+        def changeEvent(s, e):
+            if e.type() == QEvent.ActivationChange and s.isVisible() and not s.cerrando:
+                if s.isActiveWindow():
+                    QTimer.singleShot(60, s.refrescar_fondo)
+                else:
+                    QTimer.singleShot(150, s.ver_foco)
+            super().changeEvent(e)
+
+        def ver_foco(s):
+            """Se cierra solo si se tocó afuera (no si el foco fue a un menú que abrió el propio panel)."""
+            if s.cerrando or s.isActiveWindow():
+                return
+            if time.time() - s.abierto_en < 0.6:
+                s.activateWindow()
+                return
+            if s.api.get("retener") and s.api["retener"]():
+                return
+            s.cerrar()
+
+        def keyPressEvent(s, e):
+            if e.key() == Qt.Key_Escape:
+                s.cerrar()
+
+        def cerrar(s):
+            if s.cerrando:
+                return
+            s.cerrando = True
+            s.timer.stop()
+            an = QPropertyAnimation(s, b"windowOpacity", s)
+            an.setDuration(110)
+            an.setStartValue(s.windowOpacity())
+            an.setEndValue(0.0)
+
+            def fin():
+                s.hide()
+                s.deleteLater()
+                try:
+                    s.api["cerrado"]()
+                except Exception:
+                    pass
+            an.finished.connect(fin)
+            an.start()
+            s._an = an
+
+    _QT["cls"] = Panel
+    return Panel
+
+
 def round_corners(win):
     """Esquinas redondeadas en Windows 11 (DWM). En Windows 10 o si no se puede, quedan rectas."""
     if not IS_WINDOWS:
@@ -16333,6 +17189,96 @@ def build_ui():
     vidrio_var = tk.BooleanVar(value=bool(ST.get("vidrio", True)))
     opt_check("Efecto vidrio en el panel de la bandeja (fondo borroso)", vidrio_var, "vista").configure(
         command=lambda: ST.__setitem__("vidrio", bool(vidrio_var.get())))
+    panel_qt_var = tk.BooleanVar(value=bool(ST.get("panel_qt", True)))
+    opt_check("Panel de la bandeja nuevo (Qt): vidrio de verdad y animaciones suaves", panel_qt_var, "vista").configure(
+        command=lambda: ST.__setitem__("panel_qt", bool(panel_qt_var.get())))
+    QTI = {"busy": False, "cancel": threading.Event(), "q": queue.Queue()}
+
+    def qt_row(fr):
+        box_ = ttk.Frame(fr)
+        QTI["lbl"] = ttk.Label(box_, text="")
+        QTI["lbl"].pack(side="left")
+        QTI["btn"] = ttk.Button(box_, text="Instalar Qt (unos 80 MB)", command=lambda: qt_instalar_ui())
+        QTI["bar"] = ttk.Progressbar(box_, length=px(160), maximum=100)
+        qt_row_ui()
+        return box_
+
+    def qt_row_ui():
+        if QTI["busy"]:
+            return
+        ok_ = qt_instalado()
+        QTI["lbl"].configure(text="Qt %s instalado." % QT_VERSION_REQ if ok_ else
+                             "Qt no está instalado: el panel usa el diseño de siempre.")
+        QTI["bar"].pack_forget()
+        if ok_:
+            QTI["btn"].pack_forget()
+        else:
+            QTI["btn"].configure(text="Instalar Qt (unos 80 MB)", state="normal")
+            QTI["btn"].pack(side="left", padx=(px(8), 0))
+
+    def qt_instalar_ui():
+        """Baja Qt con permiso, con barra de progreso real y tiempo restante. Se puede cancelar."""
+        from tkinter import messagebox
+        if QTI["busy"]:
+            QTI["cancel"].set()
+            return
+        if not messagebox.askyesno(
+                "Instalar Qt",
+                "El panel nuevo de la bandeja usa Qt (PySide6 %s), una librería libre muy usada para ventanas.\n\n"
+                "• Se baja una sola vez de PyPI, el sitio oficial de Python, a:\n%s\n"
+                "• Se verifica la huella de cada archivo antes de usarlo.\n\n"
+                "Contras: ocupa unos 80 MB en el disco y, la primera vez que abrís el panel, el programa usa unos "
+                "50 MB más de RAM. No hace más lento el arranque de Windows ni del programa.\n\n¿Lo bajo?" % (
+                    QT_VERSION_REQ, qt_dir()), parent=root):
+            return
+        QTI["busy"] = True
+        QTI["cancel"].clear()
+        QTI["btn"].configure(text="Cancelar")
+        QTI["bar"].configure(mode="determinate", value=0)
+        QTI["bar"].pack(side="left", padx=(px(8), 0), before=QTI["btn"])
+        cola = QTI["q"]
+
+        def prog(pct, hecho, total, eta, texto):
+            cola.put(("p", pct, hecho, total, eta, texto))
+
+        def work():
+            try:
+                qt_bajar(prog, QTI["cancel"])
+                cola.put(("fin", True, "Qt instalado: el panel nuevo se usa la próxima vez que lo abras."))
+            except InterruptedError:
+                cola.put(("fin", False, "Cancelado."))
+            except Exception as e:
+                log_event("ERROR", "No se pudo instalar Qt", sys.exc_info())
+                cola.put(("fin", False, "No se pudo bajar Qt (%s). Revisá la conexión y probá de nuevo." % str(e)[:80]))
+        threading.Thread(target=work, name="instalar_qt", daemon=True).start()
+
+        def poll():
+            try:
+                while True:
+                    m_ = cola.get_nowait()
+                    if m_[0] == "p":
+                        _k, pct, hecho, total, eta, texto = m_
+                        if pct is None:
+                            QTI["bar"].configure(mode="indeterminate")
+                            QTI["bar"].start(12)
+                            QTI["lbl"].configure(text="%s…" % texto)
+                        else:
+                            QTI["bar"].configure(value=pct)
+                            QTI["lbl"].configure(text="%s: %.0f %% · %.0f de %.0f MB%s" % (
+                                texto, pct, hecho / 2 ** 20, total / 2 ** 20,
+                                (" · faltan %s" % _ago(eta)) if eta is not None else ""))
+                    else:
+                        QTI["busy"] = False
+                        QTI["bar"].stop()
+                        qt_row_ui()
+                        QTI["lbl"].configure(text=m_[2])
+                        say(m_[2])
+                        return
+            except queue.Empty:
+                pass
+            root.after(150, poll)
+        root.after(150, poll)
+    opt_row("Qt:", qt_row, "vista")
     ask_admin_var = tk.BooleanVar(value=bool(ST.get("ask_admin", True)))
     opt_check("Pedir permiso de administrador al abrir", ask_admin_var, "vista")
     autostart_var = tk.BooleanVar(value=bool(ST.get("autostart", False)))
@@ -17301,6 +18247,8 @@ def build_ui():
 
     def hero_sub_update(done=False):
         """Subtítulo del botón Refrescar PC del panel: qué hace, cómo va o cómo terminó."""
+        if done and RF.get("last_msg"):
+            QF["hero_done"] = time.time()                # el panel Qt lo muestra unos segundos
         h_ = FLY.get("hero_sub")
         if h_ is None:
             return
@@ -17310,6 +18258,7 @@ def build_ui():
             if RF["busy"]:
                 h_.configure(text=(RF.get("step") or "Refrescando la PC…").replace("Refrescando la PC: ", ""))
             elif done and RF.get("last_msg"):
+                QF["hero_done"] = time.time()
                 h_.configure(text=RF["last_msg"].split(" Tocá")[0])
                 h_.after(6000, lambda: (not RF["busy"]) and h_.winfo_exists() and h_.configure(text=HERO_SUB))
             else:
@@ -17532,6 +18481,7 @@ def build_ui():
         st["theme"] = theme_var.get()
         st["tray"] = bool(tray_var.get())
         st["vidrio"] = bool(vidrio_var.get())
+        st["panel_qt"] = bool(panel_qt_var.get())
         st["autostart"] = bool(autostart_var.get())
         st["ask_admin"] = bool(ask_admin_var.get())
         st["gm_auto"] = bool(gm_auto_var.get())
@@ -19108,6 +20058,8 @@ def build_ui():
             return
         t_ = FLY.get("ram_tile")
         if S["pm"] is not None:
+            if qf_activo():
+                QF["ram_res"] = ("No mientras medís un juego", None, None)
             if t_ is not None:
                 t_._parts["word"].configure(text="")
                 t_._parts["sub"].configure(text="No mientras medís un juego")
@@ -19132,6 +20084,11 @@ def build_ui():
             fr_ = max(0.0, r["before"] - r["after"])
         msg = ("RAM liberada: %.1f GB" % (fr_ / 1024)) if fr_ is not None and fr_ >= 100 else (
             "La RAM ya estaba liviana" if fr_ is not None else "No se pudo liberar RAM")
+        if qf_activo():                                  # panel Qt abierto: lo muestra en su cuadro
+            tot_ = ((QF["data"] or {}).get("ram") or {}).get("total_mb") or 0
+            QF["ram_res"] = (msg, fr_ is not None, (100.0 * r["after"] / tot_) if (fr_ is not None and tot_) else None)
+            say("Panel: " + msg)
+            return
         t_ = FLY.get("ram_tile")
         try:
             if t_ is not None and t_.winfo_exists() and fr_ is not None:
@@ -19199,6 +20156,15 @@ def build_ui():
         else:
             msg = ("Liberados %s" % fmt_bytes(r["freed"])) if r.get("freed", 0) >= 50 * 2 ** 20 else (
                 "No había mucho para borrar")
+        if qf_activo():
+            c_ = (QF["data"] or {}).get("c") or {}
+            try:
+                new_ = shutil.disk_usage(c_.get("letter", "C:") + "\\").free / 2 ** 30
+            except Exception:
+                new_ = None
+            QF["disk_res"] = (msg, not r.get("error"), new_)
+            say("Panel: " + msg + ".")
+            return
         t_ = FLY.get("disk_tile")
         try:
             if t_ is not None and t_.winfo_exists():
@@ -19262,6 +20228,8 @@ def build_ui():
     def fly_open():
         if FLY["win"] is not None:
             fly_close()
+            return
+        if qf_open():                              # panel nuevo con Qt (si está y no falló)
             return
         if time.time() - FLY["closed_at"] < 0.4:      # el clic en el ícono que lo cerró no lo vuelve a abrir
             return
@@ -20368,6 +21336,324 @@ def build_ui():
                    "addr": panel_addr_var, "close": close}
     root._rf_open = rf_open
     root._net_start = net_start
+
+    # ---- panel de la bandeja con Qt (1.65): misma información y mismas acciones que el de Tkinter, con vidrio y
+    # animaciones de verdad. Qt se carga recién al abrirlo la primera vez; si falta o falla, queda el de siempre.
+    QF = {"w": None, "app": None, "pump": None, "fallo": False, "data": None, "uptime": None,
+          "ram_res": None, "disk_res": None, "hero_done": 0.0, "dicho": False}
+
+    def qf_activo():
+        return QF["w"] is not None
+
+    def qf_usar():
+        return bool(ST.get("panel_qt", True)) and not QF["fallo"] and qt_cargar()
+
+    class _Ancla:
+        """Lo mínimo de un widget de Tk que necesita meas_menu, a partir de un rectángulo del panel Qt."""
+        def __init__(s_, x, y, w, h):
+            s_.r = (x, y, w, h)
+
+        def winfo_rootx(s_):
+            return s_.r[0]
+
+        def winfo_rooty(s_):
+            return s_.r[1]
+
+        def winfo_width(s_):
+            return s_.r[2]
+
+        def winfo_height(s_):
+            return s_.r[3]
+
+        def winfo_screenwidth(s_):
+            return root.winfo_screenwidth()
+
+        def winfo_screenheight(s_):
+            return root.winfo_screenheight()
+
+    def qf_lvl(lvl):
+        return LVL_COL.get(lvl, FC_BASE["mut"])
+
+    def qf_tile_ram():
+        d_ = (QF["data"] or {}).get("ram")
+        t_ = {"label": "RAM en uso", "icon": "stack-2", "busy": bool(FLY.get("ram_busy")), "accion": True,
+              "word": "", "sub_col": None}
+        if not d_ or not d_.get("total_mb"):
+            t_.update(value="—", sub="no se pudo leer", frac=0, col=qf_lvl("na"), accion=False)
+            return t_
+        pct = 100.0 * d_["used_mb"] / d_["total_mb"]
+        t_.update(value="%.0f %%" % pct, sub="%.1f de %.1f GB" % (d_["used_mb"] / 1024, d_["total_mb"] / 1024),
+                  frac=pct / 100.0, col=qf_lvl("bad" if pct >= 90 else ("warn" if pct >= 80 else "ok")))
+        if t_["busy"]:
+            t_["label"] = "Liberando…"
+        r_ = QF.get("ram_res")
+        if r_:
+            msg_, ok_, new_ = r_
+            t_["sub"] = msg_
+            if ok_ is not None:
+                t_["word"], t_["sub_col"] = ("✓ ", LVL_COL["ok"]) if ok_ else ("✖ ", LVL_COL["bad"])
+            if new_ is not None:
+                t_.update(value="%.0f %%" % new_, frac=new_ / 100.0)
+        return t_
+
+    def qf_tile_disk():
+        c_ = (QF["data"] or {}).get("c")
+        t_ = {"label": "Libre en C:", "icon": "database", "busy": bool(FLY.get("disk_busy")), "accion": True,
+              "word": "", "sub_col": None}
+        if not c_ or not c_.get("total_gb"):
+            t_.update(value="—", sub="no se pudo leer", frac=0, col=qf_lvl("na"), accion=False)
+            return t_
+        free_ = c_["free_gb"]
+        r_ = QF.get("disk_res")
+        if r_ and r_[2] is not None:
+            free_ = r_[2]
+        fp = 100.0 * free_ / c_["total_gb"]
+        t_.update(label="Libre en %s" % c_["letter"], value="%.0f GB" % free_, sub="%.0f %% libre" % fp,
+                  frac=1 - fp / 100.0, col=qf_lvl(disk_level(free_, c_["total_gb"])))
+        if t_["busy"]:
+            t_["label"] = "Liberando espacio…"
+        if r_:
+            t_["sub"] = r_[0]
+            if r_[1] is not None:
+                t_["word"], t_["sub_col"] = ("✓ ", LVL_COL["ok"]) if r_[1] else ("✖ ", LVL_COL["bad"])
+        return t_
+
+    def qf_game():
+        gt_, gi_, ge_ = fly_game_state()
+        mode_ = "menu" if (gt_ == "Medir un juego" and ge_) else (
+            "cancel" if (gt_ == "Terminar y ver" and PG.get("cancel")) else None)
+        armed_ = mode_ == "cancel" and time.time() - FLY.get("cancel_arm", 0) <= 4
+        return {"text": "¿Cancelar?" if armed_ else gt_, "icon": gi_, "enabled": ge_, "mode": mode_, "armed": armed_}
+
+    def qf_gm():
+        if GM["busy"]:
+            return {"on": GM["on"], "busy": True, "sub": "Apagando…" if GM["on"] else "Prendiendo…",
+                    "col": FC_BASE["acc"]}
+        if GM["on"]:
+            names = [lbl for n, lbl in GM_SERVICES if n in (GM["state"] or {}).get("services", [])]
+            return {"on": True, "busy": False, "col": LVL_COL["ok"],
+                    "sub": ("Pausado: %s · " % ", ".join(names) if names else "") +
+                           ("se apaga al terminar la medición" if GM["auto"] else "tocá para apagar")}
+        return {"on": False, "busy": False, "col": None, "sub": "Pausa actualizaciones y búsqueda, y libera RAM"}
+
+    def qf_net():
+        nic_name, link_txt = link_look()
+        n_ = {"icon": nic_name, "link": link_txt, "pill": None, "ping": "", "sub_col": None, "col": None}
+
+        def pill(text, kind):
+            bgp, fgp = PILL[kind]
+            return (text, fgp, bgp) if text else None
+        if NET["busy"]:
+            n_["col"] = FC_BASE["acc"]
+            if NET.get("cancel") is not None and NET["cancel"].is_set():
+                n_.update(pill=pill("Cancelando…", "run"), sub="Cortando las descargas de prueba…")
+            else:
+                n_.update(pill=pill("Probando…", "run"),
+                          sub="30 s · tocá de nuevo para cancelar (o cerrá el panel: te aviso al terminar)")
+        elif NET["note"]:
+            n_.update(col=LVL_COL["warn"], sub=NET["note"], sub_col=LVL_COL["warn"])
+        elif NET["last"]:
+            word, lvl, _tip = NET["last"]["grade"]
+            P3 = NET["last"]["phases"]
+            why = net_reason(P3["idle"], P3["down"], P3["up"])
+            n_.update(col=LVL_COL.get(lvl), pill=pill(NET_SHORT.get(word, word), lvl if lvl in PILL else "warn"),
+                      ping=("%.0f ms" % P3["idle"]["med"]) if P3["idle"]["med"] is not None else "",
+                      sub="%s · tocá para repetir" % (why[:1].upper() + why[1:]))
+        else:
+            n_["sub"] = "Probar la red para jugar online (30 s)"
+        return n_
+
+    def qf_upd():
+        av = upd_available()
+        if UPD["busy"]:
+            return {"title": "Instalando la versión nueva…", "sub": "El programa se va a reiniciar solo."}
+        if av:
+            return {"title": "Versión nueva %s" % av[2],
+                    "sub": (UPD["note"] if "No se pudo" in UPD["note"] or "Esperá" in UPD["note"]
+                            else "Tocá para instalarla (el programa se reinicia solo).")}
+        return None
+
+    def qf_last():
+        try:
+            sd_, sm_ = latest_session()
+        except Exception:
+            sd_, sm_ = None, None
+        top = steam_top_newer(sd_, sm_)
+        esc = _html.escape
+        mut = "rgba(255,255,255,0.68)"
+
+        def grado(sm__):
+            color, word = session_grade(sm__)
+            return word, LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), FC_BASE["fg"])
+        if top is not None:
+            md_, msm_ = top.get("match") or (None, None)
+            when_ = "Abierto ahora" if top.get("running") else "Última vez " + ago_text(top["last"])
+            if top.get("src") == "steam":
+                when_ += " · %s en total (Steam)" % (human_dur(top["mins"] * 60) if top.get("mins") else "sin horas")
+            lines = ['<span style="color:%s">%s</span>' % (mut, esc(when_))]
+            if msm_:
+                word, gc_ = grado(msm_)
+                lines.append('<span style="color:%s">%s</span><b style="color:%s">%s</b>' % (
+                    mut, esc("Medido %s · %.0f FPS · " % (session_when_text(md_), msm_["avg_fps"])), gc_, esc(word)))
+            else:
+                lines.append('<span style="color:%s">%s</span>' % (mut, "Sin medir · usá 'Medir un juego' la próxima vez"))
+            gp_ = os.path.join(md_, "icono.png") if md_ else None
+            pill_ = None
+            if top.get("running"):
+                c_ = ("#0f3a24", "#7dffb5") if DK else ("#dff5e7", "#1f7a45")
+                pill_ = ("jugando ahora", c_[1], c_[0])
+            return {"title": steam_name(top), "img": gp_ if gp_ and os.path.isfile(gp_) else None, "lines": lines,
+                    "pill": pill_, "rep": bool(md_) and os.path.isfile(os.path.join(md_, "informe.html")), "dir": md_}
+        if sm_:
+            word, gc_ = grado(sm_)
+            tot_ = game_totals(sm_["game"], sd_)
+            st_ = next((a_ for a_ in (STEAM_UI.get("st") or []) if steam_matches_session(a_, sm_["game"])), None)
+            when_ = session_when_text(sd_)
+            lines = ['<span style="color:%s">%s</span>' % (mut, esc("Última partida%s · %s jugados" % (
+                         (" " + when_) if when_ else "", human_dur(sm_.get("play_duration") or 0)))),
+                     '<span style="color:%s">%s</span><b style="color:%s">%s</b>' % (
+                         mut, esc("%.0f FPS · 1 %% bajo %.0f · " % (sm_["avg_fps"], sm_.get("low1_fps") or 0)), gc_,
+                         esc(word))]
+            if st_ and st_.get("mins"):
+                lines.append('<span style="color:%s">%s</span>' % (mut, esc("En total: %s en Steam · %d partida(s) "
+                                                                              "medidas" % (human_dur(st_["mins"] * 60),
+                                                                                           (tot_ or {}).get("n", 1)))))
+            elif tot_ and tot_["n"] > 1:
+                lines.append('<span style="color:%s">%s</span>' % (mut, esc("En total: %s en %d partidas" % (
+                    human_dur(tot_["secs"]), tot_["n"]))))
+            gp_ = os.path.join(sd_, "icono.png") if sd_ else None
+            pill_ = None
+            if sm_.get("game_mode"):
+                c_ = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
+                pill_ = ("modo juego", c_[1], c_[0])
+            return {"title": game_label(sm_["game"]), "img": gp_ if gp_ and os.path.isfile(gp_) else None,
+                    "lines": lines, "pill": pill_, "rep": bool(sd_) and os.path.isfile(os.path.join(sd_, "informe.html")),
+                    "dir": sd_}
+        return None
+
+    def qf_model():
+        av_ = upd_available()
+        hero_ = HERO_SUB
+        if RF["busy"]:
+            hero_ = (RF.get("step") or "Refrescando la PC…").replace("Refrescando la PC: ", "")
+        elif RF.get("last_msg") and time.time() - QF["hero_done"] < 6:
+            hero_ = RF["last_msg"].split(" Tocá")[0]
+        t_, pct = fly_status_text()
+        L_ = qf_last()
+        QF["last_dir"] = (L_ or {}).get("dir")
+        return {"upd": qf_upd(), "ram": qf_tile_ram(), "disk": qf_tile_disk(), "uptime": QF.get("uptime"),
+                "hero_sub": hero_, "status": (t_, pct) if t_ else None, "game": qf_game(), "gm": qf_gm(),
+                "net": qf_net(), "last": L_,
+                "ver": (("Actualizar a v%s" % av_[2]) if av_ else (UPD.get("corner") or "v" + VERSION),
+                        FC_BASE["acc"] if av_ else "#ffffff")}
+
+    def qf_do(fn):
+        """Acción que lleva a otra ventana: se cierra el panel y después se hace."""
+        w_ = QF["w"]
+        if w_ is not None:
+            w_.cerrar()
+        root.after(10, fn)
+
+    def qf_game_zone(pos):
+        if qf_game()["mode"] == "cancel":
+            fly_game_cancel()
+            return
+        w_ = QF["w"]
+        z_ = w_.btn["game"]["zone"] if w_ is not None else None
+        if z_ is None:
+            return
+        g_ = z_.mapToGlobal(z_.rect().topLeft())
+        d_ = w_.dpr
+        meas_menu(_Ancla(int(g_.x() * d_), int(g_.y() * d_), int(z_.width() * d_), int(z_.height() * d_)),
+                  topmost=True)
+
+    def qf_salir():
+        q.put(("tray", "quit"))
+        ensure_poll()
+
+    QF_ACTS = {"upd": lambda: upd_install(), "ram": lambda: fly_ram_free(), "disk": lambda: fly_disk_free(),
+               "hero": lambda: rf_quick(), "hero_more": lambda pos=None: qf_do(rf_open),
+               "game": lambda: fly_game_click(), "game_zone": qf_game_zone,
+               "pcm": lambda: qf_do(open_pcm), "check": lambda: qf_do(lambda: btn_check.invoke()),
+               "informe": lambda: qf_do(lambda: btn_html.invoke()), "gm": lambda: gm_toggle(),
+               "net": lambda: net_start(),
+               "last": lambda: QF.get("last_dir") and qf_do(lambda d_=QF["last_dir"]: open_report(d_)),
+               "abrir": lambda: qf_do(restore_window), "salir": qf_salir}
+
+    def qf_pump():
+        """Mientras el panel Qt está abierto, Tk le da paso a Qt cada 8 ms (animaciones a 60 cuadros). Cerrado, no
+        corre nada."""
+        app_ = QF["app"]
+        QF["pump"] = None
+        if app_ is None:
+            return
+        try:
+            app_.processEvents()
+        except Exception:
+            log_event("WARN", "Panel Qt: error al procesar eventos", sys.exc_info())
+        if QF["w"] is not None or time.time() < QF.get("pump_hasta", 0):
+            QF["pump"] = root.after(8, qf_pump)
+
+    def qf_cerrado():
+        QF["w"] = None
+        FLY["closed_at"] = time.time()
+        QF["pump_hasta"] = time.time() + 0.5             # termina de borrar la ventana y se detiene
+
+    def qf_open():
+        """Abre (o cierra) el panel Qt. True si se encargó; False si hay que usar el de Tkinter."""
+        if QF["w"] is not None:
+            QF["w"].cerrar()
+            return True
+        if time.time() - FLY["closed_at"] < 0.4:       # el clic en el ícono que lo cerró no lo vuelve a abrir
+            return True
+        if not qf_usar():
+            return False
+        t0 = time.perf_counter()
+        try:
+            from PySide6.QtWidgets import QApplication
+            if QF["app"] is None:
+                QF["app"] = QApplication.instance() or QApplication([APP_TITLE])
+                QF["app"].setQuitOnLastWindowClosed(False)
+            Panel = qt_panel_clase()
+            d_ = fly_data()
+            QF.update(data=d_, ram_res=None, disk_res=None)
+            up = d_.get("up")
+            if up is not None:
+                warn_ = up >= PCM_UPTIME_WARN_D * 86400
+                t_up = "Windows sin reiniciar hace %s%s" % (_ago(up), " · conviene reiniciar" if warn_ else "")
+                if d_.get("fast") and up >= 6 * 3600:
+                    t_up += " · apagar no cuenta (inicio rápido): solo 'Reiniciar'"
+                QF["uptime"] = (t_up, LVL_COL["warn"] if warn_ else "#ffffff")
+            else:
+                QF["uptime"] = None
+            api_ = {"model": qf_model, "acts": QF_ACTS, "cerrado": qf_cerrado,
+                    "vidrio": bool(ST.get("vidrio", True)), "retener": lambda: MM.get("win") is not None}
+            w_ = Panel(api_)
+            QF["w"] = w_
+            w_.mostrar()
+            if QF["pump"] is None:
+                qf_pump()
+            upd_scan()
+            link_refresh_async()
+            steam_refresh_async()
+            if not QF["dicho"]:
+                QF["dicho"] = True
+                log_event("INFO", "Panel de la bandeja con Qt %s (abrió en %.0f ms)" % (
+                    QT_VERSION_REQ, (time.perf_counter() - t0) * 1000))
+            return True
+        except Exception:
+            log_event("ERROR", "Panel Qt falló: se usa el panel de siempre", sys.exc_info())
+            QF["fallo"] = True
+            try:
+                if QF["w"] is not None:
+                    QF["w"].hide()
+            except Exception:
+                pass
+            QF["w"] = None
+            return False
+
+    root._qf = QF                      # para las pruebas automáticas
+    root._qf_model = qf_model
 
     AUTO = {"busy": False, "told": False}
 
