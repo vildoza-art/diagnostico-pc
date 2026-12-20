@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.3 Sin franja de arriba: minimizar / maximizar / cerrar van en el mismo fondo del programa (arriba a la
+         derecha) y no hay texto de título; la ventana se arrastra desde la parte de arriba o desde el logo.
   1.67.2 Al actualizar desde el panel de la bandeja, la versión nueva vuelve a abrir el panel (antes parecía que se
          cerraba). La barra propia no se ponía si la ventana ya estaba a la vista al terminar de armarse; ahora se pone igual y
          se anota en error_log.txt si quedó puesta. Al cerrar o actualizar, el rastro de la versión se borra (no
@@ -542,7 +544,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.2"
+VERSION = "1.67.3"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -14808,6 +14810,7 @@ def build_ui():
         except Exception:
             pass
         root.after(50, barra_dibujar)
+        root.after(80, wbar_draw)
 
     barra.bind("<Configure>", barra_dibujar)
     barra.bind("<Motion>", barra_motion)
@@ -14822,8 +14825,11 @@ def build_ui():
         if not BARRA["on"]:
             return
         if marco_propio_instalar(root) or os.environ.get("DIAGPC_BARRA_PRUEBA"):
-            barra.grid(row=0, column=0, sticky="ew")
-            barra_dibujar()
+            BARRA["deck"] = True                 # sin franja aparte: los botones van arriba a la derecha del lienzo
+            try:
+                deck_render()
+            except Exception:
+                pass
             if IS_WINDOWS and MARCO["ok"]:
                 root.after(1500, barra_revisar)
         else:
@@ -15367,6 +15373,17 @@ def build_ui():
                 return
 
     def deck_motion(e=None):
+        wz_ = wbar_zona(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else None
+        h_ = wz_ if wz_ in ("min", "max", "x") else None
+        if h_ != BARRA.get("hover"):
+            BARRA["hover"] = h_
+            wbar_draw()
+        if wz_ is not None and (h_ or wz_ in ("n", "nw", "ne")):
+            set_cursor({"n": "sb_v_double_arrow", "nw": "size_nw_se", "ne": "size_ne_sw"}.get(wz_, ""))
+            if DECK["hover"] is not None:
+                DECK["hover"]._paint(None)
+                DECK["hover"], DECK["zone"] = None, None
+            return
         over2 = deck_motion2(e)
         c_, z_ = deck_hit(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None)
         if over2 and c_ is None:
@@ -15393,6 +15410,17 @@ def build_ui():
 
     def deck_click(e):
         ex, ey = deck.canvasx(e.x), deck.canvasy(e.y)
+        wz_ = wbar_zona(ex, ey)
+        if wz_ in ("min", "max", "x"):
+            if BARRA.pop("press", None) == wz_:
+                if wz_ == "min":
+                    root.iconify()
+                elif wz_ == "max":
+                    barra_toggle_max()
+                else:
+                    (getattr(root, "_cerrar_x", None) or root.destroy)()
+            return
+        BARRA.pop("press", None)
         kind, data, _b = deck_hit2(ex, ey)
         if kind == "row":
             open_report(data[1])
@@ -15431,11 +15459,26 @@ def build_ui():
     deck.bind("<ButtonRelease-1>", deck_click)
 
     def deck_press(e):
+        wz_ = wbar_zona(deck.canvasx(e.x), deck.canvasy(e.y))
+        if wz_ is not None:
+            kind_, _d, _b = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y))
+            if wz_ in ("min", "max", "x"):
+                BARRA["press"] = wz_
+                return
+            if kind_ is None:                    # zona libre de arriba: mover la ventana (o agrandar por arriba)
+                marco_mover(root, None if wz_ == "drag" else wz_)
+                return
         c_, z_ = deck_hit(deck.canvasx(e.x), deck.canvasy(e.y))
         if c_ is not None and z_ == "cta":
             DECK["press"] = c_
             c_._paint("cta")
     deck.bind("<ButtonPress-1>", deck_press)
+
+    def deck_doble(e):
+        ex, ey = deck.canvasx(e.x), deck.canvasy(e.y)
+        if wbar_zona(ex, ey) == "drag" and deck_hit2(ex, ey)[0] is None:
+            barra_toggle_max()
+    deck.bind("<Double-Button-1>", deck_doble)
 
     # ---- toda la parte de arriba es un solo lienzo: cabecera con chips, estado al instante, tarjetas y últimas
     # partidas, sobre las luces de fondo. Se redibuja al abrir, al cambiar el tamaño y cuando cambian los datos.
@@ -15488,6 +15531,60 @@ def build_ui():
             DECK["use"][k_] = DECK["gen"]
         DECK["bg_w"] = W
         glow_place()
+
+    def wbar_draw():
+        """Minimizar / maximizar / cerrar dibujados en el mismo lienzo (arriba a la derecha), como Steam: la ventana
+        se ve como una sola cosa. Siguen pegados arriba aunque se baje con la rueda."""
+        deck.delete("wbar")
+        if not BARRA.get("deck"):
+            return
+        try:
+            W_, top_ = deck.winfo_width(), int(deck.canvasy(0))
+        except Exception:
+            return
+        H_, bw_ = px(32), BAR_BW
+        fg_ = DARK["fg"] if DK else "#232833"
+        lw = max(1, px(1))
+        for i_, k_ in enumerate(("min", "max", "x")):
+            x0 = W_ - bw_ * (3 - i_)
+            if BARRA["hover"] == k_:
+                deck.create_rectangle(x0, top_, x0 + bw_, top_ + H_, width=0, tags=("wbar",),
+                                      fill="#c42b1c" if k_ == "x" else ("#2a3f5a" if DK else "#d6dce5"))
+            cx, cy, r_ = x0 + bw_ // 2, top_ + H_ // 2, px(5)
+            if k_ == "min":
+                deck.create_line(cx - r_, cy, cx + r_ + 1, cy, fill=fg_, width=lw, tags=("wbar",))
+            elif k_ == "max":
+                if barra_max():                  # restaurar: cuadrado de adelante y el borde del de atrás
+                    o_ = px(2)
+                    deck.create_rectangle(cx - r_, cy - r_ + o_, cx + r_ - o_, cy + r_, outline=fg_, width=lw,
+                                          tags=("wbar",))
+                    deck.create_line(cx - r_ + o_, cy - r_ + o_, cx - r_ + o_, cy - r_, cx + r_, cy - r_,
+                                     cx + r_, cy + r_ - o_, cx + r_ - o_, cy + r_ - o_, fill=fg_, width=lw,
+                                     tags=("wbar",))
+                else:
+                    deck.create_rectangle(cx - r_, cy - r_, cx + r_, cy + r_, outline=fg_, width=lw, tags=("wbar",))
+            else:
+                deck.create_line(cx - r_, cy - r_, cx + r_ + 1, cy + r_ + 1, fill=fg_, width=lw, tags=("wbar",))
+                deck.create_line(cx - r_, cy + r_, cx + r_ + 1, cy - r_ - 1, fill=fg_, width=lw, tags=("wbar",))
+        deck.tag_raise("wbar")
+
+    def wbar_zona(ex, ey):
+        """Qué hay en ese punto del lienzo (coordenadas del lienzo): un botón, el borde de arriba, la zona para
+        arrastrar la ventana o nada (None)."""
+        if not BARRA.get("deck"):
+            return None
+        try:
+            W_, top_ = deck.winfo_width(), deck.canvasy(0)
+        except Exception:
+            return None
+        y_ = ey - top_
+        if y_ > px(32) and not (ex < NAV_W() and y_ < px(96)):
+            return None                         # arriba de todo, o la parte del logo en el menú de la izquierda
+        if y_ <= px(32) and ex >= W_ - 3 * BAR_BW:
+            return ("min", "max", "x")[min(2, int((ex - (W_ - 3 * BAR_BW)) // BAR_BW))]
+        if y_ <= px(4) and not barra_max():
+            return "nw" if ex <= px(10) else ("ne" if ex >= W_ - px(10) else "n")
+        return "drag"
 
     def glow_place():
         """Cian y violeta en las esquinas de arriba; la rosa pegada al borde de abajo de lo que se ve."""
@@ -16034,7 +16131,7 @@ def build_ui():
         deck.delete("dyn")
         deck.delete("hov")
         hits = []
-        y = px(14)
+        y = px(14) + (px(22) if BARRA.get("deck") else 0)     # arriba a la derecha van minimizar/maximizar/cerrar
         # cabecera de la página: título, el estado ("Listo para usar", "Probando la red...") y chips a la derecha
         L = px(52)
         tit_ = nav_title(pg)
@@ -16230,6 +16327,7 @@ def build_ui():
             ch_ = H
         deck_bg(W_full, ch_)
         deck_img_trim()
+        wbar_draw()
 
     DECK_RS = {"job": None, "size": None}
 
@@ -16253,6 +16351,7 @@ def build_ui():
             step = -1 if (getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0) else 1
             deck.yview_scroll(step * 3, "units")
             glow_place()
+            wbar_draw()
         except Exception:
             pass
     deck.configure(yscrollincrement=px(20))
