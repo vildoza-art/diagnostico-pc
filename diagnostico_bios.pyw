@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.67.5 Al cerrar el panel de la bandeja (con la ventana escondida o minimizada) se devuelve a Windows la memoria que
+         usó para mostrarse, igual que al esconder la ventana con la X.
   1.67.4 Nueva tarjeta "Ver la PC en el celular" (en Inicio, Mi PC y Red): guía paso a paso para usar el panel en el
          celular, la tablet o la TV, con botón para activarlo, la dirección y un código QR para escanear con la
          cámara (el QR lo dibuja el programa, sin bibliotecas extra).
@@ -547,7 +549,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.67.4"
+VERSION = "1.67.5"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -22579,6 +22581,16 @@ def build_ui():
         QF["w"] = None
         FLY["closed_at"] = time.time()
         QF["pump_hasta"] = time.time() + 0.5             # termina de borrar la ventana y se detiene
+        root.after(2000, qf_soltar_memoria)
+
+    def qf_soltar_memoria():
+        """Cerrado el panel y con la ventana escondida, se devuelve a Windows la memoria que se usó para mostrarlo
+        (una sola llamada, como al esconder la ventana con la X)."""
+        try:
+            if QF["w"] is None and root.state() in ("withdrawn", "iconic"):
+                trim_memory()
+        except Exception:
+            pass
 
     def qf_open():
         """Abre (o cierra) el panel Qt. True si se encargó; False si hay que usar el de Tkinter."""
