@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.66.7 Durante 15 s después de tocar la versión, el programa deja escrito qué está haciendo (temporales\rastro.txt);
+         si se cae en ese momento, al abrir de nuevo se pasa a error_log.txt. Si no pasa nada, el archivo se borra.
   1.66.6 Al abrir, si Windows anotó que el programa se cayó (registro de eventos), se pasa a error_log.txt con el
          módulo que falló; cada clic en la versión queda anotado. Para encontrar el cierre al tocar la versión.
   1.66.5 Al actualizar con la ventana maximizada, el programa se reabría escondido en la bandeja (parecía que se
@@ -524,7 +526,7 @@ import base64
 import tempfile
 
 APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.66.6"
+VERSION = "1.66.7"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -1406,9 +1408,77 @@ def caidas_windows_revisar():
     threading.Thread(target=work, name="caidas", daemon=True).start()
 
 
+RASTRO = {"f": None, "hasta": 0.0}
+
+
+def rastro_ruta():
+    return os.path.join(os.path.dirname(LOG_PATH), "temporales", "rastro.txt") if LOG_PATH else ""
+
+
+def rastro_revisar():
+    """Al abrir: si quedó un rastro de la vez anterior, el programa se cayó mientras se lo seguía: pasa al registro."""
+    r_ = rastro_ruta()
+    try:
+        if r_ and os.path.isfile(r_):
+            if os.path.getsize(r_) > 0:
+                with open(r_, "r", encoding="utf-8", errors="replace") as f:
+                    txt = f.read()
+                log_event("ERROR", "La vez anterior el programa se cerró de golpe; esto estaba haciendo (último medio "
+                                   "segundo)", context=txt[-12000:].strip())
+            os.remove(r_)
+    except Exception:
+        pass
+
+
+def rastro_iniciar(segundos, motivo):
+    """Por unos segundos, cada medio segundo deja escrito qué está haciendo cada hilo (en temporales\rastro.txt).
+    Si el programa sigue vivo al final, el archivo se borra: solo queda si se cayó en el medio."""
+    r_ = rastro_ruta()
+    if not r_:
+        return
+    try:
+        import faulthandler
+        rastro_paso("inicio: " + motivo)
+        if RASTRO["f"] is None:
+            os.makedirs(os.path.dirname(r_), exist_ok=True)
+            RASTRO["f"] = open(r_, "w", encoding="utf-8")
+            faulthandler.dump_traceback_later(0.5, repeat=True, file=RASTRO["f"], exit=False)
+        RASTRO["hasta"] = time.time() + segundos
+    except Exception:
+        pass
+
+
+def rastro_paso(txt):
+    f = RASTRO["f"]
+    if f is not None:
+        try:
+            f.write("\n== %s %s\n" % (time.strftime("%H:%M:%S"), txt))
+            f.flush()
+        except Exception:
+            pass
+
+
+def rastro_fin(forzar=False):
+    """Llamar seguido (lo hace el bucle de la ventana): corta el rastro cuando pasó el tiempo."""
+    if RASTRO["f"] is None or (not forzar and time.time() < RASTRO["hasta"]):
+        return
+    try:
+        import faulthandler
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
+    f, RASTRO["f"] = RASTRO["f"], None
+    try:
+        f.close()
+        os.remove(rastro_ruta())
+    except Exception:
+        pass
+
+
 _init_log_path()
 install_global_handlers()
 fallo_nativo_vigilar()
+rastro_revisar()
 
 # ----------------------------------------------------------------------------------------------
 # UTILIDADES DE SISTEMA
@@ -21686,7 +21756,11 @@ def build_ui():
         if app_ is None:
             return
         try:
+            if RASTRO["f"] is not None:
+                rastro_paso("Qt procesa eventos")
             app_.processEvents()
+            if RASTRO["f"] is not None:
+                rastro_paso("Qt terminó")
         except Exception:
             log_event("WARN", "Panel Qt: error al procesar eventos", sys.exc_info())
         if QF["w"] is not None or time.time() < QF.get("pump_hasta", 0):
@@ -21833,6 +21907,7 @@ def build_ui():
             ensure_poll()
 
     def upd_state(local, online, err, checked):
+        rastro_paso("resultado de la búsqueda (error: %s)" % bool(err))
         UPD["scan"] = False
         UPD["local"] = local or (None, None)
         if online is not None or checked:
@@ -21959,6 +22034,13 @@ def build_ui():
         """Clic en la versión (ventana o panel): si hay una nueva, la instala; si no, busca ahora."""
         log_event("INFO", "Clic en la versión", context="nueva: %s, buscando: %s, instalando: %s" % (
             bool(upd_available()), UPD["scan"], UPD["busy"]))
+        rastro_iniciar(15, "clic en la versión")
+
+        def _rastro_corte():
+            rastro_fin()
+            if RASTRO["f"] is not None:
+                root.after(1000, _rastro_corte)
+        root.after(1000, _rastro_corte)
         if upd_available():
             upd_install()
             return
