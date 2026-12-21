@@ -22,12 +22,11 @@ def b():
     tx = textos()
     assert "Jugado últimamente" in tx and "ÚLTIMA PARTIDA" not in tx and "ÚLTIMO JUEGO" not in tx, tx
     nombres = [x for x in ("Uno", "Dos", "Tres", "Cuatro", "Cinco") if x in tx]
-    assert len(nombres) >= 4 and "Cinco" not in tx, nombres               # hasta 4 (Últimas partidas muestra 5)
-    g = card(d.BTN_GAME); p = card(d.BTN_PANEL)
-    assert g._hero and not p._hero
-    gx0, gy0, gx1, gy1 = g._box; px0, py0, px1, py1 = p._box
-    assert gx1 - gx0 < 0.7 * (px1 - px0), (g._box, p._box)                 # al lado de la lista
-    assert py0 > gy1, (g._box, p._box)                                     # el del celular, abajo
+    assert len(nombres) == 5, nombres                                      # 1.75.0: el último en la tarjeta grande y 4 al lado
+    g = card(d.BTN_GAME); assert g._hero
+    gx0, gy0, gx1, gy1 = g._box; px0, py0, px1, py1 = max((h[0] for h in root._deck_dict["hits"] if h[1] == "tile"), key=lambda b: b[2]); px0 = gx0
+    assert gx1 - gx0 < 0.7 * (px1 - px0), g._box                 # al lado de la lista
+    assert py0 > gy1                                                        # los relojes, abajo
     cb = g._cta_box; assert cb and cb[3] <= gy1 and cb[1] > (gy0 + gy1) // 2 - 10, (cb, g._box)   # botón abajo
     # el botón grande hace la acción; el cuerpo no
     dk = deck(); top = int(dk.canvasy(0)); n = {"k": 0}; g.invoke = lambda: n.__setitem__("k", n["k"] + 1)
