@@ -29,6 +29,7 @@ def tocar(kind, k, ult=False):
     x0, y0, x1, y1 = hs[-1 if ult else 0][0]; dk = deck(); x, y = (x0 + x1) // 2, y1 - 6
     top, izq = int(dk.canvasy(0)), int(dk.canvasx(0))
     dk.event_generate("<Motion>", x=x - izq, y=y - top); root.update(); assert dk.find_withtag("hov"), k
+    bb = dk.bbox("hov"); assert bb[0] > hs[0][0][0] - 14 and bb[2] < hs[0][0][2] + 14, ("resaltado corrido", k, bb, hs[0][0])
     dk.event_generate("<ButtonPress-1>", x=x - izq, y=y - top); dk.event_generate("<ButtonRelease-1>", x=x - izq, y=y - top); root.update()
 def paso(f, g, ms=700):
     def w():
@@ -39,11 +40,16 @@ def paso(f, g, ms=700):
 def a(): root.geometry(GEO + "+0+0"); root.update(); root._nav("pc"); root.update()
 def b():
     tx = textos()
-    for x in ("Memoria RAM", "40 %", "RAM 40 %", "RX 9070 XT", "131 GB libres", "412 GB libres", "Liberar memoria", "Google Chrome", "2.9 GB", "PC Manager", "Encendida hace 1 d 6 h"):
+    for x in ("Memoria RAM", "40 %", "RAM 40 %", "RX 9070 XT", "131 GB libres", "412 GB libres", "Liberar memoria", "Google Chrome", "2.9 GB", "PC Manager", "Elegir", "Ver la PC en el celular", "Encendida hace 1 d 6 h"):
         assert x in tx, (x, tx)
     assert any("9600X" in x for x in tx) and "ACCIONES" not in tx
     assert card(d.BTN_PCM)._box == (0, 0, 0, 0)
-    cap("_ram.png"); tocar("pcp", "gpu", ult=True)
+    cap("_ram.png"); 
+    hh = [h for h in root._deck_dict["hits"] if h[1] == "pct"]; assert [h[2][0] for h in hh] == ["Refrescar PC", "PC Manager", "Ver la PC en el celular"]
+    dk = deck(); dk.event_generate("<Motion>", x=hh[1][0][0] + 40, y=hh[1][0][1] + 20); root.update(); cap("_sobre.png")
+    antes = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_ismapped()]
+    tocar("pct", "Ver la PC en el celular"); w = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_ismapped() and w not in antes]; assert w; root._guia_cerrar(); root.update()
+    tocar("pcp", "gpu", ult=True)
     tx = textos(); assert "Medir un juego" in tx and "16 GB" in tx and "Se ve al medir un juego" in tx, tx
     cap("_gpu.png"); tocar("pcp", "d0"); tx = textos(); assert "Disco C:" in tx and "Limpiar archivos basura" in tx and "Disco E:" in tx, tx
     tocar("pcp", "d1"); tx = textos(); assert "Ver qué hay en el disco" in tx and "412 GB" in tx, tx
@@ -61,7 +67,7 @@ def c():
 def e():
     root._mipc["sel"] = "ram"; root._nav("pc"); root.update(); assert "Liberar memoria" in textos(); cap("_angosta.png")
     for p in ("inicio", "juegos", "pc", "red"): root._nav(p); root.update()
-    assert card(d.BTN_NET)._box[2] > 0; R["ok"] = 1
+    R["ok"] = 1
 def fin():
     if R.get("ok") and not ERR: print("OK ui_1700")
     root.destroy()

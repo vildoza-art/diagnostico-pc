@@ -17,6 +17,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.71.0 Red nueva: el camino de tu conexión. Un dibujo va de tu casa (la PC y el router) a tu proveedor y a los
+         servidores de San Pablo; el cable de cada tramo se pinta verde, amarillo o rojo según cómo anda, así se ve
+         dónde está el problema. Se puede tocar cada parada para ver sus datos. Abajo, cuánto sube el ping si alguien
+         descarga o sube algo. Mientras se prueba, los puntitos viajan por el cable. Recuerda la última prueba.
+         Mi PC: Refrescar PC, PC Manager y Ver la PC en el celular pasan arriba, grandes y con su ícono y color.
   1.70.1 Mi PC: "Liberar memoria" quedaba en "Liberando…" para siempre (la memoria se liberaba, pero la pantalla no se
          enteraba). En ventana grande los datos llegan hasta el borde derecho y se ven más programas, en vez de
          quedar todo corrido a la izquierda.
@@ -626,7 +631,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.70.1"
+VERSION = "1.71.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -11024,6 +11029,239 @@ def gabinete_rgba(w, sel=None, marcas=None, piezas=("cpu", "ram", "d0", "gpu", "
     return w, h, im.tobytes()
 
 
+# 1.71.0: Red, el camino de la conexión. Medidas del paisaje (alto fijo, ancho según la ventana) y sus colores
+RED_ALTO = 336
+RED_COL = {"ok": "#8fe05a", "warn": "#ffcc66", "bad": "#ff6b6b", None: "#5d6f82"}
+_RED_CAPAS = {}
+
+
+def red_tramos(r):
+    """Cómo anda cada tramo del camino con el resultado de una prueba: {"casa", "prov", "sp": "ok"/"warn"/"bad"/None}.
+    None = no se midió o no se puede saber. Si el problema ya está en la casa, no se le echa la culpa al proveedor
+    por los mismos pings perdidos. Lógica pura."""
+    out = {"casa": None, "prov": None, "sp": None}
+    if not r:
+        return out
+    idle = (r.get("phases") or {}).get("idle") or {}
+    gs = r.get("gw_stats") or {}
+    perd_casa = 0.0
+    if gs.get("med") is not None:
+        perd_casa = net_loss_real(gs)
+        out["casa"] = "bad" if perd_casa >= 8 or gs["med"] >= 60 else (
+            "warn" if perd_casa >= 2 or gs["med"] >= 15 or (gs.get("jit") or 0) > 15 else "ok")
+    if idle.get("med") is None:
+        out["prov"] = None if out["casa"] == "bad" else "bad"
+    else:
+        perd = max(0.0, net_loss_real(idle) - perd_casa)
+        jit = (idle.get("jit") or 0) - (gs.get("jit") or 0)
+        out["prov"] = "bad" if perd >= 8 else ("warn" if perd >= 2 or jit > 10 else "ok")
+    g = r.get("region")
+    if g:
+        out["sp"] = g.get("niv")
+        if out["prov"] == "bad" or out["casa"] == "bad":
+            out["sp"] = None if out["sp"] != "ok" else "ok"
+    return out
+
+
+def red_veredicto(r):
+    """(título, explicación, nivel) para la pantalla Red: dónde está el problema y qué hacer. Lógica pura."""
+    if not r:
+        return ("Todavía no probaste la red", "Tarda alrededor de 1 minuto. Mide cada tramo del camino: tu casa, tu proveedor y "
+                "los servidores de San Pablo, y te dice dónde está el problema si algo anda mal.", None)
+    t = red_tramos(r)
+    P_ = r.get("phases") or {}
+    idle = P_.get("idle") or {}
+    if idle.get("med") is None and t["casa"] != "bad":
+        return ("No hay internet", "Tu router %s, pero internet no. Puede ser un corte del proveedor: reiniciá el módem y, si "
+                "sigue, reclamales." % ("responde" if t["casa"] else "no contestó la prueba"), "bad")
+    if t["casa"] in ("warn", "bad"):
+        return ("El problema está en tu casa", "Entre la PC y el router ya se pierde o se demora. Si estás por Wi-Fi, probá "
+                "con cable o acercate al router; si ya es cable, cambiá el cable o el puerto.", t["casa"])
+    if t["prov"] in ("warn", "bad"):
+        return ("El problema está en tu proveedor", "Tu casa anda bien, pero de ahí a internet se pierden pings o el ping salta. "
+                "Repetí la prueba en otro horario: si sigue igual, el informe te sirve para reclamar.", t["prov"])
+    w_, lvl, tip = r.get("grade") or ("", "ok", "")
+    if lvl != "ok":
+        return ("El lag aparece cuando alguien usa internet", tip or "Con la conexión cargada el ping sube mucho.", lvl)
+    if t["sp"] in ("warn", "bad"):
+        return ("El problema está camino a San Pablo", "Tu casa y tu proveedor andan bien; lo que está inestable es la ruta hasta "
+                "allá. Depende del proveedor y suele cambiar según la hora.", t["sp"])
+    return ("Todo el camino anda bien", (w_ + ". " if w_ else "") + "Si un juego te anda con lag, volvé a probar en ese "
+            "momento: acá vas a ver en qué tramo está el problema.", "ok")
+
+
+def _red_capas(k):
+    """Las partes del paisaje (casa, proveedor, ciudad) dibujadas una sola vez por escala, al doble y achicadas."""
+    if _RED_CAPAS.get("k") == k:
+        return _RED_CAPAS
+    from PIL import Image, ImageDraw
+    import random
+    z = 2.0 * k
+    rgb = lambda h, a=255: (int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16), a)
+
+    def lienzo(w):
+        im = Image.new("RGBA", (int(w * z), int(256 * z)), (0, 0, 0, 0))
+        return im, ImageDraw.Draw(im)
+
+    def R(d, x, y, w, h, c, r=0, line=None, lw=1.0):
+        d.rounded_rectangle((x * z, y * z, (x + w) * z - 1, (y + h) * z - 1), radius=r * z, fill=rgb(c) if c else None,
+                            outline=rgb(line) if line else None, width=max(1, int(round(lw * z))) if line else 0)
+
+    def C(d, x, y, r, c=None, line=None, lw=1.0):
+        d.ellipse(((x - r) * z, (y - r) * z, (x + r) * z, (y + r) * z), fill=rgb(c) if c else None,
+                  outline=rgb(line) if line else None, width=max(1, int(round(lw * z))) if line else 0)
+
+    def PL(d, pts, c):
+        d.polygon([(x * z, y * z) for x, y in pts], fill=rgb(c))
+
+    def L(d, pts, c, lw):
+        d.line([(x * z, y * z) for x, y in pts], fill=rgb(c), width=max(1, int(round(lw * z))), joint="curve")
+
+    chico = lambda im: im.resize((max(1, im.width // 2), max(1, im.height // 2)), Image.LANCZOS)
+    # ---- casa con la PC y el router (0..284)
+    im, d = lienzo(290)
+    PL(d, ((0, 142), (142, 66), (284, 142), (272, 147), (142, 79), (12, 147)), "#a95d43")
+    PL(d, ((24, 142), (142, 78), (260, 142)), "#8a4a35")
+    R(d, 18, 142, 248, 114, "#e3e9ef")
+    R(d, 26, 148, 232, 108, "#a49273")
+    R(d, 42, 214, 112, 6, "#6b4a33")
+    R(d, 48, 220, 6, 36, "#6b4a33")
+    R(d, 142, 220, 6, 36, "#6b4a33")
+    R(d, 58, 172, 58, 36, "#10161d", 3)
+    R(d, 61, 175, 52, 30, "#2f7fd6")
+    PL(d, ((61, 198), (75, 188), (87, 195), (101, 182), (113, 191), (113, 205), (61, 205)), "#8fe05a")
+    R(d, 82, 208, 10, 6, "#10161d")
+    R(d, 124, 176, 22, 38, "#e6ecf1", 3)
+    R(d, 127, 180, 16, 30, "#18283a")
+    C(d, 135, 189, 5, None, "#66c0f4", 1.6)
+    C(d, 135, 202, 5, None, "#66c0f4", 1.6)
+    R(d, 184, 222, 52, 34, "#6b4a33")
+    L(d, ((193, 210), (193, 184)), "#eef3f7", 4)
+    L(d, ((227, 210), (227, 184)), "#eef3f7", 4)
+    R(d, 186, 208, 48, 14, "#eef3f7", 3)
+    for i, c in enumerate(("#8fe05a", "#8fe05a", "#66c0f4")):
+        C(d, 196 + i * 7, 215, 2, c)
+    casa = chico(im)
+    # ---- proveedor: central y antena (0..160)
+    im, d = lienzo(170)
+    R(d, 0, 176, 92, 80, "#33495f", 3)
+    R(d, 0, 176, 92, 9, "#4a657f")
+    for r in range(2):
+        for c in range(4):
+            R(d, 10 + c * 20, 194 + r * 20, 12, 11, "#ffd98a" if (r + c) % 3 else "#22323f")
+    for pts in (((118, 256), (134, 104)), ((134, 104), (150, 256)), ((122, 218), (146, 218)), ((125, 186), (143, 186)),
+                ((128, 154), (140, 154)), ((122, 218), (143, 186)), ((146, 218), (125, 186))):
+        L(d, pts, "#9fb3c8", 2.4)
+    C(d, 134, 102, 5, "#ff6b6b")
+    for r in (17, 28):
+        d.arc(((134 - r) * z, (102 - r) * z, (134 + r) * z, (102 + r) * z), 225, 315, fill=rgb("#66c0f4"),
+              width=max(1, int(2.4 * z)))
+    prov = chico(im)
+    # ---- San Pablo con los servidores (0..272)
+    im, d = lienzo(276)
+    rn = random.Random(4)
+    x = 0
+    for w, h, c in ((40, 96, "#22384d"), (34, 136, "#2b4660"), (46, 112, "#1f3347"), (36, 164, "#31506d"),
+                    (44, 126, "#263f57"), (38, 92, "#2b4660"), (34, 118, "#1f3347")):
+        R(d, x, 256 - h, w - 3, h, c)
+        for yy in range(256 - h + 8, 244, 12):
+            for xx in range(x + 5, x + w - 9, 9):
+                if rn.random() < .5:
+                    v = rn.uniform(.5, .95)
+                    R(d, xx, yy, 4.5, 5.5, "#%02x%02x%02x" % (int(255 * v), int(217 * v), int(138 * v + 12)))
+        x += w
+    R(d, 82, 196, 80, 60, "#0f1a26", 4, "#66c0f4", 1.6)
+    for i in range(4):
+        R(d, 89, 204 + i * 12, 66, 8, "#24384c", 2)
+        C(d, 95, 208 + i * 12, 1.8, "#8fe05a")
+        C(d, 101, 208 + i * 12, 1.8, "#66c0f4")
+    ciudad = chico(im)
+    # ---- cielo, estrellas, lomas y tierra: una tira larga que después se recorta al ancho de la ventana
+    an, al = int(2700 * k), int(RED_ALTO * k)
+    suelo = int(254 * k)
+    cielo = Image.new("RGB", (1, al))
+    for y in range(al):
+        t = min(1.0, y / float(suelo))
+        a_, b_ = ((0x14, 0x26, 0x3a), (0x31, 0x55, 0x77)) if y < suelo else ((0x17, 0x22, 0x2e), (0x0d, 0x14, 0x1c))
+        t = t if y < suelo else (y - suelo) / float(max(1, al - suelo))
+        cielo.putpixel((0, y), tuple(int(p_ + (q_ - p_) * t) for p_, q_ in zip(a_, b_)))
+    fondo = cielo.resize((an, al)).convert("RGBA")
+    d = ImageDraw.Draw(fondo)
+    for _i in range(110):
+        x_, y_, v = rn.randint(0, an - 2), rn.randint(4, int(122 * k)), rn.randint(110, 215)
+        t_ = max(1, int(round(k * rn.choice((1, 1, 2)))))
+        d.rectangle((x_, y_, x_ + t_ - 1, y_ + t_ - 1), fill=(v, v, min(255, v + 15), 255))
+    import math
+    lomas = [(x_, (213 + 14 * math.sin(x_ / (150.0 * k)) + 9 * math.sin(x_ / (61.0 * k) + 1.3)) * k)
+             for x_ in range(0, an + 8, 8)]
+    d.polygon(lomas + [(an, suelo), (0, suelo)], fill=(32, 56, 79, 255))
+    d.rectangle((0, suelo, an, suelo + max(1, int(2 * k))), fill=(47, 74, 98, 255))
+    _RED_CAPAS.clear()
+    _RED_CAPAS.update(k=k, casa=casa, prov=prov, ciudad=ciudad, fondo=fondo)
+    return _RED_CAPAS
+
+
+def red_escena(w, ui=1.0):
+    """Medidas del paisaje para un ancho w: escala, alto y dónde queda cada cosa (en píxeles). Lógica pura."""
+    k = w / 1016.0 / ui
+    k = max(0.55, min(1.2, k)) * ui
+    k = round(k * 20) / 20.0
+    if w < 860 * k:
+        k = w / 860.0
+    an = w / k                                        # ancho en medidas del dibujo
+    xc, xs = 28.0, an - 28 - 272
+    xp = (xc + 284 + xs) / 2.0 - 76
+    P_ = lambda *pts: [(x * k, y * k) for x, y in pts]
+    pc, ro, pr, sv = xc + 135, xc + 210, xp + 46, xs + 122
+    return {"k": k, "h": int(RED_ALTO * k), "xc": xc * k, "xp": xp * k, "xs": xs * k,
+            "casa": P_((pc, 214), (pc, 249), (ro, 249)), "prov": P_((ro, 249), (ro, 290), (pr, 290)),
+            "sp": P_((pr, 290), (sv, 290), (sv, 256)), "sube": P_((pr, 290), (pr, 256)),
+            "wifi": (ro * k, 188 * k),
+            "lab": {"pc": ((xc + 142) * k, 40 * k), "casa": ((xc + 330) * k, 216 * k), "prov": ((xp + 50) * k, 140 * k),
+                    "sp": ((xs + 136) * k, 54 * k)}}
+
+
+def red_paisaje(w, niv, wifi=False, ui=1.0):
+    """El dibujo de la pantalla Red: casa, proveedor y San Pablo unidos por un cable pintado según cómo anda cada tramo.
+    (w, h, RGBA) o None sin Pillow."""
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        return None
+    E = red_escena(w, ui)
+    k, h = E["k"], E["h"]
+    c = _red_capas(k)
+    im = c["fondo"].crop((0, 0, w, h))
+    for n, x in (("casa", E["xc"]), ("prov", E["xp"]), ("ciudad", E["xs"])):
+        im.alpha_composite(c[n], (int(x), max(0, int(256 * k) - c[n].height)))
+    luz = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(luz)
+
+    cables = [(E["sp"], "sp"), (E["prov"], "prov"), (E["sube"], "prov")] + ([] if wifi else [(E["casa"], "casa")])
+    for gr, a in ((13, 26), (9, 45), (6, 70), (3.4, 255)):       # primero todas las luces y al final los cables
+        m = gr * k / 2.0
+        for pts, tr in cables:
+            col = RED_COL[niv.get(tr)]
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+                d.rectangle((min(x0, x1) - m, min(y0, y1) - m, max(x0, x1) + m, max(y0, y1) + m),
+                            fill=tuple(int(col[i:i + 2], 16) for i in (1, 3, 5)) + (a,))
+    im.alpha_composite(luz)
+    # ondas del Wi-Fi: pintadas como el tramo de la casa si la PC está por Wi-Fi
+    g = Image.new("RGBA", (int(60 * k) * 3, int(30 * k) * 3), (0, 0, 0, 0))
+    dg = ImageDraw.Draw(g)
+    col = RED_COL[niv.get("casa")] if wifi else "#66c0f4"
+    for r in (9, 17):
+        cx, cy, rr = g.width / 2.0, g.height - 3 * k, r * k * 3
+        dg.arc((cx - rr, cy - rr, cx + rr, cy + rr), 222, 318, fill=tuple(int(col[i:i + 2], 16) for i in (1, 3, 5)) + (255,),
+               width=max(1, int(2.6 * k * 3)))
+    g = g.resize((g.width // 3, g.height // 3), Image.LANCZOS)
+    im.alpha_composite(g, (int(E["wifi"][0] - g.width / 2), int(E["wifi"][1] - g.height)))
+    mk = Image.new("L", (w * 2, h * 2), 0)
+    ImageDraw.Draw(mk).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), radius=int(20 * ui), fill=255)
+    im.putalpha(mk.reduce(2))
+    return w, h, im.tobytes()
+
+
 def _ago(sec):
     sec = max(0, int(sec))
     d, rem = divmod(sec, 86400)
@@ -17376,10 +17614,10 @@ def build_ui():
                 DECK["hover"], DECK["zone"] = None, None
                 deck.configure(cursor="")
             s._paint(DECK["zone"] if DECK["hover"] is s else None)
-            if "state" in kw and NAV["page"] == "pc" and not DECK.get("mipc_job"):   # sus botones están dibujados
+            if "state" in kw and NAV["page"] in ("pc", "red") and not DECK.get("mipc_job"):   # sus botones están dibujados
                 def _re():
                     DECK["mipc_job"] = None
-                    if NAV["page"] == "pc":
+                    if NAV["page"] in ("pc", "red"):
                         deck_render()
                 DECK["mipc_job"] = root.after_idle(_re)
         config = configure
@@ -17417,7 +17655,7 @@ def build_ui():
     def deck_motion2(e):
         """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
-        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp") else None)
+        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp", "pct") else None)
         if key == HEAD["hover"]:
             return kind is not None
         was_foot = isinstance(HEAD["hover"], tuple) and HEAD["hover"][0] == "foot"
@@ -17452,8 +17690,13 @@ def build_ui():
                 mipc_btn(x0, y0, x1 - x0, y1 - y0, data[2], (mix_color(data[3][0], "#ffffff", 0.14),
                          mix_color(data[3][1], "#ffffff", 0.10)), tag="hov", font=F_HERO_B if data[4] else F_DESCB)
                 return
+            if kind == "pct" and key == ("pct", data[0]):
+                mipc_herr((x0, y0) + data[1][2:5] + ((data[1][5][0] + x0 - data[1][0], y0 + data[1][5][1] - data[1][1]) +
+                                                    data[1][5][2:] if data[1][5] else None,), tag="hov", sobre=True)
+                return
             if kind == "pcp" and key == ("pcp", data[0]):
-                mipc_cartel(data[1], tag="hov", sobre=True)
+                hs_ = [h_[0] for h_ in DECK["hits"] if h_[1] == "pcp" and h_[2][0] == data[0]][0]     # el del cartel
+                mipc_cartel((hs_[0], hs_[1]) + data[1][2:], tag="hov", sobre=True)
                 return
             if kind == "tile" and key == ("tile", data[0]):
                 im_, m_ = tile_hover_img(x1 - x0, y1 - y0, data[2])
@@ -17536,8 +17779,11 @@ def build_ui():
         if kind == "pcb":
             data[1]()
             return
+        if kind == "pct":
+            data[2]()
+            return
         if kind == "pcp":
-            mipc_sel(data[0])
+            (red_sel if data[0].startswith("red:") else mipc_sel)(data[0])
             return
         if kind in ("foot", "nav"):
             data[1]()
@@ -17993,8 +18239,8 @@ def build_ui():
                  ("pc", "Mi PC", "adjustments"), ("red", "Red", "wifi"), ("chequeo", "Chequeo", "stethoscope"),
                  ("informes", "Informes", "report-analytics"))
     NAV_CARDS = {"inicio": (BTN_GAME, BTN_PANEL), "juegos": (BTN_GAME,),
-                 "pc": (BTN_PCM, BTN_REFRESH, BTN_RAM, BTN_PANEL), "red": (BTN_NET, BTN_PANEL), "chequeo": (BTN_CHECK,), "informes": (BTN_HTML,)}
-    NAV_TILES = {"inicio": (0, 1, 2), "juegos": (), "pc": (), "red": (2,)}    # cuadros de estado de cada una
+                 "pc": (BTN_PCM, BTN_REFRESH, BTN_RAM, BTN_PANEL), "red": (BTN_NET,), "chequeo": (BTN_CHECK,), "informes": (BTN_HTML,)}
+    NAV_TILES = {"inicio": (0, 1, 2), "juegos": (), "pc": (), "red": ()}    # cuadros de estado de cada una
     F_NAV = tkfont.Font(root=root, family=base_font, size=10, weight="bold")
     F_LOGO = tkfont.Font(root=root, family=base_font, size=13, weight="bold")
 
@@ -18364,10 +18610,65 @@ def build_ui():
             if tag == "dyn":
                 MPC["labs"][k_] = i_
 
+    # 1.71.0: las herramientas de Mi PC, grandes y con color, arriba de todo
+    MPC_HERR = ((BTN_REFRESH, "Refrescar PC", "Libera RAM y temporales", "#22c072", lambda: card_go(BTN_REFRESH)),
+                (BTN_PCM, "PC Manager", "Limpieza y programas de inicio", "#1fb6d6", lambda: open_pcm()),
+                (BTN_PANEL, "Ver la PC en el celular", "Temperaturas y FPS en vivo", "#7c74ff", lambda: panel_guia()))
+
+    def mipc_herr(d_, tag="dyn", sobre=False):
+        """Un botón grande: ícono, nombre y para qué sirve, con el color de la herramienta. d_: (x, y, w, h, n, elegir)."""
+        x, y, w_, h_, n_, el_ = d_
+        clave, tit_, des_, col, _fn = MPC_HERR[n_]
+        base0, base1 = ("#1f2f41", "#17222f") if DK else ("#ffffff", "#f1f5fa")
+        c0 = mix_color(base0, col, 0.46 if sobre else 0.32)
+        c1 = mix_color(base1, col, 0.24 if sobre else 0.14)
+        bo_ = mix_color(base0, col, 1.0 if sobre else 0.62)
+        m_ = px(8) if sobre else 0
+        deck.create_image(x - m_, y - m_, anchor="nw", tags=(tag,), image=deck_img(
+            ("herr", w_, h_, c0, c1, bo_, m_), lambda: photo_rgba(*card_rgba(
+                w_, h_, px(10), m_, c0, c1, bo_, glow=col if m_ else None, glow_a=0.45, bw=max(1.0, px(1.2))))))
+        ic_ = BTN_ICON[clave]
+        deck.create_image(x + px(14) + px(22), y + h_ // 2, tags=(tag,),
+                          image=T(ic_, 44) if has_tile(ic_) else I(ic_, 24, "#ffffff"))
+        tx_ = x + px(14) + px(44) + px(13)
+        an_ = (el_[0] if el_ else x + w_) - tx_ - px(10)
+        lh1, lh2 = F_BARRA.metrics("linespace"), F_DESC.metrics("linespace")
+        f_ = F_BARRA if F_BARRA.measure(tit_) <= an_ else F_TITLE
+        ty_ = y + (h_ - lh1 - lh2) // 2
+        deck.create_text(tx_, ty_, anchor="nw", text=fit_txt(tit_, f_, an_), font=f_, fill="#ffffff" if DK else CARD_FG,
+                         tags=(tag,))
+        deck.create_text(tx_, ty_ + lh1, anchor="nw", text=fit_txt(des_, F_DESC, an_), font=F_DESC, tags=(tag,),
+                         fill="#c3d2df" if DK else UI_MUT)
+        if el_:
+            mipc_btn(el_[0], el_[1], el_[2], el_[3], "Elegir", STEAM_GRIS, tag=tag)
+
+    def mipc_herramientas(y, W, hits):
+        g_, h_ = px(14), px(76)
+        if W >= px(860):
+            w_ = (W - 2 * g_) // 3
+            cajas = [(n_ * (w_ + g_), y, w_) for n_ in range(3)]
+            fin_ = y + h_
+        else:                                             # angosta: la principal a lo ancho y las otras dos abajo
+            w_ = (W - g_) // 2
+            cajas = [(0, y, W), (0, y + h_ + g_, w_), (w_ + g_, y + h_ + g_, w_)]
+            fin_ = y + 2 * h_ + g_
+        for n_, (x_, y_, an_) in enumerate(cajas):
+            el_ = None
+            if n_ == 0:                                   # elegir qué refrescar (lo que antes era la flechita)
+                ew_, eh_ = F_DESCB.measure("Elegir") + px(26), px(34)
+                el_ = (x_ + an_ - ew_ - px(14), y_ + (h_ - eh_) // 2, ew_, eh_)
+                hits.append(((el_[0], el_[1], el_[0] + ew_, el_[1] + eh_), "pcb",
+                             ("Elegir", lambda: rf_open(), "Elegir", STEAM_GRIS, False)))
+            d_ = (x_, y_, an_, h_, n_, el_)
+            mipc_herr(d_)
+            hits.append(((x_, y_, x_ + an_, y_ + h_), "pct", (MPC_HERR[n_][1], d_, MPC_HERR[n_][4])))
+        return fin_ + px(18)
+
     def mipc_draw(y, W, hits):
         """La pantalla Mi PC: el gabinete a la izquierda, la pieza elegida a la derecha y las herramientas abajo."""
         mipc_info_async()
         MPC["labs"] = {}
+        y = mipc_herramientas(y, W, hits)
         inf = MPC["info"] or {}
         hw = inf.get("hw") or {}
         discos = inf.get("discos") or []
@@ -18385,7 +18686,7 @@ def build_ui():
         piezas = ["cpu", "ram", "gpu"] + ["d%d" % i_ for i_ in range(max(1, min(2, len(discos))))]
         sel = MPC["sel"] if MPC["sel"] in piezas else "ram"
         ang_ = W < px(720)                            # angosta: el detalle va debajo
-        alto_ = max(px(420), root.winfo_height() - y - px(96))
+        alto_ = max(px(420), root.winfo_height() - y - px(48))
         cw_ = min(W - px(8), px(400)) if ang_ else min(int(W * 0.55), int(alto_ * GAB_W / GAB_H), px(720))
         cw_ = max(px(330), cw_ // px(20) * px(20))    # de a 20: al estirar la ventana no se dibuja a cada píxel
         mod_ = 2
@@ -18503,7 +18804,7 @@ def build_ui():
 
         def accion(nombre):
             """La tarjeta escondida de una acción, para saber si se puede tocar ahora."""
-            return any(c_._base_text == nombre and c_._state == "normal" and not c_._prog() for c_ in cards)
+            return any(c_._base_text == nombre and c_._state == "normal" and c_._prog() != "run" for c_ in cards)
 
         if sel == "ram":
             tx("Memoria RAM", F_HERO, CARD_FG, px(2))
@@ -18556,27 +18857,248 @@ def build_ui():
             else:
                 tx("Disco C:", F_HERO, CARD_FG, px(6))
                 tx("Leyendo el disco…" if MPC["busy"] else "No se pudo leer el disco.", F_ROW, UI_MUT)
-        # ---- herramientas
-        y = max(y + ch_, yy) + px(16)
-        x_ = 0
-        for txt_, fn_, ok_ in (("Refrescar PC", lambda: card_go(BTN_REFRESH), accion(BTN_REFRESH)),
-                               ("Elegir qué refrescar", lambda: rf_open(), accion(BTN_REFRESH)),
-                               ("PC Manager", lambda: open_pcm(), True),
-                               ("Ver la PC en el celular", lambda: panel_guia(), True)):
-            w_, h_ = F_DESCB.measure(txt_) + px(36), px(40)
-            if x_ and x_ + w_ > W:
-                x_, y = 0, y + h_ + px(10)
-            mipc_btn(x_, y, w_, h_, txt_, STEAM_GRIS, on=ok_)
-            if ok_:
-                hits.append(((x_, y, x_ + w_, y + h_), "pcb", (txt_, fn_, txt_, STEAM_GRIS, False)))
-            x_ += w_ + px(10)
+        y = max(y + ch_, yy) + px(10)
         up_ = inf.get("up")
         if up_:
-            t_ = "Encendida hace " + _ago(up_)
-            if x_ + F_ROW.measure(t_) + px(10) <= W:
-                deck.create_text(W - px(2), y + px(20), anchor="e", text=t_, font=F_ROW, fill=UI_MUT, tags=("dyn",))
-        return y + px(40) + px(14)
+            deck.create_text(W - px(2), y, anchor="ne", text="Encendida hace " + _ago(up_), font=F_ROW, fill=UI_MUT,
+                             tags=("dyn",))
+        return y + px(30)
 
+    # ---- 1.71.0: Red, el camino de la conexión (tu PC, tu router, tu proveedor y San Pablo)
+    REDP = {"sel": None, "anim": None, "dots": [], "E": None}
+
+    def red_ultimo():
+        """La última prueba: la de ahora o la guardada de otro día (con su fecha)."""
+        return NET.get("last") or ST.get("red_ult")
+
+    def red_guardar(r):
+        """Guarda el resumen de la prueba (unos números) para verlo la próxima vez que se abra el programa."""
+        r["t"] = time.time()
+        r["cable"] = (LINK.get("info") or {}).get("kind")
+        try:
+            ST["red_ult"] = json.loads(json.dumps({k_: r.get(k_) for k_ in (
+                "gw", "phases", "mbps", "gw_stats", "grade", "region", "dns", "t", "cable")}))
+            save_settings(dict(ST))
+        except Exception:
+            log_event("WARN", "No se pudo guardar el resultado de la red", sys.exc_info())
+        if NAV["page"] == "red":
+            deck_render()
+
+    def red_sel(k_):
+        REDP["sel"] = None if REDP["sel"] == k_ else k_       # tocar de nuevo la misma: vuelve al resumen
+        HEAD["hover"] = None
+        deck_render()
+
+    def red_probando():
+        return bool(S.get("net_task") or NET["busy"] or any(
+            c_._base_text == BTN_NET and c_._prog() == "run" for c_ in cards))
+
+    def red_anim():
+        """Mientras se prueba la red, los puntitos viajan por el cable. Solo con la pantalla a la vista: si se cambia
+        de sección, se minimiza o termina la prueba, se corta sola."""
+        REDP["anim"] = None
+        E = REDP["E"]
+        if NAV["page"] != "red" or not E or not red_probando() or not anim_on():
+            red_puntos(None)
+            return
+        if root.state() in ("iconic", "withdrawn"):
+            REDP["anim"] = root.after(1000, red_anim)
+            return
+        red_puntos((time.time() * 0.16) % 1.0)
+        REDP["anim"] = root.after(40, red_anim)
+
+    def red_puntos(fase):
+        """Acomoda los puntitos: repartidos por el camino (fase None = quietos)."""
+        pts = REDP.get("camino")
+        if not pts:
+            return
+        lar = [abs(b_[0] - a_[0]) + abs(b_[1] - a_[1]) for a_, b_ in zip(pts, pts[1:])]
+        tot = float(sum(lar)) or 1.0
+        n_ = len(REDP["dots"])
+        for i_, it_ in enumerate(REDP["dots"]):
+            q_ = (((i_ + 0.5) / n_) + (fase or 0.0)) % 1.0 * tot
+            for (x0, y0), (x1, y1), l_ in zip(pts, pts[1:], lar):
+                if q_ <= l_ or l_ is lar[-1]:
+                    f_ = min(1.0, q_ / l_) if l_ else 0.0
+                    try:
+                        deck.coords(it_, REDP["x0"] + x0 + (x1 - x0) * f_, REDP["y0"] + y0 + (y1 - y0) * f_)
+                    except tk.TclError:
+                        pass
+                    break
+                q_ -= l_
+
+    def red_draw(y, W, hits):
+        """La pantalla Red: el paisaje arriba; abajo, qué encontró la prueba y cuánto sube el ping con la conexión en
+        uso."""
+        link_refresh_async()
+        r = red_ultimo()
+        niv = red_tramos(r)
+        info = LINK.get("info") or {}
+        tipo = info.get("kind") or (r or {}).get("cable")
+        wifi = tipo == "wifi"
+        corre = red_probando()
+        if corre:
+            niv = {}
+        W = int(W)
+        E = red_escena(W, UI_SCALE)
+        clave = ("paisaje", W, tuple(sorted((a_, b_ or "") for a_, b_ in niv.items())), wifi)
+
+        def mk_():
+            res_ = red_paisaje(W, niv, wifi, UI_SCALE)
+            if res_ is None:                              # sin Pillow: recuadro liso (los carteles y datos siguen)
+                res_ = card_rgba(W, E["h"], px(10), 0, "#14263a", "#0d141c", "#2a3f5a")
+            return photo_rgba(*res_)
+        deck.create_image(0, y, anchor="nw", image=deck_img(clave, mk_), tags=("dyn",))
+        # puntitos por el cable
+        cam = ([] if wifi else E["casa"][:2]) + E["prov"][:2] + E["sp"][1:]
+        REDP.update(E=E, camino=cam, dots=[], x0=DECK["x0"], y0=y)
+        if r or corre:
+            dm_ = max(6, int(round(11 * E["k"])))
+            di_ = deck_img(("punto", dm_), lambda: photo_rgba(*card_rgba(dm_, dm_, dm_ // 2, 0, "#e9ffdb", "#d2f5b8",
+                                                                        "#ffffff", bw=0.0)))
+            REDP["dots"] = [deck.create_image(-50, -50, image=di_, tags=("dyn",)) for _i in range(6)]
+        P_ = (r or {}).get("phases") or {}
+        idle, dn, up = (P_.get(k_) or {} for k_ in ("idle", "down", "up"))
+        gs, reg = (r or {}).get("gw_stats") or {}, (r or {}).get("region") or {}
+        ms = lambda v_, t_="—": t_ if (v_ is None or corre) else ("menos de 1 ms" if v_ < 1 else "%.0f ms" % v_)
+        con = {"cable": "Por cable", "movil": "Datos móviles"}.get(tipo, link_look()[1] if wifi else "Tu conexión")
+        if wifi:
+            con = con.replace(" · señal", ", señal")
+        carts = (("pc", "Tu PC", con), ("casa", ms(gs.get("med"), "Sin respuesta" if r and not corre else "—"), "Tu router"),
+                 ("prov", ms(idle.get("med"), "Sin internet" if r and not corre else "—"), "Tu proveedor"),
+                 ("sp", ms(reg.get("med"), "Sin medir" if r and not corre else "—"), "Servidores en San Pablo"))
+        for k_, t1_, t2_ in carts:
+            if E["k"] < 0.8 * UI_SCALE:                   # ventana chica: un renglón corto, que no se encimen
+                t1_, t2_ = {"pc": "Tu PC", "casa": "Router ", "prov": "Proveedor ", "sp": "San Pablo "}[k_] + (
+                    "" if k_ == "pc" else t1_.replace("menos de 1", "<1")), ""
+            w_ = max(F_DESCB.measure(t1_), F_DESC.measure(t2_)) + px(20)
+            h_ = px(12) + F_DESCB.metrics("linespace") + (F_DESC.metrics("linespace") if t2_ else 0)
+            cx_, cy_ = E["lab"][k_]
+            x_ = int(max(px(4), min(W - w_ - px(4), cx_ - w_ / 2)))
+            d_ = (x_, int(y + max(px(4), cy_ - h_ / 2)), w_, h_, t1_, t2_, REDP["sel"] == "red:" + k_, "red:" + k_)
+            mipc_cartel(d_)
+            hits.append(((d_[0], d_[1], d_[0] + w_, d_[1] + h_), "pcp", ("red:" + k_, d_)))
+        y += E["h"] + px(20)
+        # ---- abajo: el resumen (o el tramo elegido) y la conexión en uso
+        ang_ = W < px(760)
+        g_ = px(44)
+        wl_ = W if ang_ else int((W - g_) * 0.46)
+        xr_, wr_ = (0, W) if ang_ else (wl_ + g_, W - wl_ - g_)
+        sel = (REDP["sel"] or "")[4:]
+        filas_ = []
+        if corre:
+            tit, txt_, lv_ = "Probando la red…", "Tarda alrededor de 1 minuto. Mientras tanto no descargues ni mires videos.", None
+            if prog_title.get().startswith("Prueba de estabilidad"):
+                tit, txt_ = "Midiendo la estabilidad…", "Podés usar la PC o jugar mientras tanto."
+        elif sel == "pc":
+            tit, lv_ = "Tu PC", None
+            txt_ = ("Estás por Wi-Fi. Para jugar online conviene el cable: el ping es más parejo." if wifi else
+                    "Estás por cable: es lo mejor para jugar online." if tipo == "cable" else
+                    "Así sale tu PC a internet.")
+        elif sel == "casa" and r:
+            tit, lv_ = "Tu router", niv["casa"]
+            txt_ = {"ok": "Tu red de casa responde bien.", None: "El router no contestó los pings. Algunos vienen así de "
+                    "fábrica y no quiere decir que ande mal."}.get(lv_) or red_veredicto(r)[1]
+            filas_ = [("Dirección", r.get("gw") or "—")] + ([("Ping", ms(gs["med"])), ("Variación", "%.0f ms" % (
+                gs.get("jit") or 0)), ("Pings perdidos", "%.0f %%" % (gs.get("loss") or 0))] if gs.get("med") is not None else [])
+        elif sel == "prov" and r:
+            tit, lv_ = "Tu proveedor", niv["prov"]
+            txt_ = ("De tu casa a internet anda bien." if lv_ == "ok" else red_veredicto(r)[1])
+            if idle.get("med") is not None:
+                filas_ = [("Ping", ms(idle["med"])), ("Variación", "%.0f ms" % (idle.get("jit") or 0)),
+                          ("Pings perdidos", "%.0f %%" % (idle.get("loss") or 0))]
+        elif sel == "sp" and r:
+            tit, lv_ = "Servidores en San Pablo", niv["sp"]
+            txt_ = "Muchos juegos tienen ahí los servidores para Sudamérica." + (
+                "" if reg else " Este tramo se mide con el botón Probar la red.") + (
+                " El camino hasta allá anduvo inestable." if lv_ in ("warn", "bad") else "")
+            if reg.get("med") is not None:
+                filas_ = [("Ping", ms(reg["med"])), ("Mejor y peor", "%.0f y %.0f ms" % (reg.get("min") or 0,
+                          reg.get("max") or 0)), ("Sin respuesta", "%d de %d" % (reg.get("lost") or 0, reg.get("sent") or 0))]
+        else:
+            tit, txt_, lv_ = red_veredicto(r)
+        yy = y
+        i_ = deck.create_text(px(2), yy, anchor="nw", text=tit, font=F_HERO, width=wl_, tags=("dyn",),
+                              fill=LVL_COL_MAIN[lv_] if lv_ in ("warn", "bad") else CARD_FG)
+        yy = deck.bbox(i_)[3] + px(6)
+        i_ = deck.create_text(px(2), yy, anchor="nw", text=txt_, font=F_HERO_D, width=wl_ - px(4), fill=UI_MUT, tags=("dyn",))
+        yy = deck.bbox(i_)[3] + px(10)
+
+        def tabla(x_, w_, yy, rs_):
+            for a_, b_ in rs_:
+                deck.create_line(x_, yy, x_ + w_, yy, fill=DK_FACE[2], tags=("dyn",))
+                rh_ = px(34)
+                deck.create_text(x_, yy + rh_ // 2, anchor="w", text=a_, font=F_ROW, fill=UI_MUT, tags=("dyn",))
+                deck.create_text(x_ + w_, yy + rh_ // 2, anchor="e", font=F_ROWB, fill=CARD_FG, tags=("dyn",),
+                                 text=fit_txt(b_, F_ROWB, w_ - F_ROW.measure(a_) - px(14)))
+                yy += rh_
+            return yy
+        yy = tabla(px(2), wl_ - px(2), yy, filas_) + px(8)
+        net_c = next((c_ for c_ in cards if c_._base_text == BTN_NET), None)
+        puede = net_c is not None and net_c._state == "normal" and net_c._prog() != "run" and not corre
+        lab_ = "Probar de nuevo" if r else "Probar la red"
+        bw_, bh_ = F_HERO_B.measure(lab_) + px(56), px(46)
+        ow_ = F_DESCB.measure("Opciones") + px(36)
+        mipc_btn(px(2), yy, bw_, bh_, lab_, STEAM_VERDE, on=puede, font=F_HERO_B)
+        ox_ = px(2) + bw_ + px(10)
+        mipc_btn(ox_, yy, ow_, bh_, "Opciones", STEAM_GRIS, on=puede)
+        if puede:
+            hits.append(((px(2), yy, px(2) + bw_, yy + bh_), "pcb", (lab_, lambda: card_go(BTN_NET), lab_, STEAM_VERDE, True)))
+            hits.append(((ox_, yy, ox_ + ow_, yy + bh_), "pcb", ("Opciones", lambda: net_c._more_fn(net_c._more),
+                                                                "Opciones", STEAM_GRIS, False)))
+            net_c._opt_box = (DECK["x0"] + ox_, yy, DECK["x0"] + ox_ + ow_, yy + bh_)     # de acá sale el menú
+        yy += bh_
+        t_ = (r or {}).get("t")
+        if t_ and not corre:
+            yy += px(12)
+            f_ = datetime.datetime.fromtimestamp(t_)
+            hoy_ = datetime.date.today()
+            cu_ = "hoy" if f_.date() == hoy_ else ("ayer" if (hoy_ - f_.date()).days == 1 else "el " + f_.strftime("%d/%m"))
+            i_ = deck.create_text(px(2), yy, anchor="nw", font=F_ROW, fill=UI_MUT, tags=("dyn",),
+                                  text="Última prueba: %s a las %s" % (cu_, f_.strftime("%H:%M")))
+            yy = deck.bbox(i_)[3]
+        yl_ = yy
+        yy = (yl_ + px(26)) if ang_ else y + px(6)
+        if r and not corre and idle.get("med") is not None:
+            deck.create_text(xr_, yy, anchor="nw", text="Si alguien usa internet mientras jugás", font=F_TITLE, fill=CARD_FG,
+                             tags=("dyn",))
+            yy += F_TITLE.metrics("linespace") + px(12)
+            mb_ = r.get("mbps") or {}
+            bs_ = [("Sin nadie usando internet", idle["med"], 0.0)]
+            for ph_, x_, no_ in ((dn, "down", "Descargando"), (up, "up", "Subiendo")):
+                bs_.append((no_ + (" a %.0f Mbps" % mb_[x_] if mb_.get(x_) else ""), ph_.get("med"),
+                            (ph_["med"] - idle["med"]) if ph_.get("med") is not None else None))
+            tope = max([30.0] + [b_[1] * 1.1 for b_ in bs_ if b_[1]])
+            lw_ = max(F_ROW.measure(b_[0]) for b_ in bs_) + px(14)
+            vw_ = F_ROWB.measure("9999 ms") + px(6)
+            for no_, v_, su_ in bs_:
+                h_, bg_ = px(34), px(14)
+                deck.create_text(xr_, yy + h_ // 2, anchor="w", text=no_, font=F_ROW, fill=UI_MUT, tags=("dyn",))
+                an_ = max(px(40), wr_ - lw_ - vw_)
+                deck.create_image(xr_ + lw_, yy + (h_ - bg_) // 2, anchor="nw", tags=("dyn",),
+                                  image=bar_img(an_, bg_, PILL_LINE if DK else "#dfe4ec"))
+                if v_ is not None:
+                    c_ = RED_COL["ok" if su_ <= 30 else ("warn" if su_ <= 60 else "bad")]
+                    deck.create_image(xr_ + lw_, yy + (h_ - bg_) // 2, anchor="nw", tags=("dyn",),
+                                      image=bar_img(max(bg_, int(an_ * min(1.0, v_ / tope))), bg_, c_))
+                deck.create_text(xr_ + wr_, yy + h_ // 2, anchor="e", text="%.0f ms" % v_ if v_ is not None else "—",
+                                 font=F_ROWB, fill=CARD_FG, tags=("dyn",))
+                yy += h_
+            yy += px(12)
+            perd = max(net_loss_real(x_) for x_ in (idle, dn, up))
+            rs_ = [("Pings perdidos", "%.0f %%" % perd if perd else "Ninguno"),
+                   ("Cuánto varía el ping", "%.0f ms" % (idle.get("jit") or 0))]
+            if r.get("dns"):
+                rs_.append(("DNS", r["dns"]))
+            yy = tabla(xr_, wr_, yy, rs_)
+        REDP["x0"] = 0                                    # al terminar de dibujar, todo se corre junto a su lugar
+        red_puntos(None)
+        REDP["x0"] = DECK["x0"]
+        if corre and REDP["anim"] is None and anim_on():
+            REDP["anim"] = root.after(60, red_anim)
+        return max(yy, yl_) + px(16)
+
+    root._red = REDP
     root._mipc = MPC                                  # para las pruebas automáticas
     root._nav = lambda p_: nav_go(p_, anim=False)
     root._nav_anim = lambda p_: nav_go(p_)
@@ -18698,7 +19220,7 @@ def build_ui():
             return y
 
         def cards_draw(vis_c, y):
-            if vis_c and pg not in ("inicio", "juegos", "pc"):
+            if vis_c and pg not in ("inicio", "juegos", "pc", "red"):
                 deck.create_text(px(2), y, anchor="nw", text="ACCIONES", font=F_SEC, fill=UI_MUT, tags=("dyn",))
                 y += F_SEC.metrics("linespace") + px(8)
             n_ = len(vis_c)
@@ -18901,7 +19423,7 @@ def build_ui():
             y = hero_draw(hero_[0] if hero_ else None, y)
             y = tiles_draw(y) + px(4)
             y = cards_draw([c_ for c_ in vis_c if c_._base_text != BTN_GAME], y)
-        elif pg == "pc":
+        elif pg in ("pc", "red"):
             # 1.70.0: la PC por dentro. Las tarjetas de acción no se ven (sus botones están en la pantalla), salvo la
             # que está trabajando: muestra su progreso y la cruz para cancelar
             corre_ = [c_ for c_ in vis_c if c_._prog()]
@@ -18916,7 +19438,7 @@ def build_ui():
                             deck.itemconfigure(i_, state="hidden")
             y = tiles_draw(y)
             y = cards_draw(corre_, y)
-            y = mipc_draw(y, W, hits)
+            y = mipc_draw(y, W, hits) if pg == "pc" else red_draw(y, W, hits)
         else:
             y = tiles_draw(y)
             y = cards_draw(vis_c, y)
@@ -20276,6 +20798,10 @@ def build_ui():
                     P(pct=62, title="Probando la red — ping a %s" % name.split(" (")[0])
                     _ip, vals = tcp_rtt(host, port, cancel=ev)
                     region.append((name, vals))
+                    st_ = _net_stats(vals) if vals else None
+                    sv_ = region_finding(name, vals)[0]
+                    r["region"] = dict(st_ or {}, niv="bad" if not st_ or st_.get("med") is None else (
+                        "warn" if sv_ == WARN else "ok"))
                 P(pct=70, title="Probando la red — servidores DNS")
                 cur = dns_system_servers()
                 gw = r.get("gw")
@@ -20286,6 +20812,10 @@ def build_ui():
                     servers.append(("Tu router", gw))
                 rank = dns_bench(servers, ev, lambda d, n: P(pct=70 + 30.0 * d / max(n, 1)))
                 text = net_full_report(r, region, rank, cur[0] if cur else None, gw)
+                if rank:
+                    sev_ = dns_verdict(rank, cur[0] if cur else None, gw)[0]
+                    r["dns"] = "El tuyo está entre los más rápidos" if sev_ == OK else "%s es más rápido" % rank[0]["name"]
+                q.put(("red_fin", r))
                 S["report_kind"] = "red_test"
                 q.put(("report", text, net_save(text, "informe_red_prueba")))
             finally:
@@ -23238,6 +23768,9 @@ def build_ui():
                     pcm_ram_done(m[1])
                 elif kind == "fly_ram":
                     fly_ram_done(m[1])
+                elif kind == "red_fin":
+                    S["net_task"] = False
+                    red_guardar(m[1])
                 elif kind == "mipc_info":
                     mipc_info_done(m[1])
                 elif kind == "mipc_ram":
@@ -24780,7 +25313,10 @@ def build_ui():
         ensure_poll()
 
     def link_done(info):
+        cambio_ = info != LINK.get("info")
         LINK.update(info=info, t=time.time(), busy=False)
+        if cambio_ and NAV["page"] == "red":
+            root.after(500 if NAV["anim"] else 1, lambda: NAV["page"] == "red" and deck_render())
         net_row_update()
 
     def link_look():
@@ -24922,6 +25458,10 @@ def build_ui():
             tray_notify(NET["note"])
         else:
             NET["last"] = r
+            viejo_ = ST.get("red_ult") or {}
+            if viejo_.get("region") and time.time() - (viejo_.get("t") or 0) < 3600:   # la del panel no mide San Pablo
+                r["region"], r["dns"] = viejo_.get("region"), viejo_.get("dns")
+            red_guardar(r)
             tiles_refresh(True)                      # el cuadro "Red" de la ventana muestra lo mismo que el panel
             txt_, tip_ = net_summary(r)
             say("Test de red: " + txt_ + ((" " + tip_) if tip_ else ""))

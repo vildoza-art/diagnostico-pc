@@ -12,10 +12,10 @@ CAP = sys.argv[1] if len(sys.argv) > 1 else None
 def card(txt): return next(c for c in root._deck_cards if c._base_text == txt)
 def a():
     root.geometry("1280x800+0+0"); root.update()
-    for p_ in ("inicio", "pc", "red"):
+    for p_ in ("inicio", "pc"):
         root._nav(p_); root.update()
         if p_ == "pc":                                    # 1.70.0: en Mi PC es un botón de la pantalla
-            assert d.BTN_PANEL in {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}
+            assert d.BTN_PANEL in {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pct"}
             continue
         c_ = card(d.BTN_PANEL); assert c_._box[2] > c_._box[0], p_
     card(d.BTN_PANEL).invoke(); root.after(600, b)

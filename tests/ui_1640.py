@@ -29,16 +29,19 @@ def c():
     assert R["page_after_click"] == "pc"
     # 1.70.0: Mi PC es el gabinete; sus acciones son botones de la pantalla (las tarjetas no se ven)
     assert not any(shown(card(t_)) for t_ in (d.BTN_PCM, d.BTN_RAM, d.BTN_REFRESH))
-    assert {"PC Manager", "Refrescar PC"} <= {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}
+    assert {"PC Manager", "Refrescar PC"} <= {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pct"}
     assert not shown(card(d.BTN_GAME))
     # las tarjetas escondidas no se ven en el lienzo
     dk = deck()
     g = card(d.BTN_GAME)
     assert all(dk.itemcget(i, "state") == "hidden" for i in dk.find_withtag(g._tag))
-    for p_, want in (("red", d.BTN_NET), ("chequeo", d.BTN_CHECK), ("informes", d.BTN_HTML), ("juegos", d.BTN_GAME)):
+    for p_, want in (("chequeo", d.BTN_CHECK), ("informes", d.BTN_HTML), ("juegos", d.BTN_GAME)):
         root._nav(p_); root.update()
         assert shown(card(want)), p_
-        assert sum(shown(c_) for c_ in root._deck_cards) == (2 if p_ == "red" else 1), p_   # Red: + "Ver la PC en el celular"
+        assert sum(shown(c_) for c_ in root._deck_cards) == 1, p_
+    root._nav("red"); root.update()                         # 1.71.0: Red es el paisaje; sin tarjetas, con su botón
+    assert not any(shown(c_) for c_ in root._deck_cards) and "Probar la red" in {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}
+    root._nav("juegos"); root.update()
     # fundido del brillo al pasar el mouse
     c_ = card(d.BTN_GAME); x0, y0, x1, y1 = c_._box
     dk.event_generate("<Motion>", x=x0 + 40, y=y0 - int(dk.canvasy(0)) + 20); root.update()
