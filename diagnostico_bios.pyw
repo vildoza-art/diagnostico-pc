@@ -17,6 +17,11 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.70.0 Mi PC nueva: la PC por dentro. Se ve el gabinete con el procesador, la memoria, la placa de video y los
+         discos; al tocar una pieza se ilumina y a la derecha aparecen sus datos y qué hacer con ella (liberar o probar
+         la memoria, limpiar o abrir un disco, medir un juego...). Las piezas avisan en amarillo o rojo si la memoria
+         está alta o un disco casi lleno, y muestran temperatura y uso mientras hay sensores andando.
+         Juegos: en ventana grande entran más tarjetas por fila en vez de estirarse.
   1.69.4 Juegos rediseñado como la biblioteca de Steam (propuesta B): una tarjeta por juego con su imagen arriba
          (la que Steam ya guarda en la PC, sin descargar nada; si no hay, el ícono del juego agrandado), FPS
          promedio grandes, 1 % bajo con si mejoró o empeoró y una barrita, el resultado y "Ver informe". Los
@@ -618,7 +623,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.69.4"
+VERSION = "1.70.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10787,6 +10792,235 @@ def pcm_group(procs, own_pid=None, now=None):
     return sorted(g.values(), key=lambda e: -e["ws_mb"])
 
 
+def procesos_ram():
+    """1.70.0: memoria de cada proceso con llamadas directas a Windows (milisegundos, sin PowerShell), con el mismo
+    formato que usa pcm_group. [] si no se puede."""
+    if not IS_WINDOWS:
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class PE32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    class PMC(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (n_, ctypes.c_size_t) for n_ in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                             "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                             "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PE32)]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+    if snap in (None, 0, ctypes.c_void_p(-1).value):
+        return []
+    out = []
+    try:
+        pe = PE32()
+        pe.dwSize = ctypes.sizeof(pe)
+        ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+        while ok:
+            h = k32.OpenProcess(0x1000, False, pe.th32ProcessID) if pe.th32ProcessID else None
+            if h:
+                try:
+                    m = PMC()
+                    m.cb = ctypes.sizeof(m)
+                    if k32.K32GetProcessMemoryInfo(h, ctypes.byref(m), m.cb):
+                        out.append({"N": re.sub(r"(?i)\.exe$", "", pe.szExeFile), "I": pe.th32ProcessID,
+                                    "W": m.WorkingSetSize, "P": 0, "S": None})
+                finally:
+                    k32.CloseHandle(h)
+            ok = k32.Process32NextW(snap, ctypes.byref(pe))
+    finally:
+        k32.CloseHandle(snap)
+    return out
+
+
+def discos_fijos():
+    """Letra, total y libre (GB) de cada disco fijo. Puede tardar si un disco mecánico está dormido: va en un hilo."""
+    out = []
+    if not IS_WINDOWS:
+        return out
+    import ctypes
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    for i in range(26):
+        r_ = "%s:\\" % chr(65 + i)
+        if mask & (1 << i) and ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(r_)) == 3:
+            try:
+                u = shutil.disk_usage(r_)
+                out.append({"letter": r_[:2], "total_gb": u.total / 2 ** 30, "free_gb": u.free / 2 ** 30})
+            except OSError:
+                pass
+    sis = (os.environ.get("SystemDrive") or "C:")[:2].upper()
+    return sorted(out, key=lambda d_: (d_["letter"].upper() != sis, d_["letter"]))
+
+
+# 1.70.0: el gabinete de la pantalla Mi PC. Medidas del dibujo (GAB_W x GAB_H) y dónde está cada pieza.
+GAB_W, GAB_H = 522, 564
+GAB_PIEZAS = {"cpu": (148, 144, 248, 244), "ram": (272, 114, 349, 272), "d0": (126, 264, 244, 290),
+              "gpu": (46, 308, 418, 406), "d1": (276, 462, 372, 512)}
+
+
+def gabinete_rgba(w, sel=None, marcas=None, piezas=("cpu", "ram", "d0", "gpu", "d1"), modulos=2):
+    """Dibuja el gabinete por dentro, w píxeles de ancho. sel: la pieza elegida (borde y luz verde); marcas: {pieza:
+    color} para avisar (disco lleno, memoria alta). Se dibuja al doble y se achica (bordes suaves). (w, h, RGBA) o None
+    sin Pillow."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter
+    except Exception:
+        return None
+    import math
+    k = 2.0 * w / GAB_W
+    W_, H_ = int(round(GAB_W * k)), int(round(GAB_H * k))
+    im = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+    marcas = marcas or {}
+    P = lambda *v: tuple(int(round(a * k)) for a in v)
+
+    def rgb(h, a=255):
+        return (int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16), a)
+
+    def caja(b, r, fill, line=None, lw=1.0):
+        ImageDraw.Draw(im).rounded_rectangle(P(*b), radius=int(r * k), fill=rgb(fill) if fill else None,
+                                             outline=rgb(line) if line else None,
+                                             width=max(1, int(round(lw * k))) if line else 0)
+
+    def degrade(b, r, c0, c1):
+        x0, y0, x1, y1 = P(*b)
+        g = Image.linear_gradient("L").resize((x1 - x0, y1 - y0))
+        cap = Image.composite(Image.new("RGBA", g.size, rgb(c1)), Image.new("RGBA", g.size, rgb(c0)), g)
+        mk = Image.new("L", g.size, 0)
+        ImageDraw.Draw(mk).rounded_rectangle((0, 0, g.size[0] - 1, g.size[1] - 1), radius=int(r * k), fill=255)
+        im.paste(cap, (x0, y0), mk)
+
+    def luz(b, color, a=150):
+        """Resplandor alrededor de una pieza (solo el recorte necesario: rápido)."""
+        m_ = 22
+        x0, y0, x1, y1 = P(b[0] - m_, b[1] - m_, b[2] + m_, b[3] + m_)
+        c_ = Image.new("L", (max(1, (x1 - x0) // 4), max(1, (y1 - y0) // 4)), 0)
+        q_ = m_ * k / 4
+        ImageDraw.Draw(c_).rounded_rectangle((q_, q_, c_.size[0] - q_, c_.size[1] - q_), radius=int(4 * k / 4), fill=a)
+        c_ = c_.filter(ImageFilter.GaussianBlur(7 * k / 4)).resize((x1 - x0, y1 - y0), Image.BILINEAR)
+        capa = Image.new("RGBA", c_.size, rgb(color))
+        capa.putalpha(c_)
+        im.alpha_composite(capa, (max(0, x0), max(0, y0)), (max(0, -x0), max(0, -y0)))
+
+    def linea(p, normal):
+        """Color y grosor del borde de una pieza según esté elegida, en aviso o normal."""
+        if p == sel:
+            return "#8fe05a", 2.4
+        if marcas.get(p):
+            return marcas[p], 2.0
+        return normal, 1.0
+
+    # sombra, patas y gabinete
+    sm = Image.new("L", (W_ // 4, H_ // 4), 0)
+    ImageDraw.Draw(sm).ellipse(tuple(v / 4 for v in P(20, 544, 502, 562)), fill=120)
+    sm = sm.filter(ImageFilter.GaussianBlur(5 * k / 4)).resize((W_, H_), Image.BILINEAR)
+    neg = Image.new("RGBA", (W_, H_), (0, 0, 0, 255))
+    neg.putalpha(sm)
+    im.alpha_composite(neg)
+    caja((36, 542, 106, 557), 3, "#56636f")
+    caja((416, 542, 486, 557), 3, "#56636f")
+    degrade((6, 4, 516, 548), 16, "#e6ecf1", "#93a1af")
+    degrade((22, 20, 500, 532), 8, "#18283a", "#0b121b")
+    # radiador con tres coolers arriba, placa madre
+    caja((46, 32, 396, 54), 4, "#2b3a4b")
+    for i in range(3):
+        x = 52 + i * 114
+        caja((x, 57, x + 108, 77), 4, "#101924", "#4f93bd", 1.2)
+        for j in range(8):
+            caja((x + 9 + j * 12, 61, x + 14 + j * 12, 73), 1, "#33475d")
+    caja((58, 92, 366, 414), 6, "#1a2836", "#2f4459")
+    for y in (108, 126, 330):
+        caja((68, y, 92, y + 12), 2, "#33475d")
+    # caños del agua
+    d = ImageDraw.Draw(im)
+    for pts in (((188, 160), (176, 122), (142, 112), (126, 78)), ((210, 160), (212, 122), (236, 112), (240, 78))):
+        for n in range(41):
+            t = n / 40.0
+            c = [(1 - t) ** 3 * pts[0][a] + 3 * (1 - t) ** 2 * t * pts[1][a] + 3 * (1 - t) * t * t * pts[2][a] +
+                 t ** 3 * pts[3][a] for a in (0, 1)]
+            x, y = c[0] * k, c[1] * k
+            r = 6 * k
+            d.ellipse((x - r, y - r, x + r, y + r), fill=rgb("#070b10"))
+    # procesador (bomba del water)
+    if sel == "cpu":
+        luz(GAB_PIEZAS["cpu"], "#8fe05a")
+    c_, g_ = linea("cpu", "#46607b")
+    caja(GAB_PIEZAS["cpu"], 8, "#26374a", c_, g_)
+    caja((160, 156, 236, 232), 38, "#0c131c", "#66c0f4", 4)
+    caja((174, 170, 222, 218), 24, "#1b2a3b")
+    caja((190, 186, 206, 202), 3, "#66c0f4")
+    # memorias
+    puestas = {1: (1,), 2: (1, 3), 3: (0, 1, 3)}.get(modulos, (0, 1, 2, 3))
+    for i, x in enumerate((276, 295, 314, 333)):
+        b = (x, 118, x + 12, 268)
+        if i in puestas:
+            if sel == "ram":
+                luz(b, "#8fe05a")
+            c_, g_ = linea("ram", "#c3ced8")
+            caja(b, 2, "#eef4f8", c_, g_)
+        else:
+            caja(b, 2, "#121c27", "#2c3e51")
+    # placa de video
+    if sel == "gpu":
+        luz(GAB_PIEZAS["gpu"], "#8fe05a")
+    if "d0" in piezas:
+        if sel == "d0":
+            luz(GAB_PIEZAS["d0"], "#8fe05a")
+        c_, g_ = linea("d0", "#4b647d")
+        caja(GAB_PIEZAS["d0"], 3, "#2f4255", c_, g_)
+        for j in range(4):
+            caja((140 + j * 24, 270, 156 + j * 24, 284), 1.5, "#101924")
+    degrade(GAB_PIEZAS["gpu"], 10, "#4a5a6d", "#1f2a37")
+    c_, g_ = linea("gpu", "#61768d")
+    caja(GAB_PIEZAS["gpu"], 10, None, c_, g_)
+    caja((56, 396, 408, 400), 2, "#4f93bd")
+    d = ImageDraw.Draw(im)
+    for cx in (108, 232, 356):
+        cy, r = 352, 37
+        caja((cx - r, cy - r, cx + r, cy + r), r, "#0c131c", "#4f93bd", 2.4)
+        for i in range(9):
+            a = math.radians(i * 40)
+            pts = []
+            for rr, da in ((.26, 0), (.6, .10), (.88, .34), (.90, .74), (.6, .56), (.26, .5)):
+                pts.append(((cx + r * rr * math.cos(a + da)) * k, (cy + r * rr * math.sin(a + da)) * k))
+            d.polygon(pts, fill=rgb("#2b3c50"))
+        caja((cx - 9, cy - 9, cx + 9, cy + 9), 9, "#1a2634", "#3b4f66")
+    # parte de abajo: fuente y segundo disco; coolers del frente
+    caja((22, 438, 500, 532), 6, "#223040")
+    caja((46, 456, 196, 518), 5, "#141d28", "#33475d")
+    for j in range(9):
+        caja((60 + j * 14, 468, 66 + j * 14, 506), 2, "#24313f")
+    if "d1" in piezas:
+        if sel == "d1":
+            luz(GAB_PIEZAS["d1"], "#8fe05a")
+        c_, g_ = linea("d1", "#4b647d")
+        caja(GAB_PIEZAS["d1"], 4, "#2f4255", c_, g_)
+        caja((286, 472, 334, 480), 2, "#5b7690")
+        caja((286, 486, 316, 491), 2, "#46607b")
+    for y in (116, 220, 324):
+        caja((468, y, 488, y + 92), 4, "#101924", "#4f93bd", 1.2)
+    # reflejo del vidrio
+    vid = Image.new("L", (W_ // 2, H_ // 2), 0)
+    ImageDraw.Draw(vid).polygon([(v * k / 2) for v in (22, 20, 322, 20, 22, 410)], fill=16)
+    vid = vid.resize((W_, H_), Image.BILINEAR)
+    bl = Image.new("RGBA", (W_, H_), (255, 255, 255, 255))
+    bl.putalpha(vid)
+    im.alpha_composite(bl)
+    h = int(round(GAB_H * w / GAB_W))
+    im = im.resize((w, h), Image.LANCZOS)
+    return w, h, im.tobytes()
+
+
 def _ago(sec):
     sec = max(0, int(sec))
     d, rem = divmod(sec, 86400)
@@ -16643,6 +16877,7 @@ def build_ui():
     from tkinter import font as tkfont
     F_TITLE = tkfont.Font(root=root, family=base_font, size=11, weight="bold")
     F_HERO = tkfont.Font(root=root, family=base_font, size=22, weight="bold")     # 1.69.2: la tarjeta principal de Inicio
+    F_GIGA = tkfont.Font(root=root, family=base_font, size=34, weight="bold")     # 1.70.0: número de la pieza elegida
     F_HERO_D = tkfont.Font(root=root, family=base_font, size=10)
     F_HERO_B = tkfont.Font(root=root, family=base_font, size=12, weight="bold")
     F_BARRA = tkfont.Font(root=root, family=base_font, size=15, weight="bold")      # 1.69.4: barra de Juegos
@@ -17138,6 +17373,12 @@ def build_ui():
                 DECK["hover"], DECK["zone"] = None, None
                 deck.configure(cursor="")
             s._paint(DECK["zone"] if DECK["hover"] is s else None)
+            if "state" in kw and NAV["page"] == "pc" and not DECK.get("mipc_job"):   # sus botones están dibujados
+                def _re():
+                    DECK["mipc_job"] = None
+                    if NAV["page"] == "pc":
+                        deck_render()
+                DECK["mipc_job"] = root.after_idle(_re)
         config = configure
 
         def cget(s, key):
@@ -17173,7 +17414,7 @@ def build_ui():
     def deck_motion2(e):
         """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
-        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav") else None)
+        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp") else None)
         if key == HEAD["hover"]:
             return kind is not None
         was_foot = isinstance(HEAD["hover"], tuple) and HEAD["hover"][0] == "foot"
@@ -17203,6 +17444,13 @@ def build_ui():
         for (x0, y0, x1, y1), kind, data in DECK.get("hits", ()):
             if kind == "chip" and data[0] == key:
                 draw_chip(x0, y0, data, hover=True, tag="hov")
+                return
+            if kind == "pcb" and key == ("pcb", data[0]):
+                mipc_btn(x0, y0, x1 - x0, y1 - y0, data[2], (mix_color(data[3][0], "#ffffff", 0.14),
+                         mix_color(data[3][1], "#ffffff", 0.10)), tag="hov", font=F_HERO_B if data[4] else F_DESCB)
+                return
+            if kind == "pcp" and key == ("pcp", data[0]):
+                mipc_cartel(data[1], tag="hov", sobre=True)
                 return
             if kind == "tile" and key == ("tile", data[0]):
                 im_, m_ = tile_hover_img(x1 - x0, y1 - y0, data[2])
@@ -17281,6 +17529,12 @@ def build_ui():
             return
         if kind == "tile":
             data[3]()
+            return
+        if kind == "pcb":
+            data[1]()
+            return
+        if kind == "pcp":
+            mipc_sel(data[0])
             return
         if kind in ("foot", "nav"):
             data[1]()
@@ -17737,7 +17991,7 @@ def build_ui():
                  ("informes", "Informes", "report-analytics"))
     NAV_CARDS = {"inicio": (BTN_GAME, BTN_PANEL), "juegos": (BTN_GAME,),
                  "pc": (BTN_PCM, BTN_REFRESH, BTN_RAM, BTN_PANEL), "red": (BTN_NET, BTN_PANEL), "chequeo": (BTN_CHECK,), "informes": (BTN_HTML,)}
-    NAV_TILES = {"inicio": (0, 1, 2), "juegos": (), "pc": (0, 1), "red": (2,)}    # cuadros de estado de cada una
+    NAV_TILES = {"inicio": (0, 1, 2), "juegos": (), "pc": (), "red": (2,)}    # cuadros de estado de cada una
     F_NAV = tkfont.Font(root=root, family=base_font, size=10, weight="bold")
     F_LOGO = tkfont.Font(root=root, family=base_font, size=13, weight="bold")
 
@@ -17979,6 +18233,337 @@ def build_ui():
         except tk.TclError:
             pass
 
+    # ---- 1.70.0: Mi PC, la PC por dentro (se toca una pieza y a la derecha se ven sus datos y qué hacer con ella)
+    MPC = {"sel": "ram", "info": None, "t": 0.0, "busy": False, "ram_busy": False, "ram_msg": None, "hw": None,
+           "vivo": None, "labs": {}}
+
+    def mipc_info_async():
+        """Discos, programas que más memoria usan y datos de las piezas, en un hilo y como mucho cada 10 s (solo
+        cuando esta pantalla se dibuja: no queda nada corriendo)."""
+        if MPC["busy"] or time.time() - MPC["t"] < 10:
+            return
+        MPC["busy"] = True
+        si_ = S.get("sysinfo")
+
+        def work():
+            d_ = {}
+            for k_, f_ in (("discos", discos_fijos), ("hw", lambda: hw_details(si_)),
+                           ("procs", lambda: pcm_group(procesos_ram(), os.getpid())[:4]),
+                           ("up", lambda: pcm_collect_quick().get("up"))):
+                try:
+                    d_[k_] = f_()
+                except Exception:
+                    log_event("WARN", "Mi PC: no se pudo leer " + k_, sys.exc_info())
+            q.put(("mipc_info", d_))
+        threading.Thread(target=work, name="mipc_info", daemon=True).start()
+        ensure_poll()
+
+    def mipc_info_done(d_):
+        MPC["busy"], MPC["t"], MPC["info"] = False, time.time(), d_
+        if NAV["page"] == "pc":
+            if NAV["anim"]:                           # la pantalla todavía está entrando: se espera a que termine
+                root.after(500, lambda: NAV["page"] == "pc" and deck_render())
+            else:
+                deck_render()
+
+    def mipc_sel(k_):
+        MPC["sel"] = k_
+        HEAD["hover"] = None
+        deck_render()
+
+    def mipc_ram_free():
+        if MPC["ram_busy"] or FLY.get("ram_busy") or PCM.get("ram_busy"):
+            return
+        if S["pm"] is not None:
+            MPC["ram_msg"] = "Ahora no: estás midiendo un juego y podría causar tirones."
+            deck_render()
+            return
+        MPC["ram_busy"], MPC["ram_msg"] = True, None
+
+        def work():
+            try:
+                q.put(("mipc_ram", ram_trim()))
+            except Exception as e:
+                log_event("ERROR", "Liberar RAM (Mi PC) falló", sys.exc_info())
+                q.put(("mipc_ram", {"error": str(e)[:120]}))
+        threading.Thread(target=work, name="liberar_ram", daemon=True).start()
+        ensure_poll()
+        deck_render()
+
+    def mipc_ram_done(r):
+        MPC["ram_busy"] = False
+        if not r.get("error") and r.get("before") is not None and r.get("after") is not None:
+            fr_ = max(0.0, r["before"] - r["after"])
+            MPC["ram_msg"] = ("Liberados %.1f GB. Los programas que la necesiten la recuperan de a poco." % (fr_ / 1024)
+                              if fr_ >= 100 else "La memoria ya estaba liviana: no había mucho para liberar.")
+        else:
+            MPC["ram_msg"] = "No se pudo liberar la memoria (detalle en error_log.txt)."
+        MPC["t"] = 0.0                                # vuelve a leer qué programas usan más
+        if NAV["page"] == "pc":
+            deck_render()
+
+    def mipc_abrir_disco(letra):
+        try:
+            os.startfile(letra + "\\")
+        except Exception:
+            log_event("WARN", "No se pudo abrir el disco", sys.exc_info(), context=letra)
+            say("No se pudo abrir el disco %s" % letra)
+
+    def mipc_limpiar():
+        open_pcm()
+        PCM["nb"].select(1)
+
+    def mipc_vivo_txt(k_):
+        """Temperatura y uso en vivo de una pieza (solo mientras hay sensores andando), o None."""
+        v_ = MPC["vivo"]
+        if not v_ or time.time() - v_[0] > 10:
+            return None
+        t_, l_ = (v_[1][0], v_[1][2]) if k_ == "cpu" else (v_[1][3], v_[1][5])
+        p_ = ["%.0f °C" % t_] if t_ is not None else []
+        p_ += ["%.0f %%" % l_] if l_ is not None else []
+        return " · ".join(p_) or None
+
+    def mipc_tick(vals):
+        """Llega una lectura de los sensores: solo cambia el renglón chico de los carteles (no se redibuja nada)."""
+        MPC["vivo"] = (time.time(), vals)
+        if NAV["page"] != "pc":
+            return
+        for k_, ti_ in (("cpu", vals[0]), ("gpu", vals[3])):
+            it_ = MPC["labs"].get(k_)
+            tx_ = mipc_vivo_txt(k_)
+            if it_ and tx_:
+                try:
+                    deck.itemconfigure(it_, text=tx_, fill=LVL_COL_MAIN["bad"] if (ti_ or 0) >= 95 else (
+                        LVL_COL_MAIN["warn"] if (ti_ or 0) >= 85 else CARD_MUT))
+                except tk.TclError:
+                    pass
+
+    def mipc_btn(x, y, w_, h_, txt, cols, tag="dyn", on=True, font=None):
+        c0, c1 = cols if on else (("#2c333e", "#282f39") if DK else ("#c9ced6", "#c0c6cf"))
+        deck.create_image(x, y, anchor="nw", tags=(tag,), image=deck_img(
+            ("cta", w_, h_, (c0, c1), 0), lambda: photo_rgba(*card_rgba(w_, h_, px(3), 0, c0, c1, c1, bw=0.0))))
+        deck.create_text(x + w_ // 2, y + h_ // 2, text=txt, font=font or F_DESCB, tags=(tag,),
+                         fill="#ffffff" if on else CARD_MUT)
+
+    def mipc_cartel(d_, tag="dyn", sobre=False):
+        """Cartelito de una pieza: nombre y un dato. d_: (x, y, w, h, título, renglón, elegida, clave)."""
+        x, y, w_, h_, t1_, t2_, el_, k_ = d_
+        li_ = "#8fe05a" if el_ else ("#66c0f4" if sobre else "#2a3f5a")
+        fo_ = "#1c2c1a" if el_ else ("#1b2b3c" if sobre else "#10161d")
+        deck.create_image(x, y, anchor="nw", tags=(tag,), image=deck_img(
+            ("cartel", w_, h_, fo_, li_), lambda: photo_rgba(*card_rgba(w_, h_, px(6), 0, fo_, fo_, li_,
+                                                                       bw=max(1.0, px(1.0))))))
+        deck.create_text(x + px(10), y + (px(6) if t2_ else h_ // 2), anchor="nw" if t2_ else "w", text=t1_,
+                         font=F_DESCB, fill="#ffffff", tags=(tag,))
+        if t2_:
+            i_ = deck.create_text(x + px(10), y + px(6) + F_DESCB.metrics("linespace"), anchor="nw", text=t2_,
+                                  font=F_DESC, fill="#8f98a0", tags=(tag,))
+            if tag == "dyn":
+                MPC["labs"][k_] = i_
+
+    def mipc_draw(y, W, hits):
+        """La pantalla Mi PC: el gabinete a la izquierda, la pieza elegida a la derecha y las herramientas abajo."""
+        mipc_info_async()
+        MPC["labs"] = {}
+        inf = MPC["info"] or {}
+        hw = inf.get("hw") or {}
+        discos = inf.get("discos") or []
+        rn_ = None
+        r_ = (HEAD.get("tiles") or {}).get("ram")
+        if r_:
+            rn_ = (r_[2], r_[1], r_[3] if r_[4] != "Bien" else None)
+        niv = {}
+        for i_, dd_ in enumerate(discos[:2]):
+            lv_ = disk_level(dd_["free_gb"], dd_["total_gb"])
+            if lv_ != "ok":
+                niv["d%d" % i_] = LVL_COL_MAIN[lv_]
+        if rn_ and rn_[2]:
+            niv["ram"] = rn_[2]
+        piezas = ["cpu", "ram", "gpu"] + ["d%d" % i_ for i_ in range(max(1, min(2, len(discos))))]
+        sel = MPC["sel"] if MPC["sel"] in piezas else "ram"
+        ang_ = W < px(720)                            # angosta: el detalle va debajo
+        alto_ = max(px(420), root.winfo_height() - y - px(96))
+        cw_ = min(W - px(8), px(400)) if ang_ else min(int(W * 0.55), int(alto_ * GAB_W / GAB_H), px(720))
+        cw_ = max(px(330), cw_ // px(20) * px(20))    # de a 20: al estirar la ventana no se dibuja a cada píxel
+        mod_ = 2
+        for a_, b_ in (hw.get("ram") or (None, ()))[1]:
+            if a_ == "Módulos" and b_[:1].isdigit():
+                mod_ = int(b_[0])
+        clave = ("gabinete", cw_, sel, tuple(sorted(niv.items())), tuple(piezas), mod_)
+
+        def mk_():
+            res_ = gabinete_rgba(cw_, sel, niv, piezas, mod_)
+            if res_ is None:                          # sin Pillow: un recuadro liso; los carteles funcionan igual
+                res_ = card_rgba(cw_, int(cw_ * GAB_H / GAB_W), px(14), 0, "#18283a", "#0b121b", "#93a1af", bw=px(6))
+            return photo_rgba(*res_)
+        ch_ = int(round(GAB_H * cw_ / GAB_W))
+        k_ = cw_ / float(GAB_W)
+        cx_ = 0 if not ang_ else (W - cw_) // 2
+        deck.create_image(cx_, y, anchor="nw", image=deck_img(clave, mk_), tags=("dyn",))
+        corto = k_ < 0.8 * UI_SCALE
+        n_cpu = _short_cpu((hw.get("cpu") or ("Procesador", ()))[0])
+        n_gpu = _short_gpu((hw.get("gpu") or ("Placa de video", ()))[0])
+        carteles = [("cpu", "der", 142, 194, n_cpu, mipc_vivo_txt("cpu") or "Procesador"),
+                    ("ram", "izq", 356, 142, "RAM %.0f %%" % (rn_[0] * 100) if rn_ else "RAM",
+                     (rn_[1].split(" de ")[-1].replace(".0 GB", " GB") + " en total") if rn_ else "Memoria"),
+                    ("gpu", "izq", 424, 356, n_gpu, mipc_vivo_txt("gpu") or "Placa de video")]
+        if discos:
+            carteles.append(("d0", "der", 120, 277, "%.0f GB libres" % discos[0]["free_gb"],
+                             "Disco %s, Windows" % discos[0]["letter"]))
+        else:
+            carteles.append(("d0", "der", 120, 277, "Disco C:", "Leyendo…" if MPC["busy"] else "Windows"))
+        if len(discos) > 1:
+            carteles.append(("d1", "izq", 380, 487, "%.0f GB libres" % discos[1]["free_gb"],
+                             "Disco %s" % discos[1]["letter"]))
+        hp_ = []
+        for kk_, lado, ax, ay, t1_, t2_ in carteles:
+            if corto:
+                t2_ = ""
+            w_ = max(F_DESCB.measure(t1_), F_DESC.measure(t2_)) + px(20)
+            h_ = px(12) + F_DESCB.metrics("linespace") + (F_DESC.metrics("linespace") if t2_ else 0)
+            x_ = cx_ + int(ax * k_) - (w_ if lado == "der" else 0)
+            x_ = max(-px(14), min(W - w_, x_))
+            y_ = y + int(ay * k_) - h_ // 2
+            d_ = (x_, y_, w_, h_, t1_, t2_, kk_ == sel, kk_)
+            mipc_cartel(d_)
+            hits.append(((x_, y_, x_ + w_, y_ + h_), "pcp", (kk_, d_)))
+            hp_.append((kk_, d_))
+        for kk_, d_ in hp_:                           # también se puede tocar la pieza dibujada
+            b_ = GAB_PIEZAS[kk_]
+            hits.append(((cx_ + int(b_[0] * k_), y + int(b_[1] * k_), cx_ + int(b_[2] * k_), y + int(b_[3] * k_)),
+                         "pcp", (kk_, d_)))
+        # ---- la pieza elegida
+        if ang_:
+            dx_, dy_, dw_ = px(2), y + ch_ + px(18), W - px(4)
+        else:
+            dx_ = cw_ + px(44)
+            dy_, dw_ = y + px(4), min(W - cw_ - px(44), px(560))
+        yy = dy_
+
+        def tx(t_, f_, col_, dy=0, dx=0, w=None):
+            nonlocal yy
+            i_ = deck.create_text(dx_ + dx, yy, anchor="nw", text=t_, font=f_, fill=col_, width=w or dw_, tags=("dyn",))
+            bb_ = deck.bbox(i_)
+            yy = bb_[3] + dy
+            return i_
+
+        def grande(num, uni, frac, col):
+            nonlocal yy
+            deck.create_text(dx_, yy, anchor="nw", text=num, font=F_GIGA, fill=CARD_FG, tags=("dyn",))
+            deck.create_text(dx_ + F_GIGA.measure(num) + px(10), yy + F_GIGA.metrics("ascent"), anchor="sw", text=uni,
+                             font=F_ROWB, fill=UI_MUT, tags=("dyn",))
+            yy += F_GIGA.metrics("linespace") + px(4)
+            if frac is not None:
+                bh_ = max(4, px(8))
+                deck.create_image(dx_, yy, anchor="nw", image=bar_img(dw_, bh_, PILL_LINE if DK else "#dfe4ec"),
+                                  tags=("dyn",))
+                deck.create_image(dx_, yy, anchor="nw", tags=("dyn",), image=bar_img(
+                    max(bh_, int(dw_ * min(1.0, frac))), bh_, col or ("#66c0f4" if DK else UI_ACCENT)))
+                yy += bh_ + px(8)
+
+        def filas(titulo, rs_):
+            nonlocal yy
+            if not rs_:
+                return
+            yy += px(10)
+            if titulo:
+                tx(titulo, F_ROWB, UI_MUT, px(6))
+            for i_, (a_, b_) in enumerate(rs_):
+                if i_ or titulo:
+                    deck.create_line(dx_, yy, dx_ + dw_, yy, fill=DK_FACE[2], tags=("dyn",))
+                rh_ = px(34)
+                deck.create_text(dx_, yy + rh_ // 2, anchor="w", text=fit_txt(a_, F_ROW, dw_ // 2), font=F_ROW,
+                                 fill=UI_MUT, tags=("dyn",))
+                deck.create_text(dx_ + dw_, yy + rh_ // 2, anchor="e", text=fit_txt(b_, F_ROWB, dw_ // 2 - px(6)),
+                                 font=F_ROWB, fill=CARD_FG, tags=("dyn",))
+                yy += rh_
+
+        def boton(txt, fn, verde=False, on=True, clave_=None):
+            nonlocal yy
+            h_ = px(46) if verde else px(42)
+            c_ = STEAM_VERDE if verde else STEAM_GRIS
+            mipc_btn(dx_, yy, dw_, h_, txt, c_, on=on, font=F_HERO_B if verde else F_DESCB)
+            if on:
+                hits.append(((dx_, yy, dx_ + dw_, yy + h_), "pcb", (clave_ or txt, fn, txt, c_, verde)))
+            yy += h_ + px(10)
+
+        def accion(nombre):
+            """La tarjeta escondida de una acción, para saber si se puede tocar ahora."""
+            return any(c_._base_text == nombre and c_._state == "normal" and not c_._prog() for c_ in cards)
+
+        if sel == "ram":
+            tx("Memoria RAM", F_HERO, CARD_FG, px(2))
+            rr_ = [(a_, b_) for a_, b_ in (hw.get("ram") or (None, ()))[1]]
+            if rr_:
+                tx(" · ".join(b_ for _a, b_ in rr_[:2]), F_ROW, UI_MUT)
+            yy += px(8)
+            if rn_:
+                grande("%.0f %%" % (rn_[0] * 100), "en uso", rn_[0], rn_[2])
+                tx(rn_[1], F_ROW, UI_MUT)
+            yy += px(12)
+            boton("Liberando…" if MPC["ram_busy"] else "Liberar memoria", mipc_ram_free, verde=True,
+                  on=not MPC["ram_busy"])
+            if MPC["ram_msg"]:
+                tx(MPC["ram_msg"], F_ROW, CARD_FG, px(8))
+            boton("Probar si anda bien (30 min)", lambda: card_go(BTN_RAM), on=accion(BTN_RAM))
+            filas("Lo que más usa ahora", [(p_["name"], ("%.1f GB" % (p_["ws_mb"] / 1024)) if p_["ws_mb"] >= 1000
+                                            else "%.0f MB" % p_["ws_mb"]) for p_ in inf.get("procs") or []])
+        elif sel in ("cpu", "gpu"):
+            nom_, rs_ = hw.get(sel) or ("Procesador" if sel == "cpu" else "Placa de video", ())
+            tx(n_cpu if sel == "cpu" else n_gpu, F_HERO, CARD_FG, px(2))
+            tx("Procesador" if sel == "cpu" else "Placa de video", F_ROW, UI_MUT, px(14))
+            v_ = mipc_vivo_txt(sel)
+            if v_:
+                grande(v_.split(" · ")[0], "ahora", None, None)
+                yy += px(6)
+            if sel == "cpu":
+                boton("Revisar errores de hardware", lambda: card_go(BTN_CHECK), verde=True, on=accion(BTN_CHECK))
+            else:
+                boton("Medir un juego", lambda: card_go(BTN_GAME), verde=True, on=accion(BTN_GAME))
+            filas(None, list(rs_) + ([] if v_ else [("Temperatura", "Se ve al medir un juego")]))
+        else:
+            i_ = int(sel[1])
+            if i_ < len(discos):
+                dd_ = discos[i_]
+                us_ = 1.0 - dd_["free_gb"] / dd_["total_gb"] if dd_["total_gb"] else 0.0
+                lv_ = disk_level(dd_["free_gb"], dd_["total_gb"])
+                tx("Disco %s" % dd_["letter"], F_HERO, CARD_FG, px(2))
+                tx("Acá está Windows" if i_ == 0 else "Segundo disco", F_ROW, UI_MUT, px(8))
+                grande("%.0f GB" % dd_["free_gb"], "libres", us_, LVL_COL_MAIN[lv_] if lv_ != "ok" else None)
+                tx("%.0f de %.0f GB ocupados" % (dd_["total_gb"] - dd_["free_gb"], dd_["total_gb"]) + (
+                    "" if lv_ == "ok" else ". %s: conviene hacer lugar." % DISK_WORD[lv_]), F_ROW, UI_MUT, px(14))
+                if i_ == 0:
+                    boton("Limpiar archivos basura", mipc_limpiar, verde=True)
+                    boton("Ver qué hay en el disco", lambda: mipc_abrir_disco(dd_["letter"]))
+                else:
+                    boton("Ver qué hay en el disco", lambda: mipc_abrir_disco(dd_["letter"]), verde=True)
+                filas("Tus otros discos", [("Disco %s" % o_["letter"], "%.0f GB libres de %.0f" % (
+                    o_["free_gb"], o_["total_gb"])) for o_ in discos if o_ is not dd_])
+            else:
+                tx("Disco C:", F_HERO, CARD_FG, px(6))
+                tx("Leyendo el disco…" if MPC["busy"] else "No se pudo leer el disco.", F_ROW, UI_MUT)
+        # ---- herramientas
+        y = max(y + ch_, yy) + px(16)
+        x_ = 0
+        for txt_, fn_, ok_ in (("Refrescar PC", lambda: card_go(BTN_REFRESH), accion(BTN_REFRESH)),
+                               ("Elegir qué refrescar", lambda: rf_open(), accion(BTN_REFRESH)),
+                               ("PC Manager", lambda: open_pcm(), True),
+                               ("Ver la PC en el celular", lambda: panel_guia(), True)):
+            w_, h_ = F_DESCB.measure(txt_) + px(36), px(40)
+            if x_ and x_ + w_ > W:
+                x_, y = 0, y + h_ + px(10)
+            mipc_btn(x_, y, w_, h_, txt_, STEAM_GRIS, on=ok_)
+            if ok_:
+                hits.append(((x_, y, x_ + w_, y + h_), "pcb", (txt_, fn_, txt_, STEAM_GRIS, False)))
+            x_ += w_ + px(10)
+        up_ = inf.get("up")
+        if up_:
+            t_ = "Encendida hace " + _ago(up_)
+            if x_ + F_ROW.measure(t_) + px(10) <= W:
+                deck.create_text(W - px(2), y + px(20), anchor="e", text=t_, font=F_ROW, fill=UI_MUT, tags=("dyn",))
+        return y + px(40) + px(14)
+
+    root._mipc = MPC                                  # para las pruebas automáticas
     root._nav = lambda p_: nav_go(p_, anim=False)
     root._nav_anim = lambda p_: nav_go(p_)
     root._nav_state = NAV
@@ -18099,7 +18684,7 @@ def build_ui():
             return y
 
         def cards_draw(vis_c, y):
-            if vis_c and pg not in ("inicio", "juegos"):
+            if vis_c and pg not in ("inicio", "juegos", "pc"):
                 deck.create_text(px(2), y, anchor="nw", text="ACCIONES", font=F_SEC, fill=UI_MUT, tags=("dyn",))
                 y += F_SEC.metrics("linespace") + px(8)
             n_ = len(vis_c)
@@ -18124,10 +18709,14 @@ def build_ui():
             """1.69.4: Juegos como en la biblioteca de Steam: una tarjeta por juego con su imagen arriba (la que Steam
             ya tiene guardada; si no, el ícono del juego), los FPS grandes, el 1 % bajo con una barrita y el
             resultado. Tocando una tarjeta medida se abre su informe."""
-            cols_ = 3 if W >= px(820) else (2 if W >= px(520) else 1)
             gap_ = px(16)
+            # 1.69.5: en ventana grande entran más tarjetas por fila en vez de estirarse (ninguna pasa de 380), y la
+            # imagen crece junto con la tarjeta para no quedar como una tira
+            cols_ = max(1, -(-(W + gap_) // (px(380) + gap_)))
+            if cols_ > 1 and (W - gap_ * (cols_ - 1)) // cols_ < px(250):
+                cols_ -= 1
             cw_ = (W - gap_ * (cols_ - 1)) // cols_
-            cov_ = px(96)
+            cov_ = max(px(90), int(cw_ * 0.31))
             ch_ = cov_ + px(150)
             for i_, r_ in enumerate(rows):
                 x_ = (i_ % cols_) * (cw_ + gap_)
@@ -18298,6 +18887,22 @@ def build_ui():
             y = hero_draw(hero_[0] if hero_ else None, y)
             y = tiles_draw(y) + px(4)
             y = cards_draw([c_ for c_ in vis_c if c_._base_text != BTN_GAME], y)
+        elif pg == "pc":
+            # 1.70.0: la PC por dentro. Las tarjetas de acción no se ven (sus botones están en la pantalla), salvo la
+            # que está trabajando: muestra su progreso y la cruz para cancelar
+            corre_ = [c_ for c_ in vis_c if c_._prog()]
+            for c_ in vis_c:
+                if c_ not in corre_:
+                    c_._box = (0, 0, 0, 0)
+                    c_._cta_box = c_._opt_box = None
+                    for i_ in deck.find_withtag(c_._tag):
+                        if deck.type(i_) == "image":
+                            deck.itemconfigure(i_, image="", state="hidden")
+                        else:
+                            deck.itemconfigure(i_, state="hidden")
+            y = tiles_draw(y)
+            y = cards_draw(corre_, y)
+            y = mipc_draw(y, W, hits)
         else:
             y = tiles_draw(y)
             y = cards_draw(vis_c, y)
@@ -22619,6 +23224,10 @@ def build_ui():
                     pcm_ram_done(m[1])
                 elif kind == "fly_ram":
                     fly_ram_done(m[1])
+                elif kind == "mipc_info":
+                    mipc_info_done(m[1])
+                elif kind == "mipc_ram":
+                    mipc_ram_done(m[1])
                 elif kind == "fly_disk":
                     fly_disk_done(m[1])
                 elif kind == "gm_done":
@@ -22677,6 +23286,7 @@ def build_ui():
                     elif S["pm"] is not None and PG["running"] and not S["busy"]:
                         prog_set(detail="Sensores: " + sens_txt)
                     tray_tip(tray_tip_texto(m[1]) if S["pm"] is not None else None)
+                    mipc_tick(m[1])
                 elif kind == "monitor_done":
                     mon = S["monitor"]
                     S["mon_summary"] = mon.summary() if mon else None

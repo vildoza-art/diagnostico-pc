@@ -23,7 +23,7 @@ def b():
   try:
     tx = textos()
     assert "eFootball" in tx and "Crash" in tx and tx.count("Sin medir") >= 2, tx
-    assert any("jugado hace 1 h · Steam" in x for x in tx), tx
+    assert any("hace 1 h · 10 h en Steam" in x for x in tx), tx
     root._nav("inicio"); root.update()
     tx = textos()
     assert "eFootball" in tx and any(x.startswith("eFootball") for x in tx), tx     # cuadro Último juego y fila

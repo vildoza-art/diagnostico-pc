@@ -27,10 +27,10 @@ def b():
     root.after(300, c)
 def c():
     assert R["page_after_click"] == "pc"
-    assert shown(card(d.BTN_PCM)) and shown(card(d.BTN_RAM)) and shown(card(d.BTN_REFRESH))
+    # 1.70.0: Mi PC es el gabinete; sus acciones son botones de la pantalla (las tarjetas no se ven)
+    assert not any(shown(card(t_)) for t_ in (d.BTN_PCM, d.BTN_RAM, d.BTN_REFRESH))
+    assert {"PC Manager", "Refrescar PC"} <= {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}
     assert not shown(card(d.BTN_GAME))
-    ys = [card(t_)._box[1] for t_ in (d.BTN_PCM, d.BTN_REFRESH, d.BTN_RAM)]
-    assert ys == sorted(ys)                                    # en el orden de la sección
     # las tarjetas escondidas no se ven en el lienzo
     dk = deck()
     g = card(d.BTN_GAME)
