@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.72.0 Chequeo nuevo: la rueda de pruebas. Una porción por cada cosa que revisa (errores de hardware, pantallazos azules,
+         reinicios, discos, espacio, RAM, voltaje y energía), en verde, amarillo o rojo, y en el centro cuántas salieron
+         bien. Mientras revisa se van encendiendo. Al tocar una, abajo explica qué pasa, cuándo pasó y qué hacer, con un
+         botón para resolverlo cuando se puede. Recuerda la última revisión.
   1.71.0 Red nueva: el camino de tu conexión. Un dibujo va de tu casa (la PC y el router) a tu proveedor y a los
          servidores de San Pablo; el cable de cada tramo se pinta verde, amarillo o rojo según cómo anda, así se ve
          dónde está el problema. Se puede tocar cada parada para ver sus datos. Abajo, cuánto sube el ping si alguien
@@ -631,7 +635,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.71.0"
+VERSION = "1.72.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -16127,6 +16131,212 @@ def analyze(sysinfo, events, mon, ctx):
     return verdict.strip(), F
 
 
+# 1.72.0: Chequeo, la rueda de pruebas. En el orden en que van en la rueda, desde arriba y como el reloj
+CHQ_NOMBRES = (("bsod", "Pantallazos azules"), ("discos", "Salud de los discos"), ("espacio", "Espacio en los discos"),
+               ("energia", "Plan de energía"), ("voltaje", "Voltaje de la RAM"), ("ram", "Velocidad de la RAM"),
+               ("reinicios", "Reinicios de golpe"), ("whea", "Errores de hardware"))
+
+
+def _chq_fechas(evs):
+    """'8/12 a las 22:14' de cada evento, el más nuevo primero, sin repetir."""
+    out = []
+    for e in sorted(evs or [], key=lambda x: str(x.get("t") or ""), reverse=True):
+        try:
+            f_ = datetime.datetime.strptime(str(e.get("t"))[:19], "%Y-%m-%dT%H:%M:%S")
+            t_ = "%d/%d a las %s" % (f_.day, f_.month, f_.strftime("%H:%M"))
+            if t_ not in out:
+                out.append(t_)
+        except ValueError:
+            pass
+    return out
+
+
+def chequeo_pruebas(info, ev, desc="", expected=None):
+    """Las 8 pruebas de la rueda con lo que se leyó: [{"id", "nom", "niv": "ok"/"warn"/"bad"/None, "corto", "tit", "txt",
+    "fechas", "acc"}]. None = todavía no se leyó o Windows no lo informó. Usa los mismos criterios que el informe
+    (analyze), así nunca dicen cosas distintas. Lógica pura."""
+    F = []
+    if info:
+        try:
+            F = analyze(info, ev, None, {"expected_mts": expected, "sensors_ok": True, "window_desc": desc})[1]
+        except Exception:
+            log_event("WARN", "Chequeo: no se pudieron interpretar los datos", sys.exc_info())
+    hall = lambda pre: next((x for x in F if x[1].startswith(pre)), None)
+    lv = {OK: "ok", INFO: "ok", WARN: "warn", CRIT: "bad"}
+    R = {}
+
+    def pon(k, niv, corto, tit="", txt="", fechas=(), acc=None):
+        R[k] = {"niv": niv, "corto": corto, "tit": tit, "txt": txt, "fechas": list(fechas)[:4], "acc": acc}
+    per = (" (%s)" % desc) if desc else ""
+    if ev is not None:
+        codes, no_code, boton = bugcheck_codes(ev)
+        n = sum(codes.values()) or len(ev.get("bsod") or [])
+        if n:
+            c = sorted(codes, key=lambda x: (x not in HARDWARE_BUGCHECKS, -codes[x]))
+            name, hint = BUGCHECKS.get(c[0], ("código sin catalogar", "Buscá este código en la documentación de Microsoft.")) \
+                if c else ("", "")
+            con = [e for e in ev.get("kp41") or [] if str(e.get("bug") or "0") not in ("0", "None", "")]
+            pon("bsod", "bad" if any(x in HARDWARE_BUGCHECKS for x in c) else "warn", "1 vez" if n == 1 else "%d veces" % n,
+                "Windows se cortó con pantalla azul", ("Código 0x%08X (%s). %s" % (c[0], name, hint) if c else
+                "No se pudo leer el código del error.") + " El código orienta, pero solo no alcanza para saber la causa.",
+                _chq_fechas((ev.get("bsod") or []) or con))
+        else:
+            pon("bsod", "ok", "Ninguno", "Ningún pantallazo azul", "Windows no se cortó por un error%s." % per)
+        if no_code:
+            pon("reinicios", "warn", "1 vez" if no_code == 1 else "%d veces" % no_code, "La PC se apagó o reinició de golpe",
+                "Windows no alcanzó a cerrar ni dejó un código de error%s. Puede ser un corte de luz, un apagado forzado o un "
+                "cuelgue.%s Si no hubo cortes y se repite, mirá la fuente y el overclock." % (
+                    per, (" En %d caso%s se usó el botón de encendido." % (boton, "" if boton == 1 else "s")) if boton else ""),
+                _chq_fechas([e for e in ev.get("kp41") or [] if str(e.get("bug") or "0") == "0"]))
+        else:
+            pon("reinicios", "ok", "Ninguno", "Ningún reinicio de golpe", "La PC siempre se apagó como corresponde%s." % per)
+        w = hall("Errores WHEA detectados")
+        nw = len(ev.get("whea") or [])
+        if nw:
+            tipo = next((x for x in F if x[1] in ("Tipo CPU/caché", "Tipo memoria / bus", "Tipo PCIe")), None)
+            pon("whea", lv[w[0]] if w else "warn", "1 error" if nw == 1 else "%d errores" % nw,
+                "El hardware informó errores", ((tipo[2] + " " + tipo[3]) if tipo else
+                "Es una señal real de inestabilidad: el detalle está en el informe completo."),
+                _chq_fechas(ev.get("whea")), ("ram", "Probar la memoria (30 min)"))
+        else:
+            pon("whea", "ok", "Ninguno", "Ningún error de hardware", "El procesador, la memoria y las placas no informaron "
+                "errores%s." % per)
+    if info:
+        dd = [x for x in F if x[1].startswith("Disco ")]
+        if dd:
+            peor = max(dd, key=lambda x: SEV_ORDER.index(x[0]))
+            niv = lv[peor[0]]
+            n = len(dd)
+            if niv == "ok":
+                pon("discos", "ok", "Está sano" if n == 1 else "Los %d están sanos" % n,
+                    "Tu disco está sano" if n == 1 else "Tus discos están sanos", " ".join(
+                        "%s: %s" % (x[1].split(": ", 1)[-1].split(" (")[0], x[2].replace("Salud según el disco: ", "salud "))
+                        for x in dd[:2]))
+            else:
+                pon("discos", niv, "Revisar uno", "Un disco necesita atención", "%s. %s %s" % (
+                    peor[1].split(": ", 1)[-1], peor[2], peor[3]))
+        vv = []
+        for v in info.get("vols") or []:
+            tam, lib = v.get("Size") or 0, v.get("Free")
+            if v.get("L") and lib is not None and tam > 20e9:
+                vv.append((disk_level(lib / 2.0 ** 30, tam / 2.0 ** 30), v["L"] + ":", lib / 2.0 ** 30, tam / 2.0 ** 30))
+        if vv:
+            mal = sorted([x for x in vv if x[0] != "ok"], key=lambda x: (x[0] != "bad", x[2]))
+            if mal:
+                m = mal[0]
+                otro = max((x for x in vv if x[0] == "ok"), key=lambda x: x[2], default=None)
+                sis = (os.environ.get("SystemDrive") or "C:")[:2].upper()
+                pon("espacio", m[0], "%s %s, %.0f GB" % (m[1], "casi lleno" if m[0] == "bad" else "con poco lugar", m[2]),
+                    "El disco %s %s" % (m[1], "está casi lleno" if m[0] == "bad" else "tiene poco lugar"),
+                    "Quedan %.0f GB de %.0f. Con tan poco lugar los juegos pueden no actualizarse y el disco escribe más lento.%s" % (
+                        m[2], m[3], (" Podés pasar algo al %s, que tiene %.0f GB libres." % (otro[1], otro[2])) if otro else ""),
+                    (), ("limpiar", "Limpiar archivos basura") if m[1].upper() == sis else ("disco:" + m[1],
+                                                                                             "Ver qué hay en el disco"))
+            else:
+                pon("espacio", "ok", "Hay lugar", "Hay lugar en %s" % ("tu disco" if len(vv) == 1 else "tus discos"),
+                    ". ".join("%s %.0f GB libres de %.0f" % (x[1], x[2], x[3]) for x in vv[:4]) + ".")
+        m_ = re.search(r"\(([^)]+)\)\s*$", str(info.get("power") or "").strip())
+        if m_:
+            aho = re.search(r"econom|ahorr|saver", m_.group(1), re.I)
+            pon("energia", "warn" if aho else "ok", m_.group(1)[:26], "La PC está en modo ahorro" if aho else
+                "El plan de energía está bien", ("Con '%s' el procesador rinde menos. Para jugar elegí Equilibrado o Alto "
+                "rendimiento en Windows: Panel de control, Opciones de energía." % m_.group(1)) if aho else
+                "Está en '%s'. Para jugar anda bien." % m_.group(1))
+        x = hall("Voltaje de RAM alto")
+        y = hall("Voltaje de RAM (según")
+        if x:
+            pon("voltaje", "warn", "Alto", "La memoria tiene más voltaje de lo habitual", x[2] + " " + x[3])
+        elif y:
+            pon("voltaje", "ok", "Normal", "El voltaje de la RAM es normal", y[2])
+        x, y = hall("RAM por debajo"), hall("Velocidad de la RAM")
+        vel = re.search(r"(\d{4,5}) MT/s", (x or y or ("", "", ""))[2])
+        if x:
+            pon("ram", lv[x[0]], (vel.group(1) if vel else "") + ", más baja", "La RAM va más lenta de lo que puede",
+                x[2] + " " + x[3], (), ("ram", "Probar la memoria (30 min)"))
+        elif y and vel:
+            sabe = "No pude saber" not in y[2]
+            pon("ram", "ok" if sabe else None, vel.group(1) + (", la correcta" if y[0] == OK else ""),
+                "La RAM va a su velocidad" if sabe else "No sé a cuánto debería ir tu RAM", y[2] + (" " + y[3] if y[3] else ""))
+    return [dict(R.get(k, {"niv": None, "corto": "Sin datos" if (info if k in ("discos", "espacio", "energia", "voltaje", "ram")
+                                                                 else ev is not None) else "", "tit": n, "txt":
+                           "Windows no informó este dato.", "fechas": [], "acc": None}), id=k, nom=n) for k, n in CHQ_NOMBRES]
+
+
+CHQ_R0, CHQ_R1, CHQ_LADO = 150.0, 204.0, 470.0       # radios de la rueda y lado del dibujo (en medidas del diseño)
+
+
+def chequeo_punto(i, r, k=1.0):
+    """Centro de la porción i a distancia r (medida desde el centro de la rueda)."""
+    import math
+    a = (i + 0.5) * 2 * math.pi / len(CHQ_NOMBRES)
+    return r * math.sin(a) * k, -r * math.cos(a) * k
+
+
+def rueda_rgba(lado, niveles, sel=None):
+    """La rueda del chequeo, lado píxeles de lado. niveles: uno por porción (None = gris). (w, h, RGBA) o None sin Pillow."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter
+    except Exception:
+        return None
+    import math
+    z = 2.0
+    L = int(lado * z)
+    k = L / CHQ_LADO
+    c = L / 2.0
+    rgb = lambda h, a=255: (int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16), a)
+    im = Image.new("RGBA", (L, L), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    pt = lambda r, a: (c + r * k * math.sin(a), c - r * k * math.cos(a))
+    for i in range(96):                               # marcas finas alrededor
+        a = i * 2 * math.pi / 96
+        d.line([pt(214, a), pt(228 if i % 12 == 0 else 221, a)], fill=rgb("#35506b"), width=max(1, int(1.4 * k)))
+    n = len(niveles)
+
+    def porcion(i, r0, r1, sep):
+        a0, a1 = i * 2 * math.pi / n, (i + 1) * 2 * math.pi / n
+        m = 26
+        fuera = [pt(r1, a0 + sep / r1 + (a1 - a0 - 2 * sep / r1) * j / m) for j in range(m + 1)]
+        dentro = [pt(r0, a1 - sep / r0 - (a1 - a0 - 2 * sep / r0) * j / m) for j in range(m + 1)]
+        return fuera + dentro
+    luz = Image.new("RGBA", (L // 4, L // 4), (0, 0, 0, 0))
+    dl = ImageDraw.Draw(luz)
+    for i, nv in enumerate(niveles):
+        if nv or i == sel:
+            col = RED_COL[nv]
+            dl.polygon([(x / 4, y / 4) for x, y in porcion(i, CHQ_R0, CHQ_R1 + (8 if i == sel else 0), 6)],
+                       fill=rgb(col, 210 if i == sel else 150))
+    im.alpha_composite(luz.filter(ImageFilter.GaussianBlur(7 * k / 4)).resize((L, L), Image.BILINEAR))
+    d = ImageDraw.Draw(im)
+    for i, nv in enumerate(niveles):
+        col = RED_COL[nv] if nv else "#2b3b4d"
+        q = [int(v * (1.0 if (i == sel or nv != "ok") else 0.90)) for v in rgb(col)[:3]]
+        d.polygon(porcion(i, CHQ_R0, CHQ_R1 + (9 if i == sel else 0), 6), fill=tuple(q) + (255,))
+        x, y = chequeo_punto(i, 178)
+        x, y = c + x * k, c + y * k
+        t = lambda *p: [(x + a * k, y + b * k) for a, b in p]
+        if nv == "ok":
+            pts, w = t((-9, 1), (-3, 8), (10, -7)), int(4.6 * k)
+            d.line(pts, fill=rgb("#16330b"), width=w, joint="curve")
+            for px_, py_ in (pts[0], pts[2]):
+                d.ellipse((px_ - w / 2, py_ - w / 2, px_ + w / 2, py_ + w / 2), fill=rgb("#16330b"))
+        elif nv:
+            o = rgb("#2a1206")
+            d.rounded_rectangle((x - 2.7 * k, y - 13 * k, x + 2.7 * k, y + 4 * k), radius=2.7 * k, fill=o)
+            d.ellipse((x - 3.3 * k, y + 7 * k, x + 3.3 * k, y + 13.6 * k), fill=o)
+        else:
+            d.ellipse((x - 3.4 * k, y - 3.4 * k, x + 3.4 * k, y + 3.4 * k), fill=rgb("#4b6078"))
+    # centro
+    g = Image.linear_gradient("L").resize((L, L))
+    cen = Image.composite(Image.new("RGBA", (L, L), rgb("#111a25")), Image.new("RGBA", (L, L), rgb("#22384f")), g)
+    mk = Image.new("L", (L, L), 0)
+    r = 138 * k
+    ImageDraw.Draw(mk).ellipse((c - r, c - r, c + r, c + r), fill=255)
+    im.paste(cen, (0, 0), mk)
+    d.ellipse((c - r, c - r, c + r, c + r), outline=rgb("#2f4760"), width=max(1, int(1.3 * k)))
+    im = im.resize((int(lado), int(lado)), Image.LANCZOS)
+    return im.width, im.height, im.tobytes()
+
+
 def event_detail_lines(ev):
     """Líneas legibles con los códigos de BugCheck encontrados (para el registro en pantalla)."""
     out = []
@@ -17614,10 +17824,10 @@ def build_ui():
                 DECK["hover"], DECK["zone"] = None, None
                 deck.configure(cursor="")
             s._paint(DECK["zone"] if DECK["hover"] is s else None)
-            if "state" in kw and NAV["page"] in ("pc", "red") and not DECK.get("mipc_job"):   # sus botones están dibujados
+            if "state" in kw and NAV["page"] in ("pc", "red", "chequeo") and not DECK.get("mipc_job"):   # sus botones están dibujados
                 def _re():
                     DECK["mipc_job"] = None
-                    if NAV["page"] in ("pc", "red"):
+                    if NAV["page"] in ("pc", "red", "chequeo"):
                         deck_render()
                 DECK["mipc_job"] = root.after_idle(_re)
         config = configure
@@ -17655,7 +17865,7 @@ def build_ui():
     def deck_motion2(e):
         """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
-        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp", "pct") else None)
+        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp", "pct", "chq") else None)
         if key == HEAD["hover"]:
             return kind is not None
         was_foot = isinstance(HEAD["hover"], tuple) and HEAD["hover"][0] == "foot"
@@ -17689,6 +17899,9 @@ def build_ui():
             if kind == "pcb" and key == ("pcb", data[0]):
                 mipc_btn(x0, y0, x1 - x0, y1 - y0, data[2], (mix_color(data[3][0], "#ffffff", 0.14),
                          mix_color(data[3][1], "#ffffff", 0.10)), tag="hov", font=F_HERO_B if data[4] else F_DESCB)
+                return
+            if kind == "chq" and key == ("chq", data[0]):
+                chq_rotulo(data[1], tag="hov", sobre=True, dx=DECK["x0"])
                 return
             if kind == "pct" and key == ("pct", data[0]):
                 mipc_herr((x0, y0) + data[1][2:5] + ((data[1][5][0] + x0 - data[1][0], y0 + data[1][5][1] - data[1][1]) +
@@ -17781,6 +17994,9 @@ def build_ui():
             return
         if kind == "pct":
             data[2]()
+            return
+        if kind == "chq":
+            chq_sel(data[0])
             return
         if kind == "pcp":
             (red_sel if data[0].startswith("red:") else mipc_sel)(data[0])
@@ -19098,6 +19314,236 @@ def build_ui():
             REDP["anim"] = root.after(60, red_anim)
         return max(yy, yl_) + px(16)
 
+    # ---- 1.72.0: Chequeo, la rueda de pruebas
+    CHQ = {"parcial": None, "sel": None, "anim": None, "dot": None, "geo": None}
+
+    def chq_ultimo():
+        r = ST.get("chq_ult")
+        ok_ = isinstance(r, dict) and isinstance(r.get("pr"), list) and len(r["pr"]) == len(CHQ_NOMBRES)
+        return r if ok_ and all(isinstance(x_, dict) and "niv" in x_ for x_ in r["pr"]) else None
+
+    def chq_revisando():
+        return any(c_._base_text == BTN_CHECK and c_._prog() == "run" for c_ in cards)
+
+    def chq_llego(info, ev, desc, expected, fin):
+        """Llegaron datos del chequeo: a mitad (se encienden las porciones que ya se saben) o al final (se guarda)."""
+        pr_ = chequeo_pruebas(info, ev, desc, expected)
+        if fin:
+            CHQ["parcial"], CHQ["sel"] = None, None
+            ST["chq_ult"] = {"t": time.time(), "desc": desc, "pr": pr_}
+            save_settings(dict(ST))
+        else:
+            CHQ["parcial"] = pr_
+        if NAV["page"] == "chequeo":
+            deck_render()
+
+    def chq_sel(i_):
+        CHQ["sel"] = i_
+        HEAD["hover"] = None
+        deck_render()
+
+    def chq_accion(clave_):
+        if clave_ == "limpiar":
+            mipc_limpiar()
+        elif clave_ == "ram":
+            card_go(BTN_RAM)
+        elif clave_.startswith("disco:"):
+            mipc_abrir_disco(clave_[6:])
+
+    def chq_informe():
+        """El informe de texto del último chequeo; si ya no está, los detalles técnicos."""
+        p_ = REP.get("path")
+        if not (p_ and os.path.isfile(p_)):
+            try:
+                d_ = data_dir("informes")
+                p_ = max((os.path.join(d_, n_) for n_ in os.listdir(d_) if n_.startswith("informe_diagnostico_")), default=None)
+            except OSError:
+                p_ = None
+        try:
+            os.startfile(p_)
+        except Exception:
+            det_btn.invoke()
+
+    def chq_anim():
+        """Mientras revisa, una luz da vueltas por las marcas de la rueda. Se corta sola al terminar o cambiar de
+        pantalla."""
+        CHQ["anim"] = None
+        g_ = CHQ["geo"]
+        if NAV["page"] != "chequeo" or not g_ or not chq_revisando() or not anim_on():
+            return
+        if root.state() in ("iconic", "withdrawn"):
+            CHQ["anim"] = root.after(1000, chq_anim)
+            return
+        a_ = (time.time() * 0.35 % 1.0) * 2 * math.pi
+        try:
+            for n_, it_ in enumerate(CHQ["dot"] or ()):
+                b_ = a_ - n_ * 0.085
+                deck.coords(it_, g_[0] + g_[2] * math.sin(b_), g_[1] - g_[2] * math.cos(b_))
+        except tk.TclError:
+            return
+        CHQ["anim"] = root.after(40, chq_anim)
+
+    def chq_rotulo(d_, tag="dyn", sobre=False, dx=0):
+        """Nombre y resultado de una prueba. d_: (x, y, ancla 'w'/'e', ancho, nombre, resultado, nivel, elegida)."""
+        x, y, an_, w_, n_, v_, nv_, el_ = d_
+        x += dx
+        a_ = "n" + an_
+        deck.create_text(x, y, anchor=a_, text=fit_txt(n_, F_TITLE, w_), font=F_TITLE, tags=(tag,),
+                         fill="#66c0f4" if sobre else (RED_COL[nv_] if el_ and nv_ in ("warn", "bad") else CARD_FG))
+        deck.create_text(x, y + F_TITLE.metrics("linespace"), anchor=a_, text=fit_txt(v_, F_DESC, w_), font=F_DESC,
+                         tags=(tag,), fill=LVL_COL_MAIN[nv_] if nv_ in ("warn", "bad") else UI_MUT)
+
+    def chq_draw(y, W, hits):
+        """La pantalla Chequeo: la rueda con una porción por prueba y, abajo, la explicación de la elegida."""
+        corre = chq_revisando()
+        ult = chq_ultimo()
+        pr_ = (CHQ["parcial"] if corre else (ult or {}).get("pr")) or chequeo_pruebas(None, None)
+        niv = [x_["niv"] for x_ in pr_]
+        hay = [n_ for n_ in niv if n_]
+        bien = sum(n_ == "ok" for n_ in hay)
+        sel = CHQ["sel"]
+        if corre:
+            sel = None
+        elif sel is None and ult:                         # de entrada, lo más grave
+            sel = next((i_ for g_ in ("bad", "warn") for i_, n_ in enumerate(niv) if n_ == g_), None)
+        ang_ = W < px(760)
+        alto_ = root.winfo_height() - y - px(170)
+        k_ = max(0.80, min(1.25, min(W / px(1016.0), alto_ / px(CHQ_LADO)))) if not ang_ else min(0.85, W / px(480.0))
+        lado = max(px(260), int(px(CHQ_LADO) * k_) // px(10) * px(10))
+        u_ = lado / CHQ_LADO                              # píxeles por medida del dibujo
+        cx_, cy_ = W // 2, y + lado // 2
+
+        def mk_():
+            res_ = rueda_rgba(lado, niv, sel)
+            if res_ is None:                              # sin Pillow: queda el centro; los rótulos dicen todo igual
+                res_ = card_rgba(lado, lado, lado // 2, 0, "#22384f", "#111a25", "#2f4760")
+            return photo_rgba(*res_)
+        deck.create_image(cx_, cy_, image=deck_img(("rueda", lado, tuple(niv), sel), mk_), tags=("dyn",))
+        # rótulos a los costados, unidos a su porción
+        n_ = len(pr_)
+        if not ang_:
+            lx_ = int(286 * u_)                           # desde el centro hasta donde empieza el texto
+            wl_ = max(px(90), W // 2 - lx_ - px(4))
+            th_ = F_TITLE.metrics("linespace")
+            for i_, x_ in enumerate(pr_):
+                der_ = i_ < n_ // 2
+                fila_ = i_ if der_ else n_ - 1 - i_
+                ly_ = cy_ + int((-196 + fila_ * 122) * u_)
+                sg_ = 1 if der_ else -1
+                ex_, ey_ = chequeo_punto(i_, CHQ_R1 + (13 if i_ == sel else 5), u_)
+                col_ = LVL_COL_MAIN[x_["niv"]] if x_["niv"] in ("warn", "bad") else ("#3a5570" if DK else "#b9c4d2")
+                deck.create_line(cx_ + ex_, cy_ + ey_, cx_ + sg_ * (lx_ - px(30)), ly_, cx_ + sg_ * (lx_ - px(8)), ly_,
+                                 fill=col_, width=max(1, px(1.4)), tags=("dyn",))
+                d_ = (cx_ + sg_ * lx_, ly_ - th_ // 2 - px(6), "w" if der_ else "e", wl_, x_["nom"],
+                      x_["corto"] or ("Revisando…" if corre else "Sin revisar"), x_["niv"], i_ == sel)
+                chq_rotulo(d_)
+                w_ = min(wl_, max(F_TITLE.measure(d_[4]), F_DESC.measure(d_[5])))
+                if x_["niv"] and not corre:
+                    hits.append(((d_[0] - (0 if der_ else w_), d_[1], d_[0] + (w_ if der_ else 0), d_[1] + 2 * th_),
+                                 "chq", (i_, d_)))
+                    mx_, my_ = chequeo_punto(i_, 178, u_)
+                    m_ = int(36 * u_)
+                    hits.append(((cx_ + mx_ - m_, cy_ + my_ - m_, cx_ + mx_ + m_, cy_ + my_ + m_), "chq", (i_, d_)))
+        # centro: cuántas salieron bien y el botón
+        chk_ = next((c_ for c_ in cards if c_._base_text == BTN_CHECK), None)
+        puede = chk_ is not None and chk_._state == "normal" and not corre
+        if corre:
+            g1_, g2_, bt_ = "%d de %d" % (len(hay), n_), "pruebas revisadas", None
+        elif ult:
+            g1_, g2_, bt_ = "%d de %d" % (bien, len(hay)), "pruebas salieron bien", "Revisar de nuevo"
+        else:
+            g1_, g2_, bt_ = "%d pruebas" % n_, "en alrededor de 1 minuto", "Revisar mi PC"
+        fg_ = F_GIGA if F_GIGA.measure(g1_) < 230 * u_ else F_HERO
+        bh_ = px(42)
+        tot_ = fg_.metrics("linespace") + F_HERO_D.metrics("linespace") + (px(16) + bh_ if bt_ else 0)
+        yy = cy_ - tot_ // 2
+        deck.create_text(cx_, yy, anchor="n", text=g1_, font=fg_, fill="#ffffff", tags=("dyn",))
+        yy += fg_.metrics("linespace")
+        deck.create_text(cx_, yy, anchor="n", text=g2_, font=F_HERO_D, fill="#9fb3c8", tags=("dyn",))
+        yy += F_HERO_D.metrics("linespace") + px(16)
+        if bt_:
+            bw_ = min(int(236 * u_), F_TITLE.measure(bt_) + px(44))
+            mipc_btn(cx_ - bw_ // 2, yy, bw_, bh_, bt_, STEAM_VERDE, on=puede, font=F_TITLE)
+            if puede:
+                hits.append(((cx_ - bw_ // 2, yy, cx_ - bw_ // 2 + bw_, yy + bh_), "pcb",
+                             (bt_, lambda: card_go(BTN_CHECK), bt_, STEAM_VERDE, False)))
+        # la luz que da vueltas mientras revisa
+        CHQ.update(geo=(DECK["x0"] + cx_, cy_, 221 * u_), dot=[])
+        if corre:
+            for j_ in range(5):
+                dm_ = max(4, int((11 - 1.7 * j_) * u_))
+                co_ = mix_color("#d8f4ff", "#1b2838", 0.16 * j_)
+                CHQ["dot"].append(deck.create_image(-60, -60, tags=("dyn",), image=deck_img(("chqdot", dm_, co_), lambda dm_=dm_, co_=co_: (
+                    photo_rgba(*card_rgba(dm_, dm_, dm_ // 2, 0, co_, co_, co_, bw=0.0))))))
+            if CHQ["anim"] is None and anim_on():
+                CHQ["anim"] = root.after(60, chq_anim)
+        y = cy_ + lado // 2 + px(12)
+        if ang_:                                          # angosta: la lista de pruebas debajo de la rueda
+            for i_, x_ in enumerate(pr_):
+                h_ = px(38)
+                deck.create_line(px(2), y, W - px(2), y, fill=DK_FACE[2], tags=("dyn",))
+                dm_ = px(10)
+                co_ = RED_COL[x_["niv"]] if x_["niv"] else "#3b4d61"
+                deck.create_image(px(4), y + (h_ - dm_) // 2, anchor="nw", tags=("dyn",), image=deck_img(
+                    ("chqdot", dm_, co_), lambda co_=co_: photo_rgba(*card_rgba(dm_, dm_, dm_ // 2, 0, co_, co_, co_, bw=0.0))))
+                deck.create_text(px(26), y + h_ // 2, anchor="w", text=x_["nom"], font=F_ROWB, tags=("dyn",),
+                                 fill="#66c0f4" if i_ == sel else CARD_FG)
+                deck.create_text(W - px(4), y + h_ // 2, anchor="e", font=F_ROW, tags=("dyn",), text=fit_txt(
+                    x_["corto"] or ("Revisando…" if corre else "Sin revisar"), F_ROW, W - px(50) - F_ROWB.measure(x_["nom"])),
+                    fill=LVL_COL_MAIN[x_["niv"]] if x_["niv"] in ("warn", "bad") else UI_MUT)
+                if x_["niv"] and not corre:
+                    d_ = (px(26), y + (h_ - F_TITLE.metrics("linespace") - F_DESC.metrics("linespace")) // 2, "w", W // 2,
+                          x_["nom"], "", x_["niv"], False)
+                    hits.append(((0, y, W, y + h_), "chq", (i_, d_)))
+                y += h_
+            y += px(6)
+        # ---- la prueba elegida
+        deck.create_line(px(2), y, W - px(2), y, fill=DK_FACE[2], width=1, tags=("dyn",))
+        y += px(18)
+        bts_ = []
+        fechas_ = []
+        lv_ = None
+        if corre:
+            tit, txt_ = "Revisando tu PC…", "Las porciones se van encendiendo a medida que hay resultados. Podés seguir usando la PC."
+        elif not ult:
+            tit, txt_ = "Todavía no revisaste tu PC", ("Busca errores de hardware, reinicios de golpe, pantallazos azules y problemas "
+                                                      "en los discos y la memoria. Solo lee: no cambia nada.")
+        elif sel is None:
+            tit, txt_ = "Tu PC está sana", "Todas las pruebas salieron bien. Tocá una porción para ver qué se revisó."
+        else:
+            x_ = pr_[sel]
+            tit, txt_, lv_, fechas_ = x_["tit"], x_["txt"], x_["niv"], x_.get("fechas") or []
+            if x_.get("acc"):
+                bts_.append((x_["acc"][1], lambda a_=x_["acc"][0]: chq_accion(a_)))
+        if ult and not corre:
+            bts_.append(("Ver el informe completo", chq_informe))
+        abajo_ = W < px(900)                              # sin lugar al costado: los botones van debajo del texto
+        bw_ = [F_DESCB.measure(t_) + px(36) for t_, _f in bts_]
+        wt_ = W - px(4) if abajo_ else W - sum(bw_) - px(10) * len(bw_) - px(36)
+        i1_ = deck.create_text(px(2), y, anchor="nw", text=tit, font=F_BARRA, width=wt_, tags=("dyn",),
+                               fill=LVL_COL_MAIN[lv_] if lv_ in ("warn", "bad") else CARD_FG)
+        yt_ = deck.bbox(i1_)[3] + px(5)
+        if fechas_:
+            txt_ += " Cuándo: " + "; ".join(fechas_) + "."
+        i2_ = deck.create_text(px(2), yt_, anchor="nw", text=txt_, font=F_HERO_D, width=min(wt_, px(860)), tags=("dyn",),
+                               fill=mix_color(UI_MUT, CARD_FG, 0.45))
+        yt_ = deck.bbox(i2_)[3]
+        if ult and not corre and ult.get("t"):
+            f_ = datetime.datetime.fromtimestamp(ult["t"])
+            dd_ = (datetime.date.today() - f_.date()).days
+            i3_ = deck.create_text(px(2), yt_ + px(10), anchor="nw", font=F_ROW, fill=UI_MUT, tags=("dyn",),
+                                   text="Última revisión: %s a las %s. Miró los %s." % (
+                                       "hoy" if not dd_ else ("ayer" if dd_ == 1 else "el " + f_.strftime("%d/%m")),
+                                       f_.strftime("%H:%M"), (ult.get("desc") or "").replace("día(s)", "días") or "últimos días"))
+            yt_ = deck.bbox(i3_)[3]
+        bx_, by_ = (px(2), yt_ + px(14)) if abajo_ else (W - sum(bw_) - px(10) * max(0, len(bw_) - 1), y + px(4))
+        for (t_, f_), w_ in zip(bts_, bw_):
+            mipc_btn(bx_, by_, w_, px(42), t_, STEAM_GRIS)
+            hits.append(((bx_, by_, bx_ + w_, by_ + px(42)), "pcb", (t_, f_, t_, STEAM_GRIS, False)))
+            bx_ += w_ + px(10)
+        return max(yt_, by_ + px(42) if bts_ else 0) + px(18)
+
+    root._chq = CHQ
     root._red = REDP
     root._mipc = MPC                                  # para las pruebas automáticas
     root._nav = lambda p_: nav_go(p_, anim=False)
@@ -19220,7 +19666,7 @@ def build_ui():
             return y
 
         def cards_draw(vis_c, y):
-            if vis_c and pg not in ("inicio", "juegos", "pc", "red"):
+            if vis_c and pg not in ("inicio", "juegos", "pc", "red", "chequeo"):
                 deck.create_text(px(2), y, anchor="nw", text="ACCIONES", font=F_SEC, fill=UI_MUT, tags=("dyn",))
                 y += F_SEC.metrics("linespace") + px(8)
             n_ = len(vis_c)
@@ -19423,7 +19869,7 @@ def build_ui():
             y = hero_draw(hero_[0] if hero_ else None, y)
             y = tiles_draw(y) + px(4)
             y = cards_draw([c_ for c_ in vis_c if c_._base_text != BTN_GAME], y)
-        elif pg in ("pc", "red"):
+        elif pg in ("pc", "red", "chequeo"):
             # 1.70.0: la PC por dentro. Las tarjetas de acción no se ven (sus botones están en la pantalla), salvo la
             # que está trabajando: muestra su progreso y la cruz para cancelar
             corre_ = [c_ for c_ in vis_c if c_._prog()]
@@ -19438,14 +19884,14 @@ def build_ui():
                             deck.itemconfigure(i_, state="hidden")
             y = tiles_draw(y)
             y = cards_draw(corre_, y)
-            y = mipc_draw(y, W, hits) if pg == "pc" else red_draw(y, W, hits)
+            y = {"pc": mipc_draw, "red": red_draw, "chequeo": chq_draw}[pg](y, W, hits)
         else:
             y = tiles_draw(y)
             y = cards_draw(vis_c, y)
         # resultado del último informe (tarjeta con el veredicto)
         if "resw" not in DECK:
             DECK["resw"] = deck.create_window(0, 0, anchor="nw", window=res_fr)
-        if DECK["res"] and pg in ("inicio", "chequeo", "informes"):
+        if DECK["res"] and pg in ("inicio", "informes"):       # en Chequeo, el resultado es la rueda
             deck.coords(DECK["resw"], X0, y)
             deck.itemconfigure(DECK["resw"], width=W, height=rh_, state="normal")
             y += rh_ + px(14)
@@ -23046,6 +23492,7 @@ def build_ui():
             q.put(("log", "No se pudo leer el sistema: %s" % err))
         else:
             S["sysinfo"] = info
+            q.put(("chq", info, None, window_since()[1], None, False))
             q.put(("log", "Sistema leído (%d módulo(s) de RAM)." % len(info["ram"])))
             q.put(("log", ram_summary_line(info)))
         since, desc = window_since()
@@ -23055,6 +23502,7 @@ def build_ui():
         else:
             S["events"] = ev
             S["events_desc"] = desc
+            q.put(("chq", S["sysinfo"], ev, desc, None, False))
             q.put(("log", "Eventos %s: WHEA=%d, Kernel-Power 41=%d, BugCheck=%d" % (
                 desc, len(ev["whea"]), len(ev["kp41"]), len(ev["bsod"]))))
             for line in event_detail_lines(ev):
@@ -23131,6 +23579,8 @@ def build_ui():
         expected = int(exp_var.get()) if exp_var.get().strip().isdigit() else None    # None = automático
         cc_cfg = cc_settings()
 
+        CHQ["parcial"], CHQ["sel"] = None, None
+
         def task():
             allow_cancel()
             P(detail="Leyendo el sistema y los errores de Windows...")
@@ -23139,6 +23589,7 @@ def build_ui():
                 return
             P(detail="Armando el informe...")
             task_report(expected, cc_cfg)
+            q.put(("chq", S["sysinfo"], S["events"], window_since()[1], expected, True))
         bg(task, "Revisando la PC", done_msg="Chequeo de la PC terminado")
 
     def on_results():
@@ -23768,6 +24219,8 @@ def build_ui():
                     pcm_ram_done(m[1])
                 elif kind == "fly_ram":
                     fly_ram_done(m[1])
+                elif kind == "chq":
+                    chq_llego(*m[1:])
                 elif kind == "red_fin":
                     S["net_task"] = False
                     red_guardar(m[1])
