@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.74.1 Panel de la bandeja: al cancelar la prueba de red (o cuando aparecía o se iba un renglón) quedaba estirado y se
+         metía debajo de la barra de tareas. Ahora siempre toma el alto justo y queda apoyado en su lugar.
   1.74.0 Panel de la bandeja nuevo: arriba la imagen del último juego con sus FPS y Medir un juego en grande (mientras se
          mide, hace cuánto y el botón para terminar); en el medio tres relojes (RAM, disco e internet), cada uno con su
          acción; abajo Modo juego, Refrescar, Chequeo y PC Manager. Las explicaciones salen al dejar el mouse encima, y
@@ -643,7 +645,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.74.0"
+VERSION = "1.74.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -12868,6 +12870,7 @@ def qt_panel_clase():
             lay = QVBoxLayout(s)
             lay.setContentsMargins(1, 1, 1, 1)
             lay.setSpacing(0)
+            lay.setSizeConstraint(QVBoxLayout.SetNoConstraint)     # el alto lo pone ubicar(), no Qt por su cuenta
             s.lay = lay
             s.setStyleSheet("QToolTip { color: #e6edf3; background: #10161d; border: 1px solid #66c0f4; padding: 5px; }")
 
@@ -13109,7 +13112,6 @@ def qt_panel_clase():
             except Exception:
                 log_event("WARN", "Panel Qt: no se pudieron leer los datos", sys.exc_info())
                 return
-            alto0 = s.sizeHint().height()
             s.dpr = s.devicePixelRatioF() or 1.0
             s.ponpix(s.xi, s.linea("x", 15, "#ffffff"))
             # el juego
@@ -13171,7 +13173,7 @@ def qt_panel_clase():
                 b["card"].setToolTip(d.get("tip") or "")
             s.ver.setText(m["ver"][0])
             s.color(s.ver, m["ver"][1], 255 if m["ver"][1] != "#ffffff" else 150)
-            if s.isVisible() and abs(s.sizeHint().height() - alto0) > 1:
+            if s.isVisible():
                 s.ubicar()
 
         # ---- vidrio: lo de atrás, borroso
@@ -13194,10 +13196,20 @@ def qt_panel_clase():
             p.end()
 
         # ---- abrir, ubicar y cerrar
+        def alto(s):
+            """El alto justo de lo que se ve ahora. Se vuelve a calcular entero: Qt guarda el anterior hasta más tarde y
+            con los textos de varios renglones se quedaba corto."""
+            for w_ in (s.st, s.upd_caja, s.upd):
+                if w_.layout() is not None:
+                    w_.layout().invalidate()
+            s.lay.invalidate()
+            h = s.lay.totalHeightForWidth(s.width()) if s.lay.hasHeightForWidth() else s.lay.totalSizeHint().height()
+            return max(h, s.lay.totalMinimumSize().height())
+
         def lugar(s):
             sc = QGuiApplication.primaryScreen()
             full, ag = sc.geometry(), sc.availableGeometry()
-            w, h = s.width(), s.sizeHint().height()
+            w, h = s.width(), s.alto()
             mg = 12
             x = ag.left() + mg if ag.left() > full.left() else ag.right() + 1 - w - mg
             y = ag.top() + mg if ag.top() > full.top() else ag.bottom() + 1 - h - mg
@@ -13205,11 +13217,11 @@ def qt_panel_clase():
 
         def ubicar(s):
             x, y, w, h = s.lugar()
-            s.setGeometry(x, y, w, h)
+            if (s.x(), s.y(), s.width(), s.height()) != (x, y, w, h):
+                s.setGeometry(x, y, w, h)
 
         def mostrar(s):
             s.refrescar()
-            s.adjustSize()
             x, y, w, h = s.lugar()
             s.setGeometry(x, y, w, h)
             s.setWindowOpacity(0.0)

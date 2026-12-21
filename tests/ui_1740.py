@@ -23,7 +23,7 @@ root.report_callback_exception = lambda *a: (traceback.print_exception(*a), ERR.
 CAP = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] != "-" else None
 def cap(n): 
     if CAP: QF["w"].grab().save(CAP + n)
-def rec(w): w.adjustSize(); QF["app"].processEvents()
+def rec(w): QF["app"].processEvents()
 def corto(w):
     from PySide6.QtWidgets import QLabel
     from PySide6.QtCore import Qt
