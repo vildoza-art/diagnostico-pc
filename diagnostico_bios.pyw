@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.69.0 Limpieza: se sacó el "rastro" de 1.66 que ya no se usaba (quedaba código sin uso) y, una sola vez, los
+         archivos de pruebas viejas de la carpeta del programa (prueba_vidrio, prueba_modos, sus .bat, una captura de
+         prueba y la marca vieja de caídas) van a la Papelera, por si los querés recuperar.
   1.68.9 PanelPC (la página del celular, la tablet o la TV) tiene un diseño nuevo con los colores del programa
          (azul oscuro como Steam, tarjetas lisas, un solo azul y el verde para los FPS) y es el que se ve primero.
          Los otros diseños siguen: se cambian tocando "PANEL PC" arriba a la izquierda.
@@ -601,7 +604,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.68.9"
+VERSION = "1.69.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -1644,78 +1647,40 @@ def caidas_windows_revisar():
     threading.Thread(target=work, name="caidas", daemon=True).start()
 
 
-RASTRO = {"f": None, "hasta": 0.0}
+RESTOS_PRUEBAS = ("prueba_vidrio.pyw", "Probar vidrio.bat", "prueba_modos.pyw", "Probar modos.bat",
+                  "prueba_captura.png", "caidas_revisado.txt", os.path.join("temporales", "rastro.txt"))
 
 
-def rastro_ruta():
-    return os.path.join(os.path.dirname(LOG_PATH), "temporales", "rastro.txt") if LOG_PATH else ""
+def restos_pruebas_limpiar(raiz=None):
+    """Una sola vez: archivos de pruebas viejas que quedaron en la carpeta del programa (diseños de prueba, la marca
+    vieja de caídas, el rastro de 1.66). Van a la Papelera (se pueden recuperar), no se borran del todo."""
+    raiz = raiz or (os.path.dirname(LOG_PATH) if LOG_PATH else "")
+    hay = [os.path.join(raiz, n) for n in RESTOS_PRUEBAS if raiz and os.path.isfile(os.path.join(raiz, n))]
+    if not hay:
+        return []
+    if IS_WINDOWS:
+        import ctypes
+        from ctypes import wintypes
 
-
-def rastro_revisar():
-    """Al abrir: si quedó un rastro de la vez anterior, el programa se cayó mientras se lo seguía: pasa al registro."""
-    r_ = rastro_ruta()
-    try:
-        if r_ and os.path.isfile(r_):
-            if os.path.getsize(r_) > 0:
-                with open(r_, "r", encoding="utf-8", errors="replace") as f:
-                    txt = f.read()
-                log_event("ERROR", "La vez anterior el programa se cerró de golpe; esto estaba haciendo (último medio "
-                                   "segundo)", context=txt[-12000:].strip())
-            os.remove(r_)
-    except Exception:
-        pass
-
-
-def rastro_iniciar(segundos, motivo):
-    """Por unos segundos, cada medio segundo deja escrito qué está haciendo cada hilo (en temporales\rastro.txt).
-    Si el programa sigue vivo al final, el archivo se borra: solo queda si se cayó en el medio."""
-    r_ = rastro_ruta()
-    if not r_:
-        return
-    try:
-        import faulthandler
-        rastro_paso("inicio: " + motivo)
-        if RASTRO["f"] is None:
-            os.makedirs(os.path.dirname(r_), exist_ok=True)
-            RASTRO["f"] = open(r_, "w", encoding="utf-8")
-            faulthandler.dump_traceback_later(0.5, repeat=True, file=RASTRO["f"], exit=False)
-        RASTRO["hasta"] = time.time() + segundos
-    except Exception:
-        pass
-
-
-def rastro_paso(txt):
-    f = RASTRO["f"]
-    if f is not None:
-        try:
-            f.write("\n== %s %s\n" % (time.strftime("%H:%M:%S"), txt))
-            f.flush()
-        except Exception:
-            pass
-
-
-def rastro_fin(forzar=False):
-    """Llamar seguido (lo hace el bucle de la ventana): corta el rastro cuando pasó el tiempo."""
-    if RASTRO["f"] is None or (not forzar and time.time() < RASTRO["hasta"]):
-        return
-    try:
-        import faulthandler
-        faulthandler.cancel_dump_traceback_later()
-    except Exception:
-        pass
-    f, RASTRO["f"] = RASTRO["f"], None
-    try:
-        f.close()
-        os.remove(rastro_ruta())
-    except Exception:
-        pass
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                        ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                        ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+        op = SHFILEOPSTRUCTW()
+        op.wFunc = 3                                     # FO_DELETE + FOF_ALLOWUNDO = a la Papelera
+        op.pFrom = "\0".join(hay) + "\0\0"
+        op.fFlags = 0x0040 | 0x0010 | 0x0400 | 0x0004    # ALLOWUNDO, NOCONFIRMATION, NOERRORUI, SILENT
+        if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) != 0:
+            return []
+    else:
+        for h_ in hay:
+            os.remove(h_)
+    return [os.path.basename(h_) for h_ in hay if not os.path.exists(h_)]
 
 
 _init_log_path()
 install_global_handlers()
 fallo_nativo_vigilar()
-if not PANEL_QT_HIJO:
-    rastro_revisar()
 
 # ----------------------------------------------------------------------------------------------
 # UTILIDADES DE SISTEMA
@@ -20210,6 +20175,15 @@ def build_ui():
             q.put(("alerts", monitor_hz_check(), gpu_driver_check()))
         except Exception:
             log_event("WARN", "No se pudieron revisar el monitor y el driver de video", sys.exc_info())
+        if ST.get("restos_v") != 1:                  # archivos de pruebas viejas: a la Papelera, una vez
+            try:
+                ido_ = restos_pruebas_limpiar()
+                ST["restos_v"] = 1
+                save_settings(dict(ST))
+                if ido_:
+                    log_event("INFO", "Archivos de pruebas viejas enviados a la Papelera", context=", ".join(ido_))
+            except Exception:
+                log_event("WARN", "No se pudieron sacar archivos de pruebas viejas", sys.exc_info())
         try:
             upd_scan(wait=True)                      # Descargas siempre; GitHub como mucho una vez por día
         except Exception:
@@ -20907,7 +20881,6 @@ def build_ui():
     def close():
         CIERRE["pedido"] = True
         caja("cerrar (Salir o actualizar)")
-        rastro_fin(forzar=True)                   # cierre normal: el rastro no es una caída
         try:
             root._qf_send(("quit",))              # el proceso del panel también se cierra
         except Exception:
@@ -23243,10 +23216,8 @@ def build_ui():
         def h(*a):
             ahora = time.time()
             if nombre == "ver" and ahora - QF.get("ver_t", 0) < 1.5:     # doble clic o clic repetido: uno solo
-                rastro_paso("Qt: clic repetido en la versión (ignorado)")
                 return
             QF["ver_t"] = ahora if nombre == "ver" else QF.get("ver_t", 0)
-            rastro_paso("Qt: acción " + nombre)
             QF_PEND.append((nombre, fn, a))
         return h
 
@@ -23269,11 +23240,7 @@ def build_ui():
         if app_ is None:
             return
         try:
-            if RASTRO["f"] is not None:
-                rastro_paso("Qt procesa eventos")
             app_.processEvents()
-            if RASTRO["f"] is not None:
-                rastro_paso("Qt terminó")
         except Exception:
             log_event("WARN", "Panel Qt: error al procesar eventos", sys.exc_info())
         qf_pend_correr()
@@ -23622,7 +23589,6 @@ def build_ui():
             ensure_poll()
 
     def upd_state(local, online, err, checked):
-        rastro_paso("resultado de la búsqueda (error: %s)" % bool(err))
         UPD["scan"] = False
         UPD["local"] = local or (None, None)
         if online is not None or checked:
