@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.70.1 Mi PC: "Liberar memoria" quedaba en "Liberando…" para siempre (la memoria se liberaba, pero la pantalla no se
+         enteraba). En ventana grande los datos llegan hasta el borde derecho y se ven más programas, en vez de
+         quedar todo corrido a la izquierda.
   1.70.0 Mi PC nueva: la PC por dentro. Se ve el gabinete con el procesador, la memoria, la placa de video y los
          discos; al tocar una pieza se ilumina y a la derecha aparecen sus datos y qué hacer con ella (liberar o probar
          la memoria, limpiar o abrir un disco, medir un juego...). Las piezas avisan en amarillo o rojo si la memoria
@@ -623,7 +626,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.70.0"
+VERSION = "1.70.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10758,7 +10761,7 @@ PCM_NAMES = {"chrome": "Google Chrome", "msedge": "Microsoft Edge", "msedgewebvi
              "epicwebhelper": "Epic Games", "eadesktop": "EA app", "battle.net": "Battle.net", "agent": "Battle.net",
              "explorer": "Explorador de Windows", "msmpeng": "Antivirus de Windows (Defender)",
              "dwm": "Ventanas de Windows (dwm)", "memory compression": "Memoria comprimida de Windows",
-             "spotify": "Spotify", "whatsapp": "WhatsApp", "obs64": "OBS Studio", "librehardwaremonitor": "LibreHardwareMonitor",
+             "claude": "Claude", "svchost": "Servicios de Windows", "spotify": "Spotify", "whatsapp": "WhatsApp", "obs64": "OBS Studio", "librehardwaremonitor": "LibreHardwareMonitor",
              "hwinfo64": "HWiNFO", "vmmem": "Máquina virtual / WSL", "vmmemwsl": "Máquina virtual / WSL",
              "searchhost": "Búsqueda de Windows", "onedrive": "OneDrive", "teams": "Microsoft Teams", "ms-teams": "Microsoft Teams"}
 PCM_UPTIME_WARN_D = 3          # días sin reiniciar a partir de los cuales conviene reiniciar
@@ -18248,7 +18251,7 @@ def build_ui():
         def work():
             d_ = {}
             for k_, f_ in (("discos", discos_fijos), ("hw", lambda: hw_details(si_)),
-                           ("procs", lambda: pcm_group(procesos_ram(), os.getpid())[:4]),
+                           ("procs", lambda: pcm_group(procesos_ram(), os.getpid())[:9]),
                            ("up", lambda: pcm_collect_quick().get("up"))):
                 try:
                     d_[k_] = f_()
@@ -18437,8 +18440,13 @@ def build_ui():
             dx_, dy_, dw_ = px(2), y + ch_ + px(18), W - px(4)
         else:
             dx_ = cw_ + px(44)
-            dy_, dw_ = y + px(4), min(W - cw_ - px(44), px(560))
+            dy_, dw_ = y + px(4), W - cw_ - px(44)
         yy = dy_
+        # 1.70.1: el detalle llega siempre hasta el borde derecho; en ventana grande los botones van uno al lado del
+        # otro (así no se estiran) y entran más renglones
+        dos_ = not ang_ and dw_ >= px(620)
+        if dos_:
+            yy += int(ch_ * 0.05)
 
         def tx(t_, f_, col_, dy=0, dx=0, w=None):
             nonlocal yy
@@ -18465,7 +18473,7 @@ def build_ui():
             nonlocal yy
             if not rs_:
                 return
-            yy += px(10)
+            yy += px(18) if dos_ else px(10)
             if titulo:
                 tx(titulo, F_ROWB, UI_MUT, px(6))
             for i_, (a_, b_) in enumerate(rs_):
@@ -18478,14 +18486,20 @@ def build_ui():
                                  font=F_ROWB, fill=CARD_FG, tags=("dyn",))
                 yy += rh_
 
-        def boton(txt, fn, verde=False, on=True, clave_=None):
+        def botones(*bs_):
+            """Botones de la pieza: (texto, función, principal, se puede tocar). Uno debajo del otro o, si hay ancho,
+            uno al lado del otro."""
             nonlocal yy
-            h_ = px(46) if verde else px(42)
-            c_ = STEAM_VERDE if verde else STEAM_GRIS
-            mipc_btn(dx_, yy, dw_, h_, txt, c_, on=on, font=F_HERO_B if verde else F_DESCB)
-            if on:
-                hits.append(((dx_, yy, dx_ + dw_, yy + h_), "pcb", (clave_ or txt, fn, txt, c_, verde)))
-            yy += h_ + px(10)
+            w1_ = (dw_ - px(12)) // 2 if dos_ else dw_
+            for n_, (txt, fn, verde, on) in enumerate(bs_):
+                h_ = px(46) if (verde or dos_) else px(42)
+                x1_ = dx_ + (n_ % 2) * (w1_ + px(12)) if dos_ else dx_
+                c_ = STEAM_VERDE if verde else STEAM_GRIS
+                mipc_btn(x1_, yy, w1_, h_, txt, c_, on=on, font=F_HERO_B if verde else F_DESCB)
+                if on:
+                    hits.append(((x1_, yy, x1_ + w1_, yy + h_), "pcb", (txt, fn, txt, c_, verde)))
+                if not dos_ or n_ % 2 or n_ == len(bs_) - 1:
+                    yy += h_ + px(10)
 
         def accion(nombre):
             """La tarjeta escondida de una acción, para saber si se puede tocar ahora."""
@@ -18501,13 +18515,12 @@ def build_ui():
                 grande("%.0f %%" % (rn_[0] * 100), "en uso", rn_[0], rn_[2])
                 tx(rn_[1], F_ROW, UI_MUT)
             yy += px(12)
-            boton("Liberando…" if MPC["ram_busy"] else "Liberar memoria", mipc_ram_free, verde=True,
-                  on=not MPC["ram_busy"])
+            botones(("Liberando…" if MPC["ram_busy"] else "Liberar memoria", mipc_ram_free, True, not MPC["ram_busy"]),
+                    ("Probar si anda bien (30 min)", lambda: card_go(BTN_RAM), False, accion(BTN_RAM)))
             if MPC["ram_msg"]:
-                tx(MPC["ram_msg"], F_ROW, CARD_FG, px(8))
-            boton("Probar si anda bien (30 min)", lambda: card_go(BTN_RAM), on=accion(BTN_RAM))
+                tx(MPC["ram_msg"], F_ROW, CARD_FG, px(4))
             filas("Lo que más usa ahora", [(p_["name"], ("%.1f GB" % (p_["ws_mb"] / 1024)) if p_["ws_mb"] >= 1000
-                                            else "%.0f MB" % p_["ws_mb"]) for p_ in inf.get("procs") or []])
+                                            else "%.0f MB" % p_["ws_mb"]) for p_ in (inf.get("procs") or [])[:9 if dos_ else 4]])
         elif sel in ("cpu", "gpu"):
             nom_, rs_ = hw.get(sel) or ("Procesador" if sel == "cpu" else "Placa de video", ())
             tx(n_cpu if sel == "cpu" else n_gpu, F_HERO, CARD_FG, px(2))
@@ -18517,9 +18530,9 @@ def build_ui():
                 grande(v_.split(" · ")[0], "ahora", None, None)
                 yy += px(6)
             if sel == "cpu":
-                boton("Revisar errores de hardware", lambda: card_go(BTN_CHECK), verde=True, on=accion(BTN_CHECK))
+                botones(("Revisar errores de hardware", lambda: card_go(BTN_CHECK), True, accion(BTN_CHECK)))
             else:
-                boton("Medir un juego", lambda: card_go(BTN_GAME), verde=True, on=accion(BTN_GAME))
+                botones(("Medir un juego", lambda: card_go(BTN_GAME), True, accion(BTN_GAME)))
             filas(None, list(rs_) + ([] if v_ else [("Temperatura", "Se ve al medir un juego")]))
         else:
             i_ = int(sel[1])
@@ -18532,11 +18545,12 @@ def build_ui():
                 grande("%.0f GB" % dd_["free_gb"], "libres", us_, LVL_COL_MAIN[lv_] if lv_ != "ok" else None)
                 tx("%.0f de %.0f GB ocupados" % (dd_["total_gb"] - dd_["free_gb"], dd_["total_gb"]) + (
                     "" if lv_ == "ok" else ". %s: conviene hacer lugar." % DISK_WORD[lv_]), F_ROW, UI_MUT, px(14))
+                ver_ = lambda: mipc_abrir_disco(dd_["letter"])
                 if i_ == 0:
-                    boton("Limpiar archivos basura", mipc_limpiar, verde=True)
-                    boton("Ver qué hay en el disco", lambda: mipc_abrir_disco(dd_["letter"]))
+                    botones(("Limpiar archivos basura", mipc_limpiar, True, True),
+                            ("Ver qué hay en el disco", ver_, False, True))
                 else:
-                    boton("Ver qué hay en el disco", lambda: mipc_abrir_disco(dd_["letter"]), verde=True)
+                    botones(("Ver qué hay en el disco", ver_, True, True))
                 filas("Tus otros discos", [("Disco %s" % o_["letter"], "%.0f GB libres de %.0f" % (
                     o_["free_gb"], o_["total_gb"])) for o_ in discos if o_ is not dd_])
             else:
@@ -23470,7 +23484,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"] or LINK["busy"]
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or MPC["ram_busy"] or MPC["busy"] or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"] or LINK["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 

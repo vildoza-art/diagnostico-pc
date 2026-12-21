@@ -10,9 +10,11 @@ d.hw_details = lambda si=None: {"cpu": ("AMD Ryzen 5 9600X 6-Core Processor", [(
     "gpu": ("AMD Radeon RX 9070 XT", [("Memoria de video", "16 GB"), ("Driver", "Adrenalin 26.11.1")]),
     "ram": ("Memoria RAM", [("Módulos", "2 × 16 GB"), ("Velocidad", "6400 MT/s")])}
 G = 2 ** 30
-d.procesos_ram = lambda: [{"N": "chrome", "I": 9, "W": 2.9 * G}, {"N": "steam", "I": 8, "W": .8 * G}, {"N": "Discord", "I": 7, "W": .5 * G}]
+d.procesos_ram = lambda: [{"N": "chrome", "I": 9, "W": 2.9 * G}, {"N": "steam", "I": 8, "W": .8 * G}, {"N": "Discord", "I": 7, "W": .5 * G}] + [
+    {"N": n, "I": 20 + i, "W": (.4 - i * .04) * G} for i, n in enumerate(("svchost", "explorer", "claude", "dwm", "MsMpEng", "OneDrive", "spotify"))]
 TRIM = []
-d.ram_trim = lambda *a, **k: (TRIM.append(1), {"before": 12700, "after": 10200, "n": 5, "skipped": 0})[1]
+import time                                          # 1.70.1: tarda como en la realidad (antes nadie leía la respuesta)
+d.ram_trim = lambda *a, **k: (time.sleep(1.6), TRIM.append(1), {"before": 12700, "after": 10200, "n": 5, "skipped": 0})[2]
 CAP = sys.argv[1] if len(sys.argv) > 1 else None
 GEO = sys.argv[2] if len(sys.argv) > 2 else "1280x800"
 root = d.build_ui(); ERR = []; R = {}
@@ -63,4 +65,4 @@ def e():
 def fin():
     if R.get("ok") and not ERR: print("OK ui_1700")
     root.destroy()
-root.after(300, paso(a, paso(b, paso(c, paso(e, None), 900), 900), 1500)); root.mainloop()
+root.after(300, paso(a, paso(b, paso(c, paso(e, None), 900), 3200), 1500)); root.mainloop()
