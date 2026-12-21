@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.74.0 Panel de la bandeja nuevo: arriba la imagen del último juego con sus FPS y Medir un juego en grande (mientras se
+         mide, hace cuánto y el botón para terminar); en el medio tres relojes (RAM, disco e internet), cada uno con su
+         acción; abajo Modo juego, Refrescar, Chequeo y PC Manager. Las explicaciones salen al dejar el mouse encima, y
+         con clic derecho en Refrescar se elige qué hacer. Costado: Red y Chequeo muestran su último resultado.
   1.73.0 Informes nuevo: la evolución de cada juego. Arriba se elige el juego (con su imagen) y un gráfico muestra cómo
          anduvo partida por partida: FPS promedio y 1 % bajo. Marca desde cuándo el juego corre con un tope de FPS. Al
          tocar una partida se ven sus datos, se abre su informe o se compara con otra (y avisa si no son del todo
@@ -639,7 +643,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.73.0"
+VERSION = "1.74.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -12604,7 +12608,7 @@ def qt_panel_clase():
     from PySide6.QtCore import Qt, QRectF, QPointF, QVariantAnimation, QEasingCurve, QTimer, QPropertyAnimation, QEvent
     from PySide6.QtGui import QPainter, QColor, QLinearGradient, QRadialGradient, QPainterPath, QPen, QPixmap, \
         QFont, QGuiApplication
-    from PySide6.QtWidgets import QApplication, QWidget, QLabel, QVBoxLayout, QHBoxLayout, QGridLayout, \
+    from PySide6.QtWidgets import QApplication, QWidget, QLabel, QVBoxLayout, QHBoxLayout, \
         QGraphicsDropShadowEffect
 
     def col(c, a=255):
@@ -12617,6 +12621,7 @@ def qt_panel_clase():
         def __init__(s, acento=None, hero=False, radio=R_CARD, sombra=True, accion=None):
             super().__init__()
             s.h, s.acento, s.hero, s.radio, s.accion = 0.0, acento, hero, radio, accion
+            s.cols, s.borde, s.accion2 = None, None, None     # (arriba, abajo) propios; borde; clic derecho
             s.enter_cb = s.leave_cb = None
             s.setAttribute(Qt.WA_Hover)
             if accion:
@@ -12652,6 +12657,13 @@ def qt_panel_clase():
         def mouseReleaseEvent(s, e):
             if s.accion and e.button() == Qt.LeftButton and s.rect().contains(e.position().toPoint()):
                 s.accion()
+            elif s.accion2 and e.button() == Qt.RightButton and s.rect().contains(e.position().toPoint()):
+                s.accion2()
+
+        def pintar(s, cols, borde=None):
+            if (cols, borde) != (s.cols, s.borde):
+                s.cols, s.borde = cols, borde
+                s.update()
 
         def mouseDoubleClickEvent(s, e):
             e.accept()                                   # el doble clic no se pasa al panel (el 2.º clic suelta igual)
@@ -12662,7 +12674,17 @@ def qt_panel_clase():
             r = QRectF(s.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
             path = QPainterPath()
             path.addRoundedRect(r, s.radio, s.radio)
-            if s.hero:                                   # botón principal verde, como el "Jugar" de Steam
+            if s.cols is not None:                       # colores propios; "" = transparente hasta pasar el mouse
+                if s.cols[0]:
+                    g = QLinearGradient(r.topLeft(), r.bottomLeft())
+                    g.setColorAt(0, QColor(s.cols[0]))
+                    g.setColorAt(1, QColor(s.cols[1]))
+                    p.fillPath(path, g)
+                p.fillPath(path, QColor(255, 255, 255, int(24 * s.h)))
+                if s.borde:
+                    p.setPen(QPen(QColor(s.borde), 1.5))
+                    p.drawPath(path)
+            elif s.hero:                                   # botón principal verde, como el "Jugar" de Steam
                 g = QLinearGradient(r.topLeft(), r.bottomLeft())
                 g.setColorAt(0, QColor(STEAM_VERDE[0]))
                 g.setColorAt(1, QColor(STEAM_VERDE[1]))
@@ -12762,42 +12784,78 @@ def qt_panel_clase():
                 p.drawRoundedRect(QRectF(r.left(), r.top(), max(r.height(), r.width() * s.frac), r.height()), rad, rad)
             p.end()
 
-    class Switch(QWidget):
-        def __init__(s):
+    class Anillo(Barra):
+        """La misma barra, en redondo: el reloj de la RAM, el disco o internet. frac None = una luz que da vueltas."""
+        def __init__(s, lado=80):
             super().__init__()
-            s.on, s.busy, s.k = False, False, 0.0
-            s.setFixedSize(40, 22)
+            s.setFixedSize(lado, lado)
             s.setAttribute(Qt.WA_TransparentForMouseEvents)
-            s.an = QVariantAnimation(s)
-            s.an.setDuration(180)
-            s.an.setEasingCurve(QEasingCurve.OutCubic)
-            s.an.valueChanged.connect(lambda v: (setattr(s, "k", float(v)), s.update()))
-
-        def poner(s, on, busy):
-            s.busy = busy
-            if on != s.on:
-                s.on = on
-                s.an.stop()
-                s.an.setStartValue(s.k)
-                s.an.setEndValue(1.0 if on else 0.0)
-                s.an.start()
-            s.update()
+            s.an.setDuration(1100)
 
         def paintEvent(s, e):
             p = QPainter(s)
             p.setRenderHint(QPainter.Antialiasing)
-            off, on = QColor(DARK["trough"]), QColor("#1a9fff")
-            k = s.k
-            c = QColor(int(off.red() + (on.red() - off.red()) * k), int(off.green() + (on.green() - off.green()) * k),
-                       int(off.blue() + (on.blue() - off.blue()) * k), int(off.alpha() + (255 - off.alpha()) * k))
-            if s.busy:
-                c = QColor(255, 255, 255, 60)
-            p.setPen(Qt.NoPen)
-            p.setBrush(c)
-            p.drawRoundedRect(QRectF(s.rect()), 11, 11)
-            p.setBrush(QColor("#ffffff"))
-            p.drawEllipse(QPointF(11 + 18 * k, 11), 8, 8)
+            g_ = s.width() * 0.09
+            r = QRectF(s.rect()).adjusted(g_ / 2 + 1, g_ / 2 + 1, -g_ / 2 - 1, -g_ / 2 - 1)
+            p.setPen(QPen(QColor("#0f1822"), g_))
+            p.drawEllipse(r)
+            pen = QPen(QColor(s.c1), g_)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            if s.an.state() == QVariantAnimation.Running:
+                p.drawArc(r, int((90 - 360 * s.ph) * 16), -80 * 16)
+            elif s.frac > 0.004:
+                p.drawArc(r, 90 * 16, -int(360 * 16 * s.frac))
             p.end()
+
+    class Portada(Card):
+        """La imagen del juego arriba del panel, oscurecida abajo para que se lea el nombre."""
+        def __init__(s, alto):
+            super().__init__(radio=0, sombra=False)
+            s.setFixedHeight(alto)
+            s.pm = s.pm_k = None
+
+        def poner(s, art, icono):
+            k = (art, icono, s.width(), s.devicePixelRatioF())
+            if k == s.pm_k:
+                return
+            s.pm_k, d = k, k[3]
+            w, h = int(s.width() * d), int(s.height() * d)
+            im = QPixmap(w, h)
+            im.fill(QColor("#22394f"))
+            p = QPainter(im)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            a = QPixmap(art) if art else QPixmap()
+            if not a.isNull():
+                a = a.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                p.drawPixmap(0, 0, a, (a.width() - w) // 2, int((a.height() - h) * 0.35), w, h)
+            else:                                        # sin imagen de Steam: degradé con el ícono del juego grande
+                g = QLinearGradient(0, 0, w, h)
+                g.setColorAt(0, QColor("#2f5876"))
+                g.setColorAt(1, QColor("#1b2838"))
+                p.fillRect(0, 0, w, h, g)
+                a = QPixmap(icono) if icono else QPixmap()
+                if not a.isNull():
+                    a = a.scaled(int(h * 0.5), int(h * 0.5), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    p.setOpacity(0.9)
+                    p.drawPixmap(int(w * 0.5 - a.width() / 2), int(h * 0.09), a)
+                    p.setOpacity(1.0)
+            g = QLinearGradient(0, 0, 0, h)
+            g.setColorAt(0.25, QColor(16, 24, 32, 0))
+            g.setColorAt(0.72, QColor(20, 29, 40, 190))
+            g.setColorAt(1, QColor(24, 35, 48, 250))
+            p.fillRect(0, 0, w, h, g)
+            p.end()
+            im.setDevicePixelRatio(d)
+            s.pm = im
+            s.update()
+
+        def paintEvent(s, e):
+            if s.pm is not None:
+                p = QPainter(s)
+                p.drawPixmap(0, 0, s.pm)
+                p.fillRect(s.rect(), QColor(255, 255, 255, int(12 * s.h)))
+                p.end()
 
     class Panel(QWidget):
         def __init__(s, api):
@@ -12808,36 +12866,55 @@ def qt_panel_clase():
             s.dpr = 1.0
             s.pix = {}
             lay = QVBoxLayout(s)
-            lay.setContentsMargins(14, 14, 14, 12)
-            lay.setSpacing(10)
+            lay.setContentsMargins(1, 1, 1, 1)
+            lay.setSpacing(0)
             s.lay = lay
-            # cabecera
-            hd = QHBoxLayout()
-            s.logo = QLabel()
-            hd.addWidget(s.logo)
-            tt = QVBoxLayout()
-            tt.setSpacing(0)
-            tt.addWidget(s.lbl("Diagnóstico", 13, QFont.DemiBold))
-            pj = s.lbl("PC · JUEGOS", 7.5, QFont.DemiBold, 255)
-            s.color(pj, DARK["neon"], 255)
-            tt.addWidget(pj)
-            hd.addLayout(tt)
-            hd.addStretch(1)
-            xb = Card(radio=9, sombra=False, accion=s.cerrar)
-            xb.setFixedSize(30, 30)
+            s.setStyleSheet("QToolTip { color: #e6edf3; background: #10161d; border: 1px solid #66c0f4; padding: 5px; }")
+
+            def caja_(esp, *mg):
+                h_ = QHBoxLayout()
+                h_.setContentsMargins(*mg)
+                h_.setSpacing(esp)
+                lay.addLayout(h_)
+                return h_
+            # 1.74.0: arriba, el último juego con su imagen
+            s.last = Portada(148)
+            pv = QVBoxLayout(s.last)
+            pv.setContentsMargins(16, 8, 10, 9)
+            pv.setSpacing(0)
+            ph = QHBoxLayout()
+            ph.addStretch(1)
+            xb = Card(radio=6, sombra=False, accion=s.cerrar)
+            xb.pintar(("#1b2838", "#171d25"))
+            xb.setFixedSize(28, 28)
+            xb.setToolTip("Cerrar el panel")
             xl = QHBoxLayout(xb)
             xl.setContentsMargins(0, 0, 0, 0)
             s.xi = QLabel()
             s.xi.setAlignment(Qt.AlignCenter)
             s.xi.setAttribute(Qt.WA_TransparentForMouseEvents)
             xl.addWidget(s.xi)
-            hd.addWidget(xb)
-            lay.addLayout(hd)
+            ph.addWidget(xb)
+            pv.addLayout(ph)
+            pv.addStretch(1)
+            pt = QHBoxLayout()
+            s.last_t = s.lbl("", 15, QFont.Bold, 255)
+            pt.addWidget(s.last_t, 1)
+            s.last_v = s.lbl("Ver informe", 9, QFont.DemiBold)
+            s.color(s.last_v, "#8fd3ff", 255)
+            s.last_v.setContentsMargins(0, 0, 6, 0)
+            pt.addWidget(s.last_v, 0, Qt.AlignVCenter)
+            pv.addLayout(pt)
+            s.last_s = s.lbl("", 9, QFont.Normal, 225)
+            s.last_s.setTextFormat(Qt.RichText)
+            pv.addWidget(s.last_s)
+            lay.addWidget(s.last)
             # aviso de versión nueva
-            s.upd = Card(accion=lambda: s.act("upd"))
+            s.upd = Card(sombra=False, accion=lambda: s.act("upd"))
             ul = QHBoxLayout(s.upd)
-            ul.setContentsMargins(12, 10, 12, 10)
+            ul.setContentsMargins(12, 8, 12, 8)
             s.upd_ic = QLabel()
+            s.upd_ic.setAttribute(Qt.WA_TransparentForMouseEvents)
             ul.addWidget(s.upd_ic)
             uc = QVBoxLayout()
             uc.setSpacing(1)
@@ -12846,191 +12923,116 @@ def qt_panel_clase():
             uc.addWidget(s.upd_t)
             uc.addWidget(s.upd_s)
             ul.addLayout(uc, 1)
-            lay.addWidget(s.upd)
-            # RAM y disco
-            fila = QHBoxLayout()
-            fila.setSpacing(10)
-            s.tiles = {}
-            for k in ("ram", "disk"):
-                c = Card(accion=lambda k=k: s.act(k))
-                v = QVBoxLayout(c)
-                v.setContentsMargins(12, 10, 12, 11)
-                v.setSpacing(2)
-                top = QHBoxLayout()
-                cl = QVBoxLayout()
-                cl.setSpacing(1)
-                lab = s.lbl("", 7.5, QFont.DemiBold, 170)
-                val = s.lbl("", 17, QFont.Bold)
-                cl.addWidget(lab)
-                cl.addWidget(val)
-                top.addLayout(cl)
-                top.addStretch(1)
-                ic = QLabel()
-                ic.setAttribute(Qt.WA_TransparentForMouseEvents)
-                top.addWidget(ic, 0, Qt.AlignTop)
-                v.addLayout(top)
-                sub = s.lbl("", 8.5, QFont.Normal, 190)
-                v.addWidget(sub)
-                v.addSpacing(4)
-                bar = Barra()
-                v.addWidget(bar)
-                fila.addWidget(c)
-                t = {"card": c, "lab": lab, "val": val, "ic": ic, "sub": sub, "bar": bar, "hover": False}
-                c.enter_cb = lambda t=t: (t.__setitem__("hover", True), s.pintar_tile(t))
-                c.leave_cb = lambda t=t: (t.__setitem__("hover", False), s.pintar_tile(t))
-                s.tiles[k] = t
-            lay.addLayout(fila)
-            # Refrescar PC (botón principal: un toque refresca, la flecha abre la lista)
-            h = Card(hero=True, accion=lambda: s.act("hero"))
-            hl = QHBoxLayout(h)
-            hl.setContentsMargins(12, 11, 8, 11)
-            s.hero_ic = QLabel()
-            s.hero_ic.setAttribute(Qt.WA_TransparentForMouseEvents)
-            hl.addWidget(s.hero_ic)
-            hc = QVBoxLayout()
-            hc.setSpacing(1)
-            hc.addWidget(s.lbl("Refrescar PC", 11.5, QFont.Bold))
-            s.hero_sub = s.lbl("", 8.5, QFont.Normal, 225, wrap=True)
-            hc.addWidget(s.hero_sub)
-            hl.addLayout(hc, 1)
-            hm = Card(radio=9, sombra=False, accion=lambda: s.act("hero_more", hm))
-            hm.setFixedSize(32, 32)
-            hml = QHBoxLayout(hm)
-            hml.setContentsMargins(0, 0, 0, 0)
-            s.hero_ch = QLabel()
-            s.hero_ch.setAlignment(Qt.AlignCenter)
-            s.hero_ch.setAttribute(Qt.WA_TransparentForMouseEvents)
-            hml.addWidget(s.hero_ch)
-            hl.addWidget(hm)
-            lay.addWidget(h)
-            s.up = s.lbl("", 8, QFont.Normal, 160, wrap=True)
-            s.up.setContentsMargins(4, 0, 0, 0)
-            lay.addWidget(s.up)
-            # lo que está haciendo el programa
-            s.st = Card(sombra=False)
+            s.upd_caja = QWidget()
+            uh = QHBoxLayout(s.upd_caja)
+            uh.setContentsMargins(16, 12, 16, 0)
+            uh.addWidget(s.upd)
+            lay.addWidget(s.upd_caja)
+            # medir un juego (o terminar) y sus opciones
+            s.btn = {}
+            fila = caja_(8, 16, 12, 16, 12)
+
+            def boton(txt, tam, accion, alto=46):
+                b_ = Card(radio=4, sombra=False, accion=accion)
+                b_.setFixedHeight(alto)
+                hb_ = QHBoxLayout(b_)
+                hb_.setContentsMargins(14, 0, 14, 0)
+                t_ = s.lbl(txt, tam, QFont.Bold, 255)
+                t_.setAlignment(Qt.AlignCenter)
+                hb_.addWidget(t_)
+                return b_, t_
+            b, tl = boton("Medir un juego", 11.5, lambda: s.act("game"))
+            z, zt = boton("Opciones", 9.5, lambda: s.act("game_zone", s.btn["game"]["zone"]))
+            z.pintar(STEAM_GRIS)
+            fila.addWidget(b, 1)
+            fila.addWidget(z)
+            s.btn["game"] = {"card": b, "t": tl, "zone": z, "zt": zt}
+            # lo que está haciendo el programa y el resultado de lo último que se tocó
+            s.st = QWidget()
             sl = QVBoxLayout(s.st)
-            sl.setContentsMargins(12, 10, 12, 11)
+            sl.setContentsMargins(16, 0, 16, 12)
             sl.setSpacing(6)
             s.st_t = s.lbl("", 9, QFont.DemiBold, wrap=True)
             sl.addWidget(s.st_t)
             s.st_b = Barra(4)
             sl.addWidget(s.st_b)
             lay.addWidget(s.st)
-            # los 4 botones
-            gr = QGridLayout()
-            gr.setSpacing(10)
-            s.btn = {}
-            for i, (k, t_, ic, ac) in enumerate((("game", "Medir un juego", "device-gamepad-2", "#a855f7"),
-                                                 ("pcm", "PC Manager", "adjustments", "#22c55e"),
-                                                 ("check", "Chequeo de la PC", "stethoscope", "#f59e0b"),
-                                                 ("informe", "Último informe", "report-analytics", "#6366f1"))):
-                b = Card(accion=lambda k=k: s.act(k))     # sin rayita de color arriba (como el diseño aprobado)
-                bl = QHBoxLayout(b)
-                bl.setContentsMargins(10, 9, 6 if k == "game" else 10, 9)
-                bl.setSpacing(8)
-                ic_ = QLabel()
-                ic_.setAttribute(Qt.WA_TransparentForMouseEvents)
-                bl.addWidget(ic_)
-                tl = s.lbl(t_, 9.5, QFont.DemiBold)
-                bl.addWidget(tl, 1)
-                z = None
-                if k == "game":
-                    z = Card(radio=8, sombra=False, accion=lambda: s.act("game_zone", s.btn["game"]["zone"]))
-                    z.setFixedSize(28, 28)
-                    zl = QHBoxLayout(z)
-                    zl.setContentsMargins(0, 0, 0, 0)
-                    zi = QLabel()
-                    zi.setAlignment(Qt.AlignCenter)
-                    zi.setAttribute(Qt.WA_TransparentForMouseEvents)
-                    zl.addWidget(zi)
-                    bl.addWidget(z)
-                    z.icon = zi
-                gr.addWidget(b, i // 2, i % 2)
-                s.btn[k] = {"card": b, "ic": ic_, "t": tl, "zone": z, "icon": ic}
-            lay.addLayout(gr)
-            # modo juego y red
-            s.rows = {}
-            for k, t_ in (("gm", "Modo juego"), ("net", "Red")):
-                c = Card(accion=lambda k=k: s.act(k))
-                cl = QHBoxLayout(c)
-                cl.setContentsMargins(12, 10, 12, 10)
-                ic_ = QLabel()
-                ic_.setAttribute(Qt.WA_TransparentForMouseEvents)
-                cl.addWidget(ic_, 0, Qt.AlignTop)
-                cc = QVBoxLayout()
-                cc.setSpacing(1)
-                top = QHBoxLayout()
-                top.setSpacing(6)
-                tl = s.lbl(t_, 9.5, QFont.DemiBold)
-                top.addWidget(tl)
-                extra = s.lbl("", 8, QFont.Normal, 150)
-                top.addWidget(extra)
-                pill = s.lbl("", 7.5, QFont.Bold)
-                top.addWidget(pill)
-                top.addStretch(1)
-                der = s.lbl("", 8, QFont.Normal, 170)
-                top.addWidget(der)
-                cc.addLayout(top)
-                sub = s.lbl("", 8.5, QFont.Normal, 175, wrap=True)
-                cc.addWidget(sub)
-                cl.addLayout(cc, 1)
-                sw = None
-                if k == "gm":
-                    sw = Switch()
-                    cl.addWidget(sw)
-                lay.addWidget(c)
-                s.rows[k] = {"card": c, "ic": ic_, "extra": extra, "pill": pill, "der": der, "sub": sub, "sw": sw}
-            # último juego
-            s.last = Card(accion=lambda: s.act("last"))
-            ll = QHBoxLayout(s.last)
-            ll.setContentsMargins(12, 10, 10, 10)
-            s.last_img = QLabel()
-            s.last_img.setAttribute(Qt.WA_TransparentForMouseEvents)
-            ll.addWidget(s.last_img, 0, Qt.AlignTop)
-            lc = QVBoxLayout()
-            lc.setSpacing(1)
-            lt = QHBoxLayout()
-            s.last_t = s.lbl("", 9.5, QFont.DemiBold)
-            lt.addWidget(s.last_t)
-            lt.addStretch(1)
-            s.last_p = s.lbl("", 7.5, QFont.Bold)
-            lt.addWidget(s.last_p)
-            lc.addLayout(lt)
-            s.last_l = [s.lbl("", 8.5, QFont.Normal, 175, wrap=True) for _i in range(3)]
-            for l_ in s.last_l:
-                l_.setTextFormat(Qt.RichText)
-                lc.addWidget(l_)
-            ll.addLayout(lc, 1)
-            s.last_ch = QLabel()
-            s.last_ch.setAttribute(Qt.WA_TransparentForMouseEvents)
-            ll.addWidget(s.last_ch)
-            lay.addWidget(s.last)
+            # los tres relojes
+            fila = caja_(4, 12, 0, 12, 8)
+            s.tiles = {}
+            for k in ("ram", "disk", "net"):
+                c = Card(radio=8, sombra=False, accion=lambda k=k: s.act(k))
+                c.pintar(("", ""))
+                v = QVBoxLayout(c)
+                v.setContentsMargins(4, 5, 4, 6)
+                v.setSpacing(1)
+                an = Anillo(82)
+                va = QVBoxLayout(an)
+                va.setContentsMargins(4, 4, 4, 6)
+                va.setSpacing(0)
+                val = s.lbl("", 12.5, QFont.Bold, 255)
+                sub = s.lbl("", 7.5, QFont.Normal, 170)
+                va.addStretch(1)
+                for l_ in (val, sub):
+                    l_.setAlignment(Qt.AlignCenter)
+                    va.addWidget(l_)
+                va.addStretch(1)
+                v.addWidget(an, 0, Qt.AlignHCenter)
+                lab = s.lbl("", 9.5, QFont.Bold, 255)
+                ac = s.lbl("", 9, QFont.DemiBold)
+                for l_ in (lab, ac):
+                    l_.setAlignment(Qt.AlignCenter)
+                    v.addWidget(l_)
+                fila.addWidget(c, 1)
+                s.tiles[k] = {"card": c, "bar": an, "val": val, "sub": sub, "lab": lab, "ac": ac}
+            s.msg = s.lbl("", 9, QFont.DemiBold, 255, wrap=True)
+            s.msg.setAlignment(Qt.AlignCenter)
+            s.msg.setContentsMargins(16, 0, 16, 10)
+            lay.addWidget(s.msg)
+            # cuatro botones rápidos
+            fila = caja_(8, 14, 2, 14, 14)
+            for k, t_, ic in (("gm", "Modo juego", "rocket"), ("hero", "Refrescar", "refresh"),
+                              ("check", "Chequeo", "stethoscope"), ("pcm", "PC Manager", "adjustments")):
+                b = Card(radio=8, sombra=False, accion=lambda k=k: s.act(k))
+                b.pintar(("#22303f", "#22303f"))
+                v = QVBoxLayout(b)
+                v.setContentsMargins(2, 11, 2, 9)
+                v.setSpacing(1)
+                il = QLabel()
+                il.setFixedSize(32, 32)
+                il.setAttribute(Qt.WA_TransparentForMouseEvents)
+                v.addWidget(il, 0, Qt.AlignHCenter)
+                v.addSpacing(5)
+                tl = s.lbl(t_, 8.5, QFont.Bold, 255)
+                sb = s.lbl("", 8, QFont.Normal, 175)
+                for l_ in (tl, sb):
+                    l_.setAlignment(Qt.AlignCenter)
+                    v.addWidget(l_)
+                b.setMinimumWidth(10)
+                fila.addWidget(b, 1)
+                s.btn[k] = {"card": b, "ic": il, "t": tl, "sub": sb, "icon": ic}
+            s.btn["hero"]["card"].accion2 = lambda: s.act("hero_more", s.btn["hero"]["card"])
             # pie
-            pie = QHBoxLayout()
-            s.pie_ic = {}
-            for k, t_ in (("abrir", "Abrir ventana"), ("salir", "Salir")):
-                pb = Card(radio=14, sombra=False, accion=lambda k=k: s.act(k))
-                pb.setFixedHeight(30)
+            pie_ = Card(radio=0, sombra=False)
+            pie_.pintar(("#171a21", "#171a21"))
+            pie = QHBoxLayout(pie_)
+            pie.setContentsMargins(8, 4, 8, 4)
+            for k, t_, pe_ in (("abrir", "Abrir el programa", QFont.Bold), ("ver", "", QFont.Normal), ("salir", "Salir", QFont.DemiBold)):
+                pb = Card(radio=4, sombra=False, accion=lambda k=k: s.act(k))
+                pb.pintar(("", ""))
+                pb.setFixedHeight(28)
                 pl = QHBoxLayout(pb)
-                pl.setContentsMargins(10, 0, 12, 0)
-                pl.setSpacing(6)
-                pi = QLabel()
-                pi.setAttribute(Qt.WA_TransparentForMouseEvents)
-                pl.addWidget(pi)
-                pl.addWidget(s.lbl(t_, 8.5, QFont.DemiBold))
-                s.pie_ic[k] = pi
-                if k == "salir":
-                    pie.addStretch(1)
-                    vb = Card(radio=12, sombra=False, accion=lambda: s.act("ver"))   # versión: busca o instala
-                    vb.setFixedHeight(26)
-                    vl = QHBoxLayout(vb)
-                    vl.setContentsMargins(10, 0, 10, 0)
-                    s.ver = s.lbl("", 8, QFont.Normal, 150)
-                    vl.addWidget(s.ver)
-                    pie.addWidget(vb)
+                pl.setContentsMargins(8, 0, 8, 0)
+                l_ = s.lbl(t_, 9, pe_, 235)
+                pl.addWidget(l_)
+                if k == "ver":
+                    s.ver = l_
+                    pb.setToolTip("Buscar una versión nueva")
                     pie.addStretch(1)
                 pie.addWidget(pb)
-            lay.addLayout(pie)
+                if k == "ver":
+                    pie.addStretch(1)
+            lay.addWidget(pie_)
             s.timer = QTimer(s)
             s.timer.timeout.connect(s.refrescar)
             s.timer.start(500)
@@ -13063,18 +13065,6 @@ def qt_panel_clase():
             if getattr(l_, "_px", None) is not px_:
                 l_._px = px_
                 l_.setPixmap(px_)
-
-        @staticmethod
-        def pill(l_, texto, fg, bg):
-            if not texto:
-                l_.hide()
-                return
-            l_.setText(texto)
-            css_ = "color: %s; background: %s; border-radius: 7px; padding: 0px 6px;" % (fg, bg)
-            if getattr(l_, "_css", None) != css_:
-                l_._css = css_
-                l_.setStyleSheet(css_)
-            l_.show()
 
         def png(s, clave, hacer):
             """Imagen del programa (PNG) a la resolución de la pantalla, en caché."""
@@ -13111,17 +13101,6 @@ def qt_panel_clase():
             QTimer.singleShot(120, s.refrescar)
 
         # ---- datos
-        def pintar_tile(s, t):
-            m = t.get("m")
-            if not m:
-                return
-            if t["hover"] and not m.get("busy") and m.get("accion"):
-                t["lab"].setText("TOCÁ PARA LIBERAR")
-                s.color(t["lab"], "#22d3ee", 255)
-            else:
-                t["lab"].setText(m["label"].upper())
-                s.color(t["lab"], "#22d3ee" if m.get("busy") else "#ffffff", 255 if m.get("busy") else 170)
-
         def refrescar(s):
             if s.cerrando:
                 return
@@ -13132,112 +13111,64 @@ def qt_panel_clase():
                 return
             alto0 = s.sizeHint().height()
             s.dpr = s.devicePixelRatioF() or 1.0
-            if s.logo.pixmap() is None or s.logo.pixmap().isNull():
-                lg = QPixmap()                       # el logo grande del programa achicado (nítido, no el .ico)
-                lg.loadFromData(base64.b64decode("".join(APP_ICON_96)))
-                if not lg.isNull():
-                    lg = lg.scaled(int(34 * s.dpr), int(34 * s.dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                    lg.setDevicePixelRatio(s.dpr)
-                s.logo.setPixmap(lg if not lg.isNull() else s.tile("device-desktop", 34, ("#8b5cf6", "#22d3ee")))
-            s.ponpix(s.xi, s.linea("x", 15, "#d6dbea"))
-            s.ponpix(s.hero_ic, s.tile("refresh", 36))
-            s.ponpix(s.hero_ch, s.linea("chevron-right", 18, "#ffffff"))
-            s.hero_sub.setText(m.get("hero_sub") or "")
+            s.ponpix(s.xi, s.linea("x", 15, "#ffffff"))
+            # el juego
+            L = m["last"]
+            s.last.poner(L.get("art"), L.get("img"))
+            rep_ = bool(L.get("rep"))
+            s.last_t.setText(s.last_t.fontMetrics().elidedText(L["title"], Qt.ElideRight, 245 if rep_ else 330))
+            s.last_s.setText(L["sub"])
+            s.last_v.setVisible(rep_)
+            s.last.accion = (lambda: s.act("last")) if rep_ else None
+            s.last.setCursor(Qt.PointingHandCursor if rep_ else Qt.ArrowCursor)
+            s.last.setToolTip(L.get("tip") or "")
             # versión nueva
             u = m.get("upd")
-            s.upd.setVisible(bool(u))
+            s.upd_caja.setVisible(bool(u))
             if u:
                 s.ponpix(s.upd_ic, s.tile("cloud-download", 30))
                 s.upd_t.setText(u["title"])
                 s.upd_s.setText(u["sub"])
-            # RAM y disco
-            for k in ("ram", "disk"):
-                t, d = s.tiles[k], m[k]
-                t["m"] = d
-                t["val"].setText(d["value"])
-                sub_ = (d.get("word") or "") + d["sub"]
-                t["sub"].setText(sub_)
-                s.color(t["sub"], d.get("sub_col") or "#ffffff", 255 if d.get("sub_col") else 190)
-                s.ponpix(t["ic"], s.tile(d["icon"], 28))
-                t["bar"].poner(None if d.get("busy") else d["frac"], d["col"], d["col"])
-                t["card"].accion = (lambda k=k: s.act(k)) if d.get("accion") else None
-                s.pintar_tile(t)
-            # tiempo sin reiniciar
-            up = m.get("uptime")
-            s.up.setVisible(bool(up))
-            if up:
-                s.up.setText(up[0])
-                s.color(s.up, up[1], 255 if up[1] != "#ffffff" else 160)
+            # medir
+            g = m["game"]
+            b = s.btn["game"]
+            b["t"].setText(g["text"])
+            b["card"].pintar(tuple(g["cols"]) if g["enabled"] else ("#2c333e", "#282f39"))
+            s.color(b["t"], "#ffffff", 255 if g["enabled"] else 120)
+            b["card"].accion = (lambda: s.act("game")) if g["enabled"] else None
+            b["zone"].setVisible(bool(g.get("mode")))
+            b["zt"].setText("¿Seguro?" if g.get("armed") else ("Cancelar" if g.get("mode") == "cancel" else "Opciones"))
+            s.color(b["zt"], "#ff8a8a" if g.get("armed") else "#ffffff", 255)
             # estado
             st = m.get("status")
             s.st.setVisible(bool(st))
             if st:
                 s.st_t.setText(st[0])
                 s.st_b.poner(None if st[1] is None else st[1] / 100.0)
-            # botones
-            g = m["game"]
-            b = s.btn["game"]
-            b["t"].setText(g["text"])
-            s.color(b["t"], "#ff8a8a" if g.get("armed") else "#ffffff", 255 if g["enabled"] else 120)
-            s.ponpix(b["ic"], s.tile(g["icon"], 28, None if g["enabled"] else TILE_GRIS))
-            b["card"].accion = (lambda: s.act("game")) if g["enabled"] else None
-            z = b["zone"]
-            z.setVisible(bool(g.get("mode")))
-            if g.get("mode") == "cancel":
-                s.ponpix(z.icon, s.linea("x", 14, "#ff8a8a"))
-            elif g.get("mode"):
-                s.ponpix(z.icon, s.linea("chevron-down-bold", 14, "#d6dbea"))
-            for k in ("pcm", "check", "informe"):
-                s.ponpix(s.btn[k]["ic"], s.tile(s.btn[k]["icon"], 28))
-            # modo juego
-            gm, r_ = m["gm"], s.rows["gm"]
-            s.ponpix(r_["ic"], s.tile("rocket", 30, tile_grad(gm["col"]) if gm.get("col") else None))
-            r_["extra"].hide()
-            s.pill(r_["pill"], "…" if gm["busy"] else "", "#7ab8ff", "rgba(80,140,255,0.22)")
-            r_["der"].hide()
-            r_["sub"].setText(gm["sub"])
-            r_["sw"].poner(gm["on"], gm["busy"])
-            # red
-            n, r_ = m["net"], s.rows["net"]
-            s.ponpix(r_["ic"], s.tile(n["icon"], 30, tile_grad(n["col"]) if n.get("col") else None))
-            r_["extra"].setText(n.get("link") or "")
-            r_["extra"].setVisible(bool(n.get("link")))
-            p_ = n.get("pill")
-            s.pill(r_["pill"], p_[0] if p_ else "", p_[1] if p_ else "", p_[2] if p_ else "")
-            r_["der"].setText(n.get("ping") or "")
-            r_["der"].setVisible(bool(n.get("ping")))
-            r_["sub"].setText(n["sub"])
-            s.color(r_["sub"], n.get("sub_col") or "#ffffff", 255 if n.get("sub_col") else 175)
-            # último juego
-            L = m.get("last")
-            s.last.setVisible(bool(L))
-            if L:
-                img = s.pix.get(("img", L.get("img")))
-                if img is None:
-                    img = QPixmap()
-                    if L.get("img"):
-                        img.load(L["img"])
-                        if not img.isNull():
-                            img = img.scaled(int(30 * s.dpr), int(30 * s.dpr), Qt.KeepAspectRatio,
-                                             Qt.SmoothTransformation)
-                            img.setDevicePixelRatio(s.dpr)
-                    s.pix[("img", L.get("img"))] = img
-                s.last_img.setPixmap(img if not img.isNull() else s.tile("device-gamepad-2", 30))
-                s.last_t.setText(L["title"])
-                pl = L.get("pill")
-                s.pill(s.last_p, pl[0] if pl else "", pl[1] if pl else "", pl[2] if pl else "")
-                for i, l_ in enumerate(s.last_l):
-                    if i < len(L["lines"]):
-                        l_.setText(L["lines"][i])
-                        l_.show()
-                    else:
-                        l_.hide()
-                s.ponpix(s.last_ch, s.linea("chevron-right", 14, "#9aa3b8") if L.get("rep") else QPixmap())
-                s.last.accion = (lambda: s.act("last")) if L.get("rep") else None
-                s.last.setCursor(Qt.PointingHandCursor if L.get("rep") else Qt.ArrowCursor)
-            # pie
-            s.ponpix(s.pie_ic["abrir"], s.linea("app-window", 14, "#cfd6ee"))
-            s.ponpix(s.pie_ic["salir"], s.linea("power", 14, "#cfd6ee"))
+            # relojes
+            for k in ("ram", "disk", "net"):
+                t, d = s.tiles[k], m[k]
+                t["val"].setText(d["value"])
+                t["sub"].setText(d["sub"])
+                t["lab"].setText(d["label"])
+                t["ac"].setText(d["ac"])
+                s.color(t["ac"], "#66c0f4", 255 if d.get("accion") else 0)
+                t["bar"].poner(None if d.get("busy") else d["frac"], d["col"], d["col"])
+                t["card"].accion = (lambda k=k: s.act(k)) if d.get("accion") else None
+                t["card"].setToolTip(d.get("tip") or "")
+            mg = m.get("msg")
+            s.msg.setVisible(bool(mg))
+            if mg:
+                s.msg.setText(mg[0])
+                s.color(s.msg, mg[1], 255)
+            # botones rápidos
+            for k in ("gm", "hero", "check", "pcm"):
+                b, d = s.btn[k], m["rapidos"][k]
+                s.ponpix(b["ic"], s.tile(b["icon"], 32))
+                b["sub"].setText(d["sub"])
+                s.color(b["sub"], d.get("col") or "#ffffff", 255 if d.get("col") else 175)
+                b["card"].pintar(("#24506e", "#24506e") if d.get("on") else ("#22303f", "#22303f"), "#66c0f4" if d.get("on") else None)
+                b["card"].setToolTip(d.get("tip") or "")
             s.ver.setText(m["ver"][0])
             s.color(s.ver, m["ver"][1], 255 if m["ver"][1] != "#ffffff" else 150)
             if s.isVisible() and abs(s.sizeHint().height() - alto0) > 1:
@@ -18726,6 +18657,23 @@ def build_ui():
         return deck_img(("navbg", w, h), lambda: photo_rgba(*card_rgba(
             w, h, 0, 0, f_, f_, f_, face_a=1.0 if DK else 0.94, bw=0.0)))
 
+    def nav_dato(key):
+        """(texto, nivel) del último resultado de Red o de Chequeo para mostrar en la barra lateral, o None."""
+        try:
+            if key == "red":
+                r_ = red_ultimo()
+                if r_ and r_.get("grade"):
+                    med_ = ((r_.get("phases") or {}).get("idle") or {}).get("med")
+                    return ("%.0f ms" % med_ if med_ is not None else "sin internet"), r_["grade"][1]
+            elif key == "chequeo":
+                nv_ = [x_["niv"] for x_ in (chq_ultimo() or {}).get("pr") or () if x_["niv"]]
+                n_ = len(nv_) - nv_.count("ok")
+                if nv_:
+                    return ("%d aviso%s" % (n_, "" if n_ == 1 else "s"), "bad" if "bad" in nv_ else "warn") if n_ else ("Bien", "ok")
+        except Exception:
+            pass
+        return None
+
     def side_draw():
         """Barra lateral fija (no se mueve con la rueda): logo, secciones y abajo Opciones, Detalles y Reportar."""
         deck.delete("side")
@@ -18800,6 +18748,10 @@ def build_ui():
                     tw_, h_ - px(12), DK_FACE[0], DK_FACE[2]))
                 deck.create_text(Wn + px(16), y_ + h_ // 2, anchor="w", text=text, font=F_NAV, fill=CARD_FG,
                                  tags=("side",))
+            v_ = nav_dato(key) if not cmp_ and run_pg != key else None
+            if v_:                                    # 1.74.0: el último resultado, sin entrar a la pantalla
+                deck.create_text(x1_ - px(10), y_ + h_ // 2, anchor="e", text=v_[0], font=F_DESCB,
+                                 fill=LVL_COL_MAIN.get(v_[1], UI_MUT), tags=("side",))
             if run_pg == key and not sel:             # hay una tarea en curso en esa sección: puntito de color
                 r_ = max(3, px(4))
                 cx_ = x1_ - px(14)
@@ -19333,6 +19285,8 @@ def build_ui():
             log_event("WARN", "No se pudo guardar el resultado de la red", sys.exc_info())
         if NAV["page"] == "red":
             deck_render()
+        else:
+            side_draw()
 
     def red_sel(k_):
         REDP["sel"] = None if REDP["sel"] == k_ else k_       # tocar de nuevo la misma: vuelve al resumen
@@ -19570,6 +19524,8 @@ def build_ui():
             CHQ["parcial"] = pr_
         if NAV["page"] == "chequeo":
             deck_render()
+        elif fin:
+            side_draw()
 
     def chq_sel(i_):
         CHQ["sel"] = i_
@@ -20164,6 +20120,10 @@ def build_ui():
         return yb_ + px(18)
 
     root._inf = INF
+    root._S = S                                       # (para las pruebas automáticas)
+    root._last_refresh = lambda: refresh_last()
+    root._red_test = lambda r_: (ST.update(red_ult=r_), side_draw())
+    root._chq_test = lambda r_: (ST.update(chq_ult=r_), side_draw())
     root._chq = CHQ
     root._red = REDP
     root._mipc = MPC                                  # para las pruebas automáticas
@@ -26709,54 +26669,42 @@ def build_ui():
 
     def qf_tile_ram():
         d_ = (QF["data"] or {}).get("ram")
-        t_ = {"label": "RAM en uso", "icon": "stack-2", "busy": bool(FLY.get("ram_busy")), "accion": True,
-              "word": "", "sub_col": None}
+        t_ = {"label": "RAM", "busy": bool(FLY.get("ram_busy")), "accion": True, "sub": "en uso", "ac": "Liberar"}
         if not d_ or not d_.get("total_mb"):
-            t_.update(value="—", sub="no se pudo leer", frac=0, col=qf_lvl("na"), accion=False)
+            t_.update(value="—", sub="sin leer", frac=0, col=qf_lvl("na"), accion=False)
             return t_
-        pct = 100.0 * d_["used_mb"] / d_["total_mb"]
-        t_.update(value="%.0f %%" % pct, sub="%.1f de %.1f GB" % (d_["used_mb"] / 1024, d_["total_mb"] / 1024),
-                  frac=pct / 100.0, col=qf_lvl("bad" if pct >= 90 else ("warn" if pct >= 80 else "ok")))
-        if t_["busy"]:
-            t_["label"] = "Liberando…"
         r_ = QF.get("ram_res")
-        if r_:
-            msg_, ok_, new_ = r_
-            t_["sub"] = msg_
-            if ok_ is not None:
-                t_["word"], t_["sub_col"] = ("✓ ", LVL_COL["ok"]) if ok_ else ("✖ ", LVL_COL["bad"])
-            if new_ is not None:
-                t_.update(value="%.0f %%" % new_, frac=new_ / 100.0)
+        pct = r_[2] if r_ and r_[2] is not None else 100.0 * d_["used_mb"] / d_["total_mb"]
+        t_.update(value="%.0f %%" % pct, frac=pct / 100.0, tip="%.1f de %.1f GB en uso.\nTocá para liberar." % (
+            d_["used_mb"] / 1024, d_["total_mb"] / 1024), col=qf_lvl("bad" if pct >= 90 else "warn") if pct >= 80 else "#66c0f4")
+        if t_["busy"]:
+            t_["ac"] = "Liberando…"
         return t_
 
     def qf_tile_disk():
         c_ = (QF["data"] or {}).get("c")
-        t_ = {"label": "Libre en C:", "icon": "database", "busy": bool(FLY.get("disk_busy")), "accion": True,
-              "word": "", "sub_col": None}
+        t_ = {"label": "Disco C:", "busy": bool(FLY.get("disk_busy")), "accion": True, "sub": "GB libres", "ac": "Limpiar"}
         if not c_ or not c_.get("total_gb"):
-            t_.update(value="—", sub="no se pudo leer", frac=0, col=qf_lvl("na"), accion=False)
+            t_.update(value="—", sub="sin leer", frac=0, col=qf_lvl("na"), accion=False)
             return t_
-        free_ = c_["free_gb"]
         r_ = QF.get("disk_res")
-        if r_ and r_[2] is not None:
-            free_ = r_[2]
+        free_ = r_[2] if r_ and r_[2] is not None else c_["free_gb"]
         fp = 100.0 * free_ / c_["total_gb"]
-        t_.update(label="Libre en %s" % c_["letter"], value="%.0f GB" % free_, sub="%.0f %% libre" % fp,
-                  frac=1 - fp / 100.0, col=qf_lvl(disk_level(free_, c_["total_gb"])))
+        lv_ = disk_level(free_, c_["total_gb"])
+        t_.update(label="Disco %s" % c_["letter"], value="%.0f" % free_, frac=1 - fp / 100.0,
+                  tip="Queda libre el %.0f %%.\nTocá para borrar temporales." % fp, col="#66c0f4" if lv_ == "ok" else qf_lvl(lv_))
         if t_["busy"]:
-            t_["label"] = "Liberando espacio…"
-        if r_:
-            t_["sub"] = r_[0]
-            if r_[1] is not None:
-                t_["word"], t_["sub_col"] = ("✓ ", LVL_COL["ok"]) if r_[1] else ("✖ ", LVL_COL["bad"])
+            t_["ac"] = "Limpiando…"
         return t_
 
     def qf_game():
-        gt_, gi_, ge_ = fly_game_state()
+        gt_, _gi, ge_ = fly_game_state()
         mode_ = "menu" if (gt_ == "Medir un juego" and ge_) else (
             "cancel" if (gt_ == "Terminar y ver" and PG.get("cancel")) else None)
         armed_ = mode_ == "cancel" and time.time() - FLY.get("cancel_arm", 0) <= 4
-        return {"text": "¿Cancelar?" if armed_ else gt_, "icon": gi_, "enabled": ge_, "mode": mode_, "armed": armed_}
+        mide_ = gt_ == "Terminar y ver"
+        return {"text": "Terminar y ver resultado" if mide_ else gt_, "enabled": ge_, "mode": mode_, "armed": armed_,
+                "cols": ("#58b4ea", "#2f7fb5") if mide_ else STEAM_VERDE}
 
     def qf_gm():
         if GM["busy"]:
@@ -26770,31 +26718,30 @@ def build_ui():
         return {"on": False, "busy": False, "col": None, "sub": "Pausa actualizaciones y búsqueda, y libera RAM"}
 
     def qf_net():
-        nic_name, link_txt = link_look()
-        n_ = {"icon": nic_name, "link": link_txt, "pill": None, "ping": "", "sub_col": None, "col": None}
-
-        def pill(text, kind):
-            bgp, fgp = PILL[kind]
-            return (text, fgp, bgp) if text else None
-        if NET["busy"]:
-            n_["col"] = FC_BASE["acc"]
-            if NET.get("cancel") is not None and NET["cancel"].is_set():
-                n_.update(pill=pill("Cancelando…", "run"), sub="Cortando las descargas de prueba…")
+        """El reloj de internet: el ping de la última prueba (del panel o de la ventana). No mide nada de fondo."""
+        _ic, link_txt = link_look()
+        t_ = {"label": "Internet", "busy": bool(NET["busy"]), "accion": True, "ac": "Probar", "value": "—", "sub": "sin probar",
+              "frac": 0, "col": "#66c0f4", "tip": "Prueba la red para jugar online (30 segundos)."}
+        r_ = red_ultimo()
+        med_ = (((r_ or {}).get("phases") or {}).get("idle") or {}).get("med")
+        if r_ and r_.get("grade"):
+            P3, lvl = r_["phases"], r_["grade"][1]
+            t_["col"] = "#8fe05a" if lvl == "ok" else LVL_COL.get(lvl, LVL_COL["warn"])
+            if med_ is not None:
+                t_.update(value="%.0f" % med_, sub="ms", frac=min(1.0, max(0.04, med_ / 100.0)))
             else:
-                n_.update(pill=pill("Probando…", "run"),
-                          sub="30 s · tocá de nuevo para cancelar (o cerrá el panel: te aviso al terminar)")
-        elif NET["note"]:
-            n_.update(col=LVL_COL["warn"], sub=NET["note"], sub_col=LVL_COL["warn"])
-        elif NET["last"]:
-            word, lvl, _tip = NET["last"]["grade"]
-            P3 = NET["last"]["phases"]
-            why = net_reason(P3["idle"], P3["down"], P3["up"])
-            n_.update(col=LVL_COL.get(lvl), pill=pill(NET_SHORT.get(word, word), lvl if lvl in PILL else "warn"),
-                      ping=("%.0f ms" % P3["idle"]["med"]) if P3["idle"]["med"] is not None else "",
-                      sub="%s · tocá para repetir" % (why[:1].upper() + why[1:]))
-        else:
-            n_["sub"] = "Probar la red para jugar online (30 s)"
-        return n_
+                t_.update(sub="sin internet", frac=1.0)
+            try:
+                why = net_reason(P3["idle"], P3["down"], P3["up"])
+                t_["tip"] = "Última prueba%s: %s.\nTocá para repetirla." % (
+                    " " + ago_text(r_["t"]) if r_.get("t") else "", (why[:1].lower() + why[1:]).rstrip("."))
+            except Exception:
+                pass
+        if link_txt:
+            t_["tip"] = "Conectado por %s.\n" % link_txt + t_["tip"]
+        if t_["busy"]:
+            t_.update(ac="Cancelar", tip="Podés cerrar el panel: te aviso al terminar.")
+        return t_
 
     def qf_upd():
         av = upd_available()
@@ -26807,62 +26754,53 @@ def build_ui():
         return None
 
     def qf_last():
+        """El juego de arriba del panel: nombre, imagen y un renglón (cuándo, FPS y cómo anduvo, o que se está midiendo)."""
         try:
             sd_, sm_ = latest_session()
         except Exception:
             sd_, sm_ = None, None
-        top = steam_top_newer(sd_, sm_)
         esc = _html.escape
-        mut = "rgba(255,255,255,0.68)"
+        color_ = lambda t_, c_: '<b style="color:%s">%s</b>' % (c_, esc(t_))
 
-        def grado(sm__):
+        def medido(sm__):
             color, word = session_grade(sm__)
-            return word, LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), FC_BASE["fg"])
+            return "%.0f FPS, 1 %% bajo %.0f&nbsp;&nbsp;" % (sm__["avg_fps"], sm__.get("low1_fps") or 0) + color_(
+                word, LVL_COL.get({"#1f9d55": "ok", "#d03b3b": "bad"}.get(color, "warn"), "#ffffff"))
+
+        def arte(a_, g_=None):
+            ap_ = a_.get("appid") if a_ else None
+            if ap_:
+                if ap_ not in ARTE:
+                    ARTE[ap_] = steam_art(ap_)
+                return ARTE[ap_]
+            return inf_juego_info(g_, [])[1] if g_ else None
+        if S["pm"] is not None:
+            ab_ = next((a_ for a_ in (STEAM_UI.get("st") or [])[:1] + (STEAM_UI.get("pf") or []) if a_.get("running")), None)
+            mi_ = int(max(0, time.time() - S.get("game_t0", time.time())) // 60)
+            return {"title": steam_name(ab_) if ab_ else "Midiendo tu juego", "art": arte(ab_), "img": None, "rep": False, "dir": None,
+                    "sub": color_("Midiendo hace %d min" % mi_ if mi_ else "Empezó recién a medir", "#8fe05a")}
+        top = steam_top_newer(sd_, sm_)
         if top is not None:
             md_, msm_ = top.get("match") or (None, None)
-            when_ = "Abierto ahora" if top.get("running") else "Última vez " + ago_text(top["last"])
-            if top.get("src") == "steam":
-                when_ += " · %s en total (Steam)" % (human_dur(top["mins"] * 60) if top.get("mins") else "sin horas")
-            lines = ['<span style="color:%s">%s</span>' % (mut, esc(when_))]
-            if msm_:
-                word, gc_ = grado(msm_)
-                lines.append('<span style="color:%s">%s</span><b style="color:%s">%s</b>' % (
-                    mut, esc("Medido %s · %.0f FPS · " % (session_when_text(md_), msm_["avg_fps"])), gc_, esc(word)))
-            else:
-                lines.append('<span style="color:%s">%s</span>' % (mut, "Sin medir · usá 'Medir un juego' la próxima vez"))
+            when_ = "Abierto ahora" if top.get("running") else ago_text(top["last"]).capitalize()
             gp_ = os.path.join(md_, "icono.png") if md_ else None
-            pill_ = None
-            if top.get("running"):
-                c_ = ("#0f3a24", "#7dffb5") if DK else ("#dff5e7", "#1f7a45")
-                pill_ = ("jugando ahora", c_[1], c_[0])
-            return {"title": steam_name(top), "img": gp_ if gp_ and os.path.isfile(gp_) else None, "lines": lines,
-                    "pill": pill_, "rep": bool(md_) and os.path.isfile(os.path.join(md_, "informe.html")), "dir": md_}
+            return {"title": steam_name(top), "art": arte(top, (msm_ or {}).get("game") or top.get("exe")),
+                    "img": gp_ if gp_ and os.path.isfile(gp_) else None,
+                    "sub": esc(when_) + (", sin medir" if not msm_ else ", " + medido(msm_)),
+                    "tip": ("%s en total en Steam." % human_dur(top["mins"] * 60)) if top.get("mins") else "",
+                    "rep": bool(md_) and os.path.isfile(os.path.join(md_, "informe.html")), "dir": md_}
         if sm_:
-            word, gc_ = grado(sm_)
             tot_ = game_totals(sm_["game"], sd_)
-            st_ = next((a_ for a_ in (STEAM_UI.get("st") or []) if steam_matches_session(a_, sm_["game"])), None)
-            when_ = session_when_text(sd_)
-            lines = ['<span style="color:%s">%s</span>' % (mut, esc("Última partida%s · %s jugados" % (
-                         (" " + when_) if when_ else "", human_dur(sm_.get("play_duration") or 0)))),
-                     '<span style="color:%s">%s</span><b style="color:%s">%s</b>' % (
-                         mut, esc("%.0f FPS · 1 %% bajo %.0f · " % (sm_["avg_fps"], sm_.get("low1_fps") or 0)), gc_,
-                         esc(word))]
-            if st_ and st_.get("mins"):
-                lines.append('<span style="color:%s">%s</span>' % (mut, esc("En total: %s en Steam · %d partida(s) "
-                                                                              "medidas" % (human_dur(st_["mins"] * 60),
-                                                                                           (tot_ or {}).get("n", 1)))))
-            elif tot_ and tot_["n"] > 1:
-                lines.append('<span style="color:%s">%s</span>' % (mut, esc("En total: %s en %d partidas" % (
-                    human_dur(tot_["secs"]), tot_["n"]))))
             gp_ = os.path.join(sd_, "icono.png") if sd_ else None
-            pill_ = None
-            if sm_.get("game_mode"):
-                c_ = ("#2a1846", "#c79bff") if DK else ("#ece6fe", "#5b3fd0")
-                pill_ = ("modo juego", c_[1], c_[0])
-            return {"title": game_label(sm_["game"]), "img": gp_ if gp_ and os.path.isfile(gp_) else None,
-                    "lines": lines, "pill": pill_, "rep": bool(sd_) and os.path.isfile(os.path.join(sd_, "informe.html")),
-                    "dir": sd_}
-        return None
+            nm_, art_, _ic = inf_juego_info(sm_["game"], [])
+            cu_ = re.sub(r"^el 0?(\d+)/0?(\d+)$", r"\1/\2", session_when_text(sd_))
+            return {"title": nm_, "art": art_, "img": gp_ if gp_ and os.path.isfile(gp_) else None,
+                    "sub": (esc(cu_.capitalize()) + ", " if cu_ else "") + medido(sm_),
+                    "tip": "Jugaste %s.%s%s" % (human_dur(sm_.get("play_duration") or 0),
+                                               " Con el modo juego activado." if sm_.get("game_mode") else "",
+                                               " Van %d partidas medidas." % tot_["n"] if tot_ and tot_["n"] > 1 else ""),
+                    "rep": bool(sd_) and os.path.isfile(os.path.join(sd_, "informe.html")), "dir": sd_}
+        return {"title": "Medí tu primer juego", "sub": "Tocá el botón, jugá y volvé: acá vas a ver sus FPS.", "rep": False}
 
     def qf_vivo():
         """Con el panel abierto, la RAM y el disco se vuelven a leer cada 2 s (lectura de microsegundos) y las barras
@@ -26887,17 +26825,41 @@ def build_ui():
     def qf_model():
         qf_vivo()
         av_ = upd_available()
-        hero_ = HERO_SUB
+        hero_ = ""
         if RF["busy"]:
             hero_ = (RF.get("step") or "Refrescando la PC…").replace("Refrescando la PC: ", "")
         elif RF.get("last_msg") and time.time() - QF["hero_done"] < 6:
             hero_ = RF["last_msg"].split(" Tocá")[0]
         t_, pct = fly_status_text()
         L_ = qf_last()
-        QF["last_dir"] = (L_ or {}).get("dir")
-        return {"upd": qf_upd(), "ram": qf_tile_ram(), "disk": qf_tile_disk(), "uptime": QF.get("uptime"),
-                "hero_sub": hero_, "status": (t_, pct) if t_ else None, "game": qf_game(), "gm": qf_gm(),
-                "net": qf_net(), "last": L_,
+        QF["last_dir"] = L_.get("dir")
+        gm_, up_ = qf_gm(), QF.get("uptime")
+        chq_ = chq_ultimo()
+        hay_ = [x_["niv"] for x_ in (chq_ or {}).get("pr") or () if x_["niv"]]
+        rapidos_ = {
+            "gm": {"on": gm_["on"], "sub": "Un momento…" if gm_["busy"] else ("Activado" if gm_["on"] else "Apagado"), "tip": gm_["sub"]},
+            "hero": {"on": bool(RF["busy"]), "sub": "En curso…" if RF["busy"] else "RAM y más",
+                     "tip": "Libera RAM, temporales y la memoria del DNS.\nClic derecho: elegir qué hacer." + (
+                         ("\n" + up_[0]) if up_ else "")},
+            "check": {"sub": "%d de %d bien" % (hay_.count("ok"), len(hay_)) if hay_ else "Sin revisar",
+                      "col": LVL_COL["bad" if "bad" in hay_ else "warn" if "warn" in hay_ else "ok"] if hay_ else None,
+                      "tip": "Busca errores de hardware, reinicios y problemas en los discos y la RAM."},
+            "pcm": {"sub": "Limpieza", "tip": "Limpieza, programas de inicio y procesos."}}
+        # un solo renglón con el resultado de lo último que se tocó (o si conviene reiniciar)
+        msg_ = None
+        for r_ in (QF.get("ram_res"), QF.get("disk_res")):
+            if r_:
+                msg_ = (r_[0], LVL_COL["warn" if r_[1] is None else ("ok" if r_[1] else "bad")])
+        if hero_:
+            msg_ = (hero_, "#c7d5e0")
+        elif NET["note"] and not NET["busy"]:
+            msg_ = (NET["note"], LVL_COL["warn"])
+        elif not msg_ and up_ and up_[1] != "#ffffff":
+            msg_ = up_
+        if S["pm"] is not None and t_.startswith(("Midiendo el juego", "Midiendo un juego")):
+            t_ = ""                                          # ya lo dice arriba, sobre la imagen
+        return {"upd": qf_upd(), "ram": qf_tile_ram(), "disk": qf_tile_disk(), "msg": msg_, "rapidos": rapidos_,
+                "status": (t_, pct) if t_ else None, "game": qf_game(), "net": qf_net(), "last": L_,
                 "ver": (("Actualizar a v%s" % av_[2]) if av_ else (UPD.get("corner") or "v" + VERSION),
                         FC_BASE["acc"] if av_ else "#ffffff")}
 

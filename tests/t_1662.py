@@ -22,6 +22,6 @@ r = subprocess.run([sys.executable, os.path.join(d_, "c.py"), pyw, d_, "ok"], ca
 log = open(os.path.join(d_, "error_log.txt"), encoding="utf-8").read()
 assert "se cerró de golpe" in log and "Fatal" in log, log[-800:]
 assert os.path.getsize(f) == 0                       # se pasó al registro y quedó vacío
-src = open(pyw, encoding="utf-8").read()
-assert 'lg.loadFromData(base64.b64decode("".join(APP_ICON_96)))' in src
+
+# (desde la 1.74.0 el panel lleva la imagen del juego en lugar del logo)
 print("OK t_1662")

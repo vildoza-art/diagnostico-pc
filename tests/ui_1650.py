@@ -23,7 +23,7 @@ def b():
     w = root._qf["w"]
     m = root._qf_model()
     R["ram"] = m["ram"]["value"]; R["disk"] = m["disk"]["value"]; R["game"] = m["game"]["text"]
-    R["ver"] = m["ver"][0]; R["net"] = m["net"]["sub"][:20]
+    R["ver"] = m["ver"][0]; R["net"] = m["net"]["value"]
     assert w.tiles["ram"]["val"].text() == m["ram"]["value"] and w.btn["game"]["t"].text() == "Medir un juego"
     assert w.btn["game"]["zone"].isVisible() is not None
     if CAP:
@@ -40,7 +40,7 @@ def b():
     # resultado de liberar RAM se ve en el cuadro
     root._qf["ram_res"] = ("RAM liberada: 2.0 GB", True, 30.0)
     w.refrescar()
-    R["ram_tras"] = w.tiles["ram"]["val"].text(); R["ram_sub"] = w.tiles["ram"]["sub"].text()
+    R["ram_tras"] = w.tiles["ram"]["val"].text(); R["ram_sub"] = w.msg.text()
     w.cerrar()
     root.after(700, c)
 def c():
