@@ -38,6 +38,18 @@ def b():
     dk.event_generate("<Motion>", x=bx, y=by); root.update()
     dk.event_generate("<ButtonPress-1>", x=bx, y=by); dk.event_generate("<ButtonRelease-1>", x=bx, y=by); root.update()
     assert n["k"] == 1, n
+    # 1.69.3: sin flechita; el botón "Opciones" abre el menú de la medición
+    assert dk.itemcget(g._items["chev"], "state") == "hidden" and dk.itemcget(g._items["sep"], "state") == "hidden"
+    ob = g._opt_box; assert ob and ob[0] > cb[2], (ob, cb)
+    antes = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_ismapped()]
+    ox, oy = (ob[0] + ob[2]) // 2, (ob[1] + ob[3]) // 2 - top
+    dk.event_generate("<Motion>", x=ox, y=oy); root.update()
+    dk.event_generate("<ButtonPress-1>", x=ox, y=oy); dk.event_generate("<ButtonRelease-1>", x=ox, y=oy); root.update()
+    root.after(400); root.update()
+    menus = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_ismapped() and w not in antes]
+    assert menus, "no abrió el menú de opciones"
+    for w in menus: w.destroy()
+    assert n["k"] == 1
     if CAP: subprocess.run(["import", "-window", "root", CAP + "_ancha.png"])
     # Juegos: la tarjeta vuelve a ser normal (ancho completo)
     root._nav("juegos"); root.update()

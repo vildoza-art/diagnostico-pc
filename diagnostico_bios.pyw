@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.69.3 Inicio: la flechita de "Medir un juego" pasa a ser un botón gris "Opciones" al lado de Empezar (abre lo
+         mismo: modo juego, medir la red, etc.).
   1.69.2 Inicio rediseñado (propuesta A), con el mismo estilo: "Medir un juego" primero y grande, en azul Steam,
          con el botón ▶ Empezar abajo; al lado "Jugado últimamente" (el último grande y hasta 3 más, medidos o no,
          con sus FPS); debajo Memoria RAM, Disco e Internet con nombres claros y barra azul; al final "Ver la PC en
@@ -611,7 +613,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.69.2"
+VERSION = "1.69.3"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -16672,17 +16674,23 @@ def build_ui():
         def __init__(s, card_):
             s.c = card_
 
+        def _b(s):
+            ob_ = getattr(s.c, "_opt_box", None)          # 1.69.3: en Inicio el menú sale del botón "Opciones"
+            if ob_:
+                return ob_
+            return (s.c._box[2] - s.c._more_w, s.c._box[1], s.c._box[2], s.c._box[3])
+
         def winfo_rootx(s):
-            return deck.winfo_rootx() + s.c._box[2] - s.c._more_w
+            return deck.winfo_rootx() + s._b()[0]
 
         def winfo_rooty(s):
-            return deck.winfo_rooty() + s.c._box[1] - int(deck.canvasy(0))
+            return deck.winfo_rooty() + s._b()[1] - int(deck.canvasy(0))
 
         def winfo_width(s):
-            return s.c._more_w
+            return s._b()[2] - s._b()[0]
 
         def winfo_height(s):
-            return s.c._box[3] - s.c._box[1]
+            return s._b()[3] - s._b()[1]
 
         def winfo_screenwidth(s):
             return deck.winfo_screenwidth()
@@ -16713,6 +16721,7 @@ def build_ui():
             s._hl, s._hl_job = None, None             # brillo actual (0 a 1) y el paso pendiente del fundido
             s._hero = False                           # 1.69.2: en Inicio, "Medir un juego" va grande (título y botón abajo)
             s._plano = False                          # 1.69.2: en Inicio, sin ícono y con botón gris
+            s._opt_box = None                         # 1.69.3: botón "Opciones" al lado de Empezar (en vez de la flechita)
 
         def _fade(s):
             """Un paso del fundido del brillo: solo cambia la imagen de fondo (lo demás no se toca)."""
@@ -16796,7 +16805,7 @@ def build_ui():
                 deck.itemconfigure(it["ibox"], state="hidden", image="")
                 deck.itemconfigure(it["ic"], image="")
                 tx = x0 + pad
-                tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0) - cz_)
+                tw = max(px(80), x1 - tx - pad - (s._more_w if (s._more_shown() and not hero_) else 0) - cz_)
             if cta_ and (tw > px(260) or (hero_ and tw > px(140))):
                 lab_, verde_ = cta_
                 cw_, ch_ = F_DESCB.measure(lab_) + px(34), px(32)
@@ -16825,8 +16834,31 @@ def build_ui():
                 deck.itemconfigure(it["ctat"], text=lab_, state="normal", font=F_HERO_B if hero_ else F_DESCB)
                 if "hint" not in it:
                     it["hint"] = deck.create_text(0, 0, anchor="w", font=F_DESC, fill=CARD_MUT, tags=(s._tag,))
-                if hero_:                             # al lado del botón: qué pasa al tocarlo
-                    deck.coords(it["hint"], xr_ + px(18), cym_)
+                    it["opt"] = deck.create_image(0, 0, anchor="center", tags=(s._tag,), state="hidden")
+                    it["optt"] = deck.create_text(0, 0, anchor="center", font=F_DESCB, fill="#e1e7ec",
+                                                  tags=(s._tag,), state="hidden")
+                s._opt_box = None
+                xh_ = xr_ + px(18)
+                if hero_ and s._more_shown():         # 1.69.3: las opciones de la medición, en un botón gris al lado
+                    olab_ = "Opciones"
+                    ow_, oh_ = F_DESCB.measure(olab_) + px(36), ch_
+                    ox0_ = xr_ + px(10)
+                    so_ = hover == "more"
+                    go_ = STEAM_GRIS if not so_ else (mix_color(STEAM_GRIS[0], "#ffffff", 0.14),
+                                                       mix_color(STEAM_GRIS[1], "#ffffff", 0.10))
+                    deck.coords(it["opt"], ox0_ + ow_ // 2, cym_)
+                    deck.itemconfigure(it["opt"], state="normal", image=deck_img(
+                        ("cta", ow_, oh_, go_, 0), lambda: photo_rgba(*card_rgba(
+                            ow_, oh_, px(3), 0, go_[0], go_[1], go_[1], bw=0.0))))
+                    deck.coords(it["optt"], ox0_ + ow_ // 2, cym_)
+                    deck.itemconfigure(it["optt"], text=olab_, state="normal")
+                    s._opt_box = (ox0_, cym_ - oh_ // 2, ox0_ + ow_, cym_ + oh_ // 2)
+                    xh_ = ox0_ + ow_ + px(18)
+                else:
+                    deck.itemconfigure(it["opt"], state="hidden", image="")
+                    deck.itemconfigure(it["optt"], state="hidden")
+                if hero_ and xh_ + F_DESC.measure("Detecta el juego solo") < x1 - pad:
+                    deck.coords(it["hint"], xh_, cym_)     # al lado: qué pasa al tocar Empezar
                     deck.itemconfigure(it["hint"], text="Detecta el juego solo", state="normal")
                 else:
                     deck.itemconfigure(it["hint"], state="hidden")
@@ -16838,6 +16870,9 @@ def build_ui():
                 deck.itemconfigure(it["ctat"], state="hidden")
                 if "hint" in it:
                     deck.itemconfigure(it["hint"], state="hidden")
+                    deck.itemconfigure(it["opt"], state="hidden", image="")
+                    deck.itemconfigure(it["optt"], state="hidden")
+                s._opt_box = None
             deck.coords(it["t"], tx, y0 + (pad if hero_ else px(15)))
             deck.itemconfigure(it["t"], text=s._text, width=tw, fill=CARD_FG if on else CARD_MUT,
                                font=F_HERO if hero_ else F_TITLE)
@@ -16850,7 +16885,7 @@ def build_ui():
             if "mh" not in it:
                 it["mh"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,), state="hidden")
                 deck.tag_raise(it["chev"])
-            if s._more_shown():
+            if s._more_shown() and not hero_:
                 xs = x1 - s._more_w
                 deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
                 deck.itemconfigure(it["sep"], fill=DK_FACE[2], state="hidden" if hero_ else "normal")
@@ -17009,7 +17044,10 @@ def build_ui():
             if x0 <= x < x1 and y0 <= y < y1:
                 if c_._cancel_shown() and x >= x1 - px(44):
                     return c_, "cancel"
-                if c_._more_shown() and x >= x1 - c_._more_w:
+                ob_ = getattr(c_, "_opt_box", None)
+                if ob_ and c_._more_shown() and ob_[0] <= x < ob_[2] and ob_[1] <= y < ob_[3]:
+                    return c_, "more"
+                if c_._more_shown() and not c_._hero and x >= x1 - c_._more_w:
                     return c_, "more"
                 cb_ = getattr(c_, "_cta_box", None)
                 if cb_:                               # con botón a la derecha, solo el botón hace la acción
