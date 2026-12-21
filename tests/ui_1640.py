@@ -35,12 +35,14 @@ def c():
     dk = deck()
     g = card(d.BTN_GAME)
     assert all(dk.itemcget(i, "state") == "hidden" for i in dk.find_withtag(g._tag))
-    for p_, want in (("informes", d.BTN_HTML), ("juegos", d.BTN_GAME)):
+    for p_, want in (("juegos", d.BTN_GAME),):
         root._nav(p_); root.update()
         assert shown(card(want)), p_
         assert sum(shown(c_) for c_ in root._deck_cards) == 1, p_
     root._nav("red"); root.update()                         # 1.71.0: Red es el paisaje; sin tarjetas, con su botón
     assert not any(shown(c_) for c_ in root._deck_cards) and "Probar la red" in {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}
+    root._nav("informes"); root.update()                    # 1.73.0: el gráfico, sin tarjetas
+    assert not any(shown(c_) for c_ in root._deck_cards)
     root._nav("chequeo"); root.update()                     # 1.72.0: la rueda
     assert not any(shown(c_) for c_ in root._deck_cards) and "Revisar mi PC" in {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}
     root._nav("juegos"); root.update()

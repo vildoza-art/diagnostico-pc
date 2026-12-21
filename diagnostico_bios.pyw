@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.73.0 Informes nuevo: la evolución de cada juego. Arriba se elige el juego (con su imagen) y un gráfico muestra cómo
+         anduvo partida por partida: FPS promedio y 1 % bajo. Marca desde cuándo el juego corre con un tope de FPS. Al
+         tocar una partida se ven sus datos, se abre su informe o se compara con otra (y avisa si no son del todo
+         comparables). Abajo quedan los últimos chequeos y pruebas de red, cada uno con su resultado.
   1.72.0 Chequeo nuevo: la rueda de pruebas. Una porción por cada cosa que revisa (errores de hardware, pantallazos azules,
          reinicios, discos, espacio, RAM, voltaje y energía), en verde, amarillo o rojo, y en el centro cuántas salieron
          bien. Mientras revisa se van encendiendo. Al tocar una, abajo explica qué pasa, cuándo pasó y qué hacer, con un
@@ -635,7 +639,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.72.0"
+VERSION = "1.73.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -14943,6 +14947,228 @@ def sessions_by_game(sessions):
     return [tuple(x) for x in out]
 
 
+_MESES_L = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+            "noviembre", "diciembre")
+_INF_CACHE = {}                                       # (ruta, fecha de modificación) -> lo leído: cada archivo una sola vez
+
+
+def inf_es_juego(exe):
+    """False para programas que no son juegos (navegadores, WinBox, Claude...). Lógica pura."""
+    n = (exe or "").lower()
+    if not n or n in NOT_GAMES or n in ("captura", "<unknown>"):
+        return False
+    b = n[:-4] if n.endswith(".exe") else n
+    for x in PANEL_NO_JUEGOS:
+        x = x[:-4] if x.endswith(".exe") else x
+        if b == x or (b.startswith(x) and not b[len(x)].isalpha()):
+            return False
+    return True
+
+
+def _inf_cache(path, leer):
+    try:
+        k = (path, os.stat(path).st_mtime_ns)
+        if k not in _INF_CACHE:
+            if len(_INF_CACHE) > 3000:
+                _INF_CACHE.clear()
+            _INF_CACHE[k] = leer(path)
+        return _INF_CACHE[k]
+    except Exception:
+        return None
+
+
+def _inf_fecha(nombre):
+    m_ = re.search(r"(\d{8}_\d{6})", nombre)
+    try:
+        return datetime.datetime.strptime(m_.group(1), "%Y%m%d_%H%M%S").timestamp()
+    except Exception:
+        return None
+
+
+def inf_partida(sm):
+    """Lo que hace falta de un resumen.json para la pantalla Informes, o None si no sirve. Lógica pura."""
+    if not (isinstance(sm, dict) and inf_es_juego(sm.get("game")) and sm.get("avg_fps") and sm.get("low1_fps")
+            and (sm.get("play_duration") or 0) >= 60):
+        return None
+    di = sm.get("display") or {}
+    return {"game": sm["game"], "avg": float(sm["avg_fps"]), "low": float(sm["low1_fps"]), "dur": sm["play_duration"],
+            "tope": float((sm.get("share") or {}).get("tope") or 0), "target": sm.get("target"), "hz": di.get("hz"),
+            "res": (di.get("w"), di.get("h")) if di.get("w") else None, "met": sm.get("metodo"),
+            "gm": sm.get("game_mode"), "trabas": 600.0 * sm["notable_episodes"] / sm["play_duration"]
+            if sm.get("notable_episodes") is not None else None}
+
+
+def inf_leer():
+    """Todo lo guardado para la pantalla Informes: {"juegos": [(exe, [partidas, la más vieja primero])] (el jugado último
+    primero), "otros": [chequeos y pruebas de red, el más nuevo primero]}. Corre en un hilo; no relee lo que no cambió."""
+    por = {}
+    raiz = session_root()
+
+    def leer_js(p):
+        with open(p, encoding="utf-8") as f:
+            return inf_partida(json.load(f))
+    try:
+        nombres = sorted(os.listdir(raiz)) if raiz else []
+    except OSError:
+        nombres = []
+    for n in nombres:
+        t = _inf_fecha(n)
+        d = os.path.join(raiz, n)
+        r = _inf_cache(os.path.join(d, "resumen.json"), leer_js) if t else None
+        if not r:
+            continue
+        ic = os.path.join(d, "icono.png")
+        por.setdefault(r["game"].lower(), []).append(dict(
+            r, dir=d, t=t, icon=ic if os.path.isfile(ic) else None,
+            rep=next((x for x in (os.path.join(d, "informe.html"), os.path.join(d, "informe.txt")) if os.path.isfile(x)), None)))
+    juegos = sorted(((v[-1]["game"], v) for v in por.values()), key=lambda x: -x[1][-1]["t"])
+
+    def leer_txt(p):
+        with open(p, encoding="utf-8", errors="replace") as f:
+            _v, items, _n = report_summary(f.read(60000))
+        return sum(x[0] == "CRÍTICO" for x in items), sum(x[0] == "AVISO" for x in items), len(items)
+    otros = []
+    try:
+        d = data_dir("informes")
+        archivos = os.listdir(d)
+    except OSError:
+        archivos = []
+    for n in archivos:
+        t = _inf_fecha(n)
+        if not t or not n.endswith(".txt") or n.endswith("_muestra.txt"):
+            continue
+        for pre, tipo, nom in (("informe_diagnostico_", "pc", "Chequeo de la PC"), ("informe_red_prueba_", "red", "Prueba de red"),
+                               ("informe_red_estabilidad_", "red", "Prueba de estabilidad"), ("informe_red_", "red", "Red de una partida")):
+            if n.startswith(pre):
+                otros.append({"tipo": tipo, "nom": nom, "t": t, "path": os.path.join(d, n)})
+                break
+    otros.sort(key=lambda x: -x["t"])
+    vistos = {"pc": 0, "red": 0}
+    for o in otros:                                   # el resultado, solo de los que se muestran
+        vistos[o["tipo"]] += 1
+        if vistos[o["tipo"]] <= 4:
+            o["niv"], o["txt"] = inf_resultado(_inf_cache(o["path"], leer_txt))
+    return {"juegos": juegos, "otros": otros}
+
+
+def inf_resultado(c):
+    """(nivel, texto corto) a partir de (críticos, avisos, renglones). Lógica pura."""
+    if not c or not c[2]:
+        return None, "Ver el informe"
+    if c[0]:
+        return "bad", "%d problema%s" % (c[0], "" if c[0] == 1 else "s")
+    if c[1]:
+        return "warn", "%d aviso%s" % (c[1], "" if c[1] == 1 else "s")
+    return "ok", "Todo bien"
+
+
+def inf_tope(ps):
+    """¿Desde qué partida el juego corre con un tope de FPS? {"i", "cap", "antes", "ahora"} (1 % bajo típico de cada
+    lado) o None. Hace falta que TODAS las partidas desde ahí lo tengan y que antes no. Lógica pura."""
+    i = len(ps)
+    while i > 0 and ps[i - 1]["tope"] >= 5:
+        i -= 1
+    if i < 1 or len(ps) - i < 2 or sum(p["tope"] >= 5 for p in ps[:i]) > i * 0.25:
+        return None
+    caps = [p["target"] for p in ps[i:] if p.get("target") and p.get("hz") and p["target"] < p["hz"] * 0.99]
+    return {"i": i, "cap": int(statistics.median(caps)) if caps else None,
+            "antes": statistics.median(p["low"] for p in ps[:i]), "ahora": statistics.median(p["low"] for p in ps[i:])}
+
+
+def inf_diferencias(a, b):
+    """Qué cambió entre dos partidas además de los FPS (para no comparar peras con manzanas). Lógica pura."""
+    L = []
+    if a.get("res") and b.get("res") and a["res"] != b["res"]:
+        L.append("la resolución (%dx%d y %dx%d)" % (a["res"] + b["res"]))
+    if (a["tope"] >= 5) != (b["tope"] >= 5):
+        L.append("el tope de FPS (solo una lo tenía)")
+    if a.get("gm") is not None and b.get("gm") is not None and bool(a["gm"]) != bool(b["gm"]):
+        L.append("el modo juego (solo en una)")
+    if (a.get("met") or 0) != (b.get("met") or 0):
+        L.append("la forma de medir (una es de una versión vieja del programa)")
+    if min(a["dur"], b["dur"]) < 300:
+        L.append("la duración (una es muy corta)")
+    return L
+
+
+def inf_escala(vals, n=4):
+    """(mínimo, máximo, [marcas]) redondos para el eje de los FPS. Lógica pura."""
+    a, b = min(vals), max(vals)
+    span = max(b - a, b * 0.25, 8.0)
+    paso = next((x for x in (5, 10, 20, 25, 40, 50, 100, 200, 250, 500) if span / x <= n), 1000)
+    lo = max(0, int((a - span * 0.12) // paso * paso))
+    hi = int(-(-(b + span * 0.05) // paso) * paso)
+    return lo, hi, list(range(lo, hi + 1, paso))
+
+
+def evolucion_rgba(w, h, avg, low, marcas=(), xtope=None, ui=1.0):
+    """El gráfico de Informes: avg y low son [(x, y)] en píxeles; marcas, alturas de las líneas de fondo; xtope, desde
+    dónde hay tope de FPS. Devuelve (w, h, RGBA) o None sin Pillow."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter
+    except Exception:
+        return None
+    z = 2
+    rgb = lambda c, a=255: (int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16), a)
+
+    def curva(p):
+        o = [p[0]]
+        for (x0, y0), (x1, y1) in zip(p, p[1:]):
+            m = max(8, int((x1 - x0) / 4))
+            for j in range(1, m + 1):
+                t = j / m
+                o.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * (t * t * (3 - 2 * t))))
+        return [(x * z, y * z) for x, y in o]
+    W, H = w * z, h * z
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if xtope is not None:
+        d.rectangle((xtope * z, 0, W, H), fill=rgb("#ffcc66", 14))
+    for y in marcas:
+        d.line((0, y * z, W, y * z), fill=rgb("#2a3d52"), width=z)
+    if xtope is not None:
+        paso = int(9 * ui * z)
+        for y in range(0, H, paso):
+            d.line((xtope * z, y, xtope * z, y + paso * 0.45), fill=rgb("#ffcc66"), width=max(2, int(1.5 * ui * z)))
+    if len(avg) > 1:
+        ca, cl = curva(avg), curva(low)
+        mk = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(mk).polygon(ca + [(ca[-1][0], H), (ca[0][0], H)], fill=255)
+        top = max(0, int(min(y for _x, y in ca)))
+        g = Image.new("L", (W, H), 0)
+        g.paste(Image.linear_gradient("L").transpose(Image.FLIP_TOP_BOTTOM).resize((W, max(1, H - top))), (0, top))
+        from PIL import ImageChops
+        im.alpha_composite(Image.merge("RGBA", [Image.new("L", (W, H), v) for v in rgb("#66c0f4")[:3]] +
+                                       [ImageChops.multiply(mk, g).point(lambda v: int(v * 0.36))]))
+        luz = Image.new("RGBA", (W // 4, H // 4), rgb("#66c0f4", 0))
+        ImageDraw.Draw(luz).line([(x / 4, y / 4) for x, y in ca], fill=rgb("#66c0f4", 150), width=max(1, int(7 * ui * z / 4)),
+                                 joint="curve")
+        im.alpha_composite(luz.filter(ImageFilter.GaussianBlur(5 * ui * z / 4)).resize((W, H), Image.BILINEAR))
+        d = ImageDraw.Draw(im)
+        d.line(ca, fill=rgb("#66c0f4"), width=int(3.2 * ui * z), joint="curve")
+        d.line(cl, fill=rgb("#8fe05a"), width=int(2.6 * ui * z), joint="curve")
+    for p, col, r in ((avg, "#66c0f4", 4.6), (low, "#8fe05a", 4.0)):
+        for x, y in p:
+            r1 = r * ui * z
+            r0 = r1 - 2.4 * ui * z
+            d.ellipse((x * z - r1, y * z - r1, x * z + r1, y * z + r1), fill=rgb(col))
+            d.ellipse((x * z - r0, y * z - r0, x * z + r0, y * z + r0), fill=rgb("#1b2838"))
+    im = im.resize((w, h), Image.LANCZOS)
+    return w, h, im.tobytes()
+
+
+def apagar_rgba(res, e, fondo="#1b2838"):
+    """Mezcla una imagen (w, h, RGBA) con el fondo: así se ven los juegos no elegidos."""
+    from PIL import Image
+    w, h, b = res
+    im = Image.frombytes("RGBA", (w, h), b)
+    al = im.getchannel("A")
+    c = tuple(int(fondo[i:i + 2], 16) for i in (1, 3, 5))
+    im = Image.blend(im.convert("RGB"), Image.new("RGB", (w, h), c), e).convert("RGBA")
+    im.putalpha(al)
+    return w, h, im.tobytes()
+
+
 _TOTALS_CACHE = {}
 
 
@@ -17824,10 +18050,10 @@ def build_ui():
                 DECK["hover"], DECK["zone"] = None, None
                 deck.configure(cursor="")
             s._paint(DECK["zone"] if DECK["hover"] is s else None)
-            if "state" in kw and NAV["page"] in ("pc", "red", "chequeo") and not DECK.get("mipc_job"):   # sus botones están dibujados
+            if "state" in kw and NAV["page"] in ("pc", "red", "chequeo", "informes") and not DECK.get("mipc_job"):   # sus botones están dibujados
                 def _re():
                     DECK["mipc_job"] = None
-                    if NAV["page"] in ("pc", "red", "chequeo"):
+                    if NAV["page"] in ("pc", "red", "chequeo", "informes"):
                         deck_render()
                 DECK["mipc_job"] = root.after_idle(_re)
         config = configure
@@ -17865,7 +18091,7 @@ def build_ui():
     def deck_motion2(e):
         """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
-        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp", "pct", "chq") else None)
+        key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp", "pct", "chq", "inf") else None)
         if key == HEAD["hover"]:
             return kind is not None
         was_foot = isinstance(HEAD["hover"], tuple) and HEAD["hover"][0] == "foot"
@@ -17902,6 +18128,9 @@ def build_ui():
                 return
             if kind == "chq" and key == ("chq", data[0]):
                 chq_rotulo(data[1], tag="hov", sobre=True, dx=DECK["x0"])
+                return
+            if kind == "inf" and key == ("inf", data[0]):
+                inf_resalta(x0, y0, x1, y1, data)
                 return
             if kind == "pct" and key == ("pct", data[0]):
                 mipc_herr((x0, y0) + data[1][2:5] + ((data[1][5][0] + x0 - data[1][0], y0 + data[1][5][1] - data[1][1]) +
@@ -17997,6 +18226,9 @@ def build_ui():
             return
         if kind == "chq":
             chq_sel(data[0])
+            return
+        if kind == "inf":
+            data[1]()
             return
         if kind == "pcp":
             (red_sel if data[0].startswith("red:") else mipc_sel)(data[0])
@@ -18611,6 +18843,8 @@ def build_ui():
         if p0 is None:
             p0 = float(keys_.index(old)) if old in keys_ else float(keys_.index(page))
         NAV["sel_pos"] = None
+        if page == "informes":
+            inf_refrescar()
         try:
             deck.yview_moveto(0)
         except Exception:
@@ -19543,6 +19777,393 @@ def build_ui():
             bx_ += w_ + px(10)
         return max(yt_, by_ + px(42) if bts_ else 0) + px(18)
 
+    # ---- 1.73.0: Informes, la evolución de cada juego
+    INF = {"d": None, "busy": False, "otra": False, "game": None, "sel": None, "cmp": None, "elige": False, "pag": 0}
+
+    def inf_refrescar():
+        """Lee lo guardado en un hilo (la primera vez todo; después, solo lo nuevo)."""
+        if INF["busy"]:
+            INF["otra"] = True
+            return
+        INF["busy"] = True
+
+        def work():
+            try:
+                r_ = inf_leer()
+            except Exception:
+                log_event("ERROR", "No se pudieron leer los informes guardados", sys.exc_info())
+                r_ = None
+            q.put(("inf", r_))
+        threading.Thread(target=work, daemon=True).start()
+        ensure_poll()
+
+    def inf_llego(r):
+        INF["busy"] = False
+        cambio_ = r is not None and r != INF["d"]
+        if r is not None:
+            INF["d"] = r
+        elif INF["d"] is None:
+            INF["d"] = {"juegos": [], "otros": []}
+            cambio_ = True
+        if INF["otra"]:
+            INF["otra"] = False
+            inf_refrescar()
+        if cambio_ and NAV["page"] == "informes":
+            deck_render()
+
+    def inf_cuenta(corta=False):
+        d_ = INF["d"]
+        np_ = sum(len(v_) for _g, v_ in d_["juegos"])
+        nc_ = sum(o_["tipo"] == "pc" for o_ in d_["otros"])
+        nr_ = len(d_["otros"]) - nc_
+        t_ = lambda n_, a_, b_: "%d %s" % (n_, a_ if n_ == 1 else b_)
+        if corta:
+            return "%s y %s más." % (t_(np_, "partida", "partidas"), t_(nc_ + nr_, "informe", "informes"))
+        return "%s, %s y %s guardadas." % (t_(np_, "partida", "partidas"), t_(nc_, "chequeo", "chequeos"),
+                                          t_(nr_, "prueba de red", "pruebas de red"))
+
+    def inf_juego_info(g_, ps_):
+        """(nombre, imagen de Steam, ícono) de un juego."""
+        nm_, ap_ = game_label(g_), None
+        for a_ in (STEAM_UI.get("rec") or []):
+            if a_.get("src") == "Steam" and steam_matches_session(a_, g_):
+                nm_ = re.sub(r"[™®©]", "", a_.get("name") or "").strip() or nm_
+                ap_ = a_.get("appid")
+                break
+        if ap_ and ap_ not in ARTE:
+            ARTE[ap_] = steam_art(ap_)
+        return nm_, ARTE.get(ap_) if ap_ else None, next((p_["icon"] for p_ in reversed(ps_) if p_["icon"]), None)
+
+    def inf_ir(**k):
+        INF.update(k)
+        HEAD["hover"] = None
+        deck_render()
+
+    def inf_punto(t_):
+        """Tocó una partida del gráfico: la elige, o la pone al lado si estaba por comparar."""
+        if INF["elige"]:
+            if t_ != INF["sel"]:
+                inf_ir(cmp=t_, elige=False)
+            return
+        inf_ir(sel=t_, cmp=None)
+
+    def inf_abrir(p_):
+        if p_ and p_.endswith(".html"):
+            S["last_html"] = p_
+            on_open_html()
+        elif p_:
+            open_target(p_)
+
+    def inf_fecha(t_, corta=False):
+        f_ = datetime.datetime.fromtimestamp(t_)
+        if corta:
+            return f_.strftime("%d/%m a las %H:%M").lstrip("0").replace("/0", "/")
+        an_ = "" if f_.year == datetime.date.today().year else " de %d" % f_.year
+        return "%d de %s%s, %s" % (f_.day, _MESES_L[f_.month - 1], an_, f_.strftime("%H:%M"))
+
+    def inf_resalta(x0, y0, x1, y1, data):
+        """Lo que se marca al pasar el mouse: el borde de un juego, la partida del gráfico o un renglón."""
+        t_ = data[0][0]
+        if t_ in ("g", "mas"):
+            deck.create_rectangle(x0, y0, x1 - 1, y1 - 1, outline="#66c0f4", width=max(1, px(2)), tags=("hov",))
+        elif t_ == "f":
+            it_ = deck.create_rectangle(x0, y0 + 1, x1, y1, fill="#22374c" if DK else "#e6eef7", width=0, tags=("hov",))
+            try:
+                deck.tag_lower(it_, data[2])
+            except tk.TclError:
+                deck.delete(it_)
+        elif t_ == "p":
+            p_, cx_, ya_, yb_ = data[2]
+            cx_ += DECK["x0"]
+            deck.create_line(cx_, y0, cx_, y1, fill="#7f97ad", width=1, tags=("hov",))
+            for yy_, co_ in ((ya_, "#66c0f4"), (yb_, "#8fe05a")):
+                inf_aro(cx_, yy_, co_, "hov")
+            l1_ = inf_fecha(p_["t"], True)
+            l2_ = "%.0f FPS, 1 %% bajo %.0f" % (p_["avg"], p_["low"])
+            w_ = max(F_DESCB.measure(l1_), F_DESC.measure(l2_)) + px(22)
+            h_ = F_DESCB.metrics("linespace") + F_DESC.metrics("linespace") + px(12)
+            bx_ = cx_ + px(12) if cx_ + px(12) + w_ < DECK["w"] - px(20) else cx_ - px(12) - w_
+            by_ = min(max(y0, ya_ + px(12)), y1 - h_)
+            deck.create_image(bx_, by_, anchor="nw", tags=("hov",), image=deck_img(
+                ("cartel", w_, h_, "#10161d", "#66c0f4"), lambda: photo_rgba(*card_rgba(
+                    w_, h_, px(6), 0, "#10161d", "#10161d", "#66c0f4", bw=max(1.0, px(1.0))))))
+            deck.create_text(bx_ + px(11), by_ + px(6), anchor="nw", text=l1_, font=F_DESCB, fill="#ffffff", tags=("hov",))
+            deck.create_text(bx_ + px(11), by_ + px(6) + F_DESCB.metrics("linespace"), anchor="nw", text=l2_, font=F_DESC,
+                             fill="#c7d5e0", tags=("hov",))
+
+    def inf_aro(x_, y_, col, tag="dyn", lleno="#ffffff"):
+        d_ = px(16) // 2 * 2
+        deck.create_image(x_, y_, tags=(tag,), image=deck_img(("aro", d_, col, lleno), lambda: photo_rgba(*card_rgba(
+            d_, d_, d_ // 2, 0, lleno, lleno, col, bw=px(3)))))
+
+    def inf_draw(y, W, hits):
+        """La pantalla Informes: elegir el juego, su evolución, la partida elegida y los demás informes."""
+        T_ = lambda x_, y_, t_, f_, c_, a_="nw", **k_: deck.create_text(x_, y_, anchor=a_, text=t_, font=f_, fill=c_,
+                                                                         tags=("dyn",), **k_)
+        d_ = INF["d"]
+        ang_ = W < px(760)
+        suave_ = mix_color(UI_MUT, CARD_FG, 0.45)
+        lh_ = lambda f_: f_.metrics("linespace")
+        if d_ is None:
+            T_(px(2), y, "Leyendo tus informes…", F_BARRA, CARD_FG)
+            return y + px(60)
+        juegos_ = d_["juegos"]
+        if not juegos_:
+            T_(px(2), y, "Todavía no mediste ningún juego", F_BARRA, CARD_FG)
+            y += lh_(F_BARRA) + px(5)
+            i_ = T_(px(2), y, "Tocá el botón, jugá unos 10 minutos y volvé. Con dos partidas del mismo juego ya vas a ver acá si anda "
+                              "mejor o peor.", F_HERO_D, suave_, width=min(W, px(860)))
+            y = deck.bbox(i_)[3] + px(14)
+            tb_ = "Medir un juego"
+            bw_ = F_TITLE.measure(tb_) + px(44)
+            mipc_btn(px(2), y, bw_, px(42), tb_, STEAM_VERDE, font=F_TITLE)
+            hits.append(((px(2), y, px(2) + bw_, y + px(42)), "pcb", (tb_, lambda: nav_go("juegos"), tb_, STEAM_VERDE, False)))
+            y += px(42) + px(26)
+        else:
+            y = inf_juego_draw(y, W, hits, juegos_, T_, ang_, suave_)
+        # ---- chequeos y pruebas de red
+        deck.create_line(px(2), y, W - px(2), y, fill=DK_FACE[2], tags=("dyn",))
+        y += px(18)
+        cw_ = W if ang_ else (W - px(36)) // 2
+        y0_, fin_ = y, y
+        for n_, (tp_, tit_, nada_) in enumerate((("pc", "Chequeos de la PC", "Todavía no hiciste ninguno."),
+                                                 ("red", "Pruebas de red", "Todavía no hiciste ninguna."))):
+            x_ = 0 if ang_ else n_ * (cw_ + px(36))
+            y = fin_ + (px(16) if n_ else 0) if ang_ else y0_
+            T_(x_ + px(2), y, tit_, F_TITLE, CARD_FG)
+            otros_ = [o_ for o_ in d_["otros"] if o_["tipo"] == tp_]
+            if otros_:
+                ln_ = "Abrir la carpeta"
+                i_ = T_(x_ + cw_ - px(8), y + px(1), ln_, F_DESCB, "#66c0f4" if DK else UI_ACCENT, "ne")
+                hits.append(((x_ + cw_ - px(16) - F_DESCB.measure(ln_), y - px(4), x_ + cw_, y + lh_(F_DESCB) + px(6)), "inf",
+                             (("f", tp_), lambda: open_target(data_dir("informes")), i_)))
+            y += lh_(F_TITLE) + px(8)
+            if not otros_:
+                T_(x_ + px(2), y, nada_, F_ROW, UI_MUT)
+                y += lh_(F_ROW) + px(8)
+            for o_ in otros_[:4]:
+                h_ = px(36)
+                i_ = deck.create_line(x_ + px(2), y, x_ + cw_, y, fill=DK_FACE[2], tags=("dyn",))
+                dm_ = px(10)
+                co_ = RED_COL[o_["niv"]] if o_.get("niv") else "#3b4d61"
+                deck.create_image(x_ + px(8), y + (h_ - dm_) // 2, anchor="nw", tags=("dyn",), image=deck_img(
+                    ("chqdot", dm_, co_), lambda co_=co_: photo_rgba(*card_rgba(dm_, dm_, dm_ // 2, 0, co_, co_, co_, bw=0.0))))
+                re_ = o_.get("txt") or "Ver el informe"
+                T_(x_ + cw_ - px(8), y + h_ // 2, re_, F_ROW, LVL_COL_MAIN[o_["niv"]] if o_.get("niv") in ("warn", "bad") else UI_MUT, "e")
+                fe_ = inf_fecha(o_["t"], True)
+                T_(x_ + px(28), y + h_ // 2, fe_, F_ROWB, CARD_FG, "w")
+                if o_["nom"] not in ("Chequeo de la PC", "Prueba de red"):
+                    xx_ = x_ + px(28) + F_ROWB.measure(fe_) + px(10)
+                    T_(xx_, y + h_ // 2, fit_txt(o_["nom"], F_ROW, x_ + cw_ - px(20) - F_ROW.measure(re_) - xx_), F_ROW, UI_MUT, "w")
+                hits.append(((x_, y, x_ + cw_, y + h_), "inf", (("f", o_["path"]), lambda p_=o_["path"]: open_target(p_), i_)))
+                y += h_
+            fin_ = max(fin_, y)
+        return fin_ + px(16)
+
+    def inf_juego_draw(y, W, hits, juegos_, T_, ang_, suave_):
+        lh_ = lambda f_: f_.metrics("linespace")
+        ps_ = next((v_ for g_, v_ in juegos_ if g_ == INF["game"]), None)
+        if ps_ is None:
+            INF.update(game=juegos_[0][0], sel=None, cmp=None, elige=False)
+            ps_ = juegos_[0][1]
+        # ---- los juegos, con su imagen
+        gap_, th_ = px(10), px(60)
+        cab_ = max(1, min(6, int((W + gap_) / (px(146) + gap_))))
+        pags_ = -(-len(juegos_) // cab_) if len(juegos_) <= cab_ else -(-len(juegos_) // max(1, cab_ - 1))
+        INF["pag"] %= pags_
+        ini_ = INF["pag"] * (cab_ - 1) if pags_ > 1 else 0
+        vis_ = juegos_[ini_:ini_ + (max(1, cab_ - 1) if pags_ > 1 else cab_)]
+        nt_ = len(vis_) + (1 if pags_ > 1 else 0)
+        pesos_ = [1.5 if g_ == INF["game"] else 1.0 for g_, _v in vis_] + ([0.8] if pags_ > 1 else [])
+        u_ = min(px(240), (W - gap_ * (nt_ - 1)) / sum(pesos_))
+        x_ = 0
+        for (g_, v_), pe_ in zip(vis_, pesos_):
+            w_ = int(u_ * pe_)
+            el_ = g_ == INF["game"]
+            nm_, art_, ic_ = inf_juego_info(g_, v_)
+
+            def mk_(w_=w_, art_=art_, ic_=ic_, el_=el_):
+                r_ = portada_rgba(w_, th_, art=art_, icono=ic_, oscuro=0.85)
+                if r_ is None:
+                    return photo_rgba(*card_rgba(w_, th_, px(4), 0, "#2a3f5a", "#1d2c3d", "#2a3f5a", bw=0.0))
+                return photo_rgba(*(r_ if el_ else apagar_rgba(r_, 0.5)))
+            deck.create_image(x_, y, anchor="nw", image=deck_img(("infg", art_, ic_, w_, th_, el_), mk_), tags=("dyn",))
+            if el_:
+                deck.create_rectangle(x_, y, x_ + w_ - 1, y + th_ - 1, outline="#66c0f4", width=max(1, px(2)), tags=("dyn",))
+            c_ = "%d partida%s" % (len(v_), "" if len(v_) == 1 else "s")
+            yy_ = y + th_ - px(7) - lh_(F_DESC)
+            for dx_, co1_, co2_ in ((1, "#000000", "#000000"), (0, "#ffffff", "#c7d5e0" if el_ else "#a9b8c6")):
+                T_(x_ + px(11) + dx_, yy_ + dx_, c_, F_DESC, co2_)
+                T_(x_ + px(11) + dx_, yy_ - lh_(F_ROWB) + dx_, fit_txt(nm_, F_ROWB, w_ - px(20)), F_ROWB, co1_)
+            hits.append(((x_, y, x_ + w_, y + th_), "inf", (("g", g_), lambda g_=g_: inf_ir(game=g_, sel=None, cmp=None, elige=False))))
+            x_ += w_ + gap_
+        if pags_ > 1:
+            w_ = int(u_ * pesos_[-1])
+            deck.create_image(x_, y, anchor="nw", tags=("dyn",), image=deck_img(("infmas", w_, th_), lambda: photo_rgba(
+                *card_rgba(w_, th_, px(3), 0, "#2c3c4f", "#243242", "#243242", bw=0.0))))
+            T_(x_ + w_ // 2, y + th_ // 2, "Más juegos", F_ROWB, "#ffffff", "center")
+            hits.append(((x_, y, x_ + w_, y + th_), "inf", (("mas", 0), lambda: inf_ir(pag=INF["pag"] + 1))))
+        y += th_ + px(18)
+        # ---- título y referencias
+        nom_ = inf_juego_info(INF["game"], ps_)[0]
+        refs_ = (("1 % bajo (peores momentos)", "#8fe05a"), ("FPS promedio", "#66c0f4"))
+        aw_ = sum(F_ROW.measure(t_) + px(44) for t_, _c in refs_)
+        tt_ = "Cómo te anduvo " + nom_
+        yr_ = y + lh_(F_BARRA) // 2
+        T_(px(2), y, fit_txt(tt_, F_BARRA, W - px(4) if ang_ else W - aw_ - px(10)), F_BARRA, CARD_FG)
+        if ang_:
+            yr_ += lh_(F_BARRA)
+            y += lh_(F_ROW) + px(6)
+        rx_ = W if not ang_ else min(W, aw_)
+        for t_, co_ in refs_:
+            T_(rx_ - px(2), yr_, t_, F_ROW, suave_, "e")
+            rx_ -= F_ROW.measure(t_) + px(8)
+            deck.create_line(rx_ - px(18), yr_ + 1, rx_, yr_ + 1, fill=co_, width=px(4), tags=("dyn",))
+            rx_ -= px(36)
+        y += lh_(F_BARRA) + px(10)
+        # ---- el gráfico
+        ejew_ = F_DESC.measure("000") + px(12)
+        gw_ = W - ejew_
+        gh_ = max(px(210), min(px(400), root.winfo_height() - y - px(330)))
+        tope_ = inf_tope(ps_)
+        mg_ = px(30)
+        maxn_ = max(2, (gw_ - 2 * mg_) // px(24) + 1)
+        off_ = max(0, len(ps_) - maxn_)                   # si no entran todas, las más nuevas
+        v_ = ps_[off_:]
+        n_ = len(v_)
+        lo_, hi_, mar_ = inf_escala([p_["avg"] for p_ in v_] + [p_["low"] for p_ in v_])
+        con_ = tope_ is not None and tope_["i"] - off_ > 0
+        arr_ = px(64) if con_ else px(14)                 # lugar para el cartel del tope
+        Y_ = lambda f_: arr_ + (gh_ - arr_ - 1) * (1 - (f_ - lo_) / float(hi_ - lo_))
+        X_ = lambda i_: mg_ + (gw_ - 2 * mg_) * i_ / (n_ - 1) if n_ > 1 else gw_ / 2.0
+        pa_ = [(X_(i_), Y_(p_["avg"])) for i_, p_ in enumerate(v_)]
+        pl_ = [(X_(i_), Y_(p_["low"])) for i_, p_ in enumerate(v_)]
+        xt_ = (X_(tope_["i"] - off_) + X_(tope_["i"] - off_ - 1)) / 2.0 if con_ else None
+        cl_ = ("evol", INF["game"], gw_, gh_, tuple(round(b_, 1) for a_ in pa_ + pl_ for b_ in a_), xt_)
+
+        def mkg_():
+            r_ = evolucion_rgba(gw_, gh_, pa_, pl_, [Y_(m_) for m_ in mar_], xt_, UI_SCALE)
+            return photo_rgba(*r_) if r_ else None
+        img_ = deck_img(cl_, mkg_)
+        if img_ is not None:
+            deck.create_image(0, y, anchor="nw", image=img_, tags=("dyn",))
+        else:                                             # sin Pillow: líneas simples
+            for m_ in mar_:
+                deck.create_line(0, y + Y_(m_), gw_, y + Y_(m_), fill="#2a3d52", tags=("dyn",))
+            for p_, co_ in ((pa_, "#66c0f4"), (pl_, "#8fe05a")):
+                if n_ > 1:
+                    deck.create_line([c_ for a_, b_ in p_ for c_ in (a_, y + b_)], fill=co_, width=px(3), tags=("dyn",))
+                for a_, b_ in p_:
+                    inf_aro(a_, y + b_, co_, lleno="#1b2838")
+        for m_ in mar_:
+            T_(gw_ + px(8), y + Y_(m_), "%d" % m_, F_DESC, UI_MUT, "w")
+        ult_ = -999
+        dia_ = None
+        for i_, p_ in enumerate(v_):
+            t_ = datetime.datetime.fromtimestamp(p_["t"])
+            t_ = "%d/%d" % (t_.day, t_.month)
+            w_ = F_DESC.measure(t_)
+            if t_ != dia_ and X_(i_) - w_ / 2 > ult_ + px(8):
+                T_(X_(i_), y + gh_ + px(6), t_, F_DESC, UI_MUT, "n")
+                ult_ = X_(i_) + w_ / 2
+            dia_ = t_
+        if con_:
+            t1_ = "Desde acá, con tope de FPS"
+            t2_ = ("El juego no pasa de %d" % tope_["cap"] if tope_["cap"] else "El juego se limita solo") + (
+                ": el promedio baja aunque la PC rinda parecido. 1 %% bajo típico: antes %.0f, ahora %.0f." % (
+                    tope_["antes"], tope_["ahora"]))
+            der_ = gw_ - xt_ >= px(250)
+            wt_ = int(min(px(400), (gw_ - xt_ if der_ else xt_) - px(24)))
+            xx_ = xt_ + px(12) if der_ else xt_ - px(12)
+            T_(xx_, y + px(4), t1_, F_DESCB, "#ffcc66" if DK else "#9a6a00", "nw" if der_ else "ne")
+            T_(xx_, y + px(4) + lh_(F_DESCB), t2_, F_DESC, suave_, "nw" if der_ else "ne", width=wt_)
+        if INF["sel"] not in [p_["t"] for p_ in v_]:
+            INF.update(sel=v_[-1]["t"], cmp=None, elige=False)
+        s_ = next(p_ for p_ in v_ if p_["t"] == INF["sel"])
+        c_ = next((p_ for p_ in v_ if p_["t"] == INF["cmp"]), None)
+        for p_ in (s_, c_):
+            if p_ is not None:
+                i_ = v_.index(p_)
+                deck.create_line(X_(i_), y, X_(i_), y + gh_, fill="#5b7288" if p_ is s_ else "#ffcc66", tags=("dyn",),
+                                 dash=() if p_ is s_ else (4, 4))
+                inf_aro(pa_[i_][0], y + pa_[i_][1], "#66c0f4")
+                inf_aro(pl_[i_][0], y + pl_[i_][1], "#8fe05a")
+        for i_, p_ in enumerate(v_):
+            a_ = (X_(i_ - 1) + X_(i_)) / 2 if i_ else max(0, X_(i_) - px(40))
+            b_ = (X_(i_ + 1) + X_(i_)) / 2 if i_ < n_ - 1 else min(gw_, X_(i_) + px(40))
+            hits.append(((a_, y, b_, y + gh_), "inf", (("p", p_["t"]), lambda t_=p_["t"]: inf_punto(t_),
+                                                         (p_, X_(i_), y + pa_[i_][1], y + pl_[i_][1]))))
+        y += gh_ + px(6) + lh_(F_DESC) + px(12)
+        # ---- la partida elegida
+        deck.create_line(px(2), y, W - px(2), y, fill=DK_FACE[2], tags=("dyn",))
+        y += px(16)
+        bts_ = []
+        if c_ is not None or INF["elige"]:
+            bts_.append(("Dejar de comparar", lambda: inf_ir(cmp=None, elige=False), STEAM_GRIS))
+        elif n_ > 1:
+            bts_.append(("Comparar con otra", lambda: inf_ir(elige=True), STEAM_GRIS))
+        if s_["rep"] and not INF["elige"] and c_ is None:
+            bts_.append(("Ver informe", lambda: inf_abrir(s_["rep"]), STEAM_VERDE))
+        ant_ = ps_[ps_.index(s_) - 1] if ps_.index(s_) else None
+        dur_ = int(round(s_["dur"] / 60.0))
+        dt_ = ("%d minuto%s" % (dur_, "" if dur_ == 1 else "s")) if dur_ < 60 else human_dur(s_["dur"])
+        nota_ = ""
+        if INF["elige"]:
+            tit_, sub_ = "Tocá otra partida del gráfico", "Se compara con la del " + inf_fecha(s_["t"]).replace(", ", " a las ")
+            nums_ = []
+        elif c_ is not None:
+            a_, b_ = (c_, s_) if c_["t"] < s_["t"] else (s_, c_)
+            tit_, sub_ = "Del %s al %s" % tuple(datetime.datetime.fromtimestamp(p_["t"]).strftime("%d/%m").lstrip("0").replace("/0", "/")
+                                                for p_ in (a_, b_)), "Primero la más vieja, después la más nueva"
+            nums_ = []
+            for k_, t_, sube_ in (("avg", "FPS promedio", True), ("low", "1 % bajo", True), ("trabas", "Trabas cada 10 min", False)):
+                if a_[k_] is None or b_[k_] is None:
+                    continue
+                dif_ = b_[k_] - a_[k_]
+                igual_ = abs(dif_) <= (max(3.0, a_[k_] * 0.03) if sube_ else 1.0)
+                if k_ == "avg" and (a_["tope"] >= 5) != (b_["tope"] >= 5):     # con tope en una sola, no dice si anda peor
+                    nums_.append(("%.0f → %.0f" % (a_[k_], b_[k_]), t_, CARD_FG))
+                    continue
+                nums_.append(("%.0f → %.0f" % (a_[k_], b_[k_]), t_ + (", parejo" if igual_ else (", mejor" if (dif_ > 0) == sube_ else ", peor")),
+                              CARD_FG if igual_ else ("#8fe05a" if (dif_ > 0) == sube_ else LVL_COL_MAIN["warn"])))
+            di_ = inf_diferencias(a_, b_)
+            nota_ = ("Ojo: entre las dos también cambió " + " y ".join([", ".join(di_[:-1])] * (len(di_) > 1) + di_[-1:]) + "." if di_ else
+                     "Se jugaron en las mismas condiciones. El mapa y la cantidad de jugadores también influyen.")
+        else:
+            tit_, sub_ = inf_fecha(s_["t"]), dt_ + (", modo juego activado" if s_["gm"] else "")
+            nums_ = [("%.0f" % s_["avg"], "FPS promedio", CARD_FG), ("%.0f" % s_["low"], "1 % bajo", CARD_FG)]
+            if ant_ is not None:
+                dif_ = int(round(s_["low"])) - int(round(ant_["low"]))
+                nums_.append(("%+d" % dif_ if dif_ else "igual", "1 % bajo vs. la anterior", CARD_FG if abs(dif_) < 3 else (
+                    "#8fe05a" if dif_ > 0 else LVL_COL_MAIN["warn"])))
+            else:
+                nota_ = "Es la primera medida de este juego." + (" Medí otra y vas a ver la evolución." if len(ps_) == 1 else "")
+        wtit_ = max(F_HERO_B.measure(tit_), F_ROW.measure(sub_))
+        bw_ = [F_DESCB.measure(t_) + px(36) for t_, _f, _c in bts_]
+        wnum_ = sum(max(F_HERO.measure(a_), F_ROW.measure(b_)) + px(30) for a_, b_, _c in nums_)
+        T_(px(2), y, tit_, F_HERO_B, CARD_FG)
+        T_(px(2), y + lh_(F_HERO_B) + px(3), sub_, F_ROW, UI_MUT)
+        una_ = px(2) + wtit_ + px(34) + wnum_ + sum(bw_) + px(10) * len(bw_) <= W
+        alto_ = lh_(F_HERO) + lh_(F_ROW)
+        xn_, yn_ = (px(2) + wtit_ + px(34), y - px(4)) if una_ or px(36) + wtit_ + wnum_ <= W else (px(2), y + alto_ + px(4))
+        for a_, b_, co_ in nums_:
+            T_(xn_, yn_, a_, F_HERO, co_)
+            T_(xn_, yn_ + lh_(F_HERO), b_, F_ROW, UI_MUT)
+            xn_ += max(F_HERO.measure(a_), F_ROW.measure(b_)) + px(30)
+        yb_ = max(y + lh_(F_HERO_B) + lh_(F_ROW), yn_ + alto_ if nums_ else 0)
+        bx_, by_ = (W - sum(bw_) - px(10) * max(0, len(bw_) - 1), y + px(2)) if una_ else (px(2), yb_ + px(12))
+        for (t_, f_, co_), w_ in zip(bts_, bw_):
+            mipc_btn(bx_, by_, w_, px(42), t_, co_)
+            hits.append(((bx_, by_, bx_ + w_, by_ + px(42)), "pcb", (t_, f_, t_, co_, False)))
+            bx_ += w_ + px(10)
+        if bts_:
+            yb_ = max(yb_, by_ + px(42))
+        if nota_:
+            i_ = T_(px(2), yb_ + px(8), nota_, F_ROW, suave_, width=W - px(8))
+            yb_ = deck.bbox(i_)[3]
+        return yb_ + px(18)
+
+    root._inf = INF
     root._chq = CHQ
     root._red = REDP
     root._mipc = MPC                                  # para las pruebas automáticas
@@ -19578,13 +20199,16 @@ def build_ui():
         deck.delete("hov")
         hits = []
         y = px(14) + (px(22) if BARRA.get("deck") else 0)     # arriba a la derecha van minimizar/maximizar/cerrar
+        msg_ = msg_var.get()
+        if pg == "informes" and msg_ in ("Listo para usar.", "Iniciando...") and INF["d"]:
+            msg_ = inf_cuenta(W < px(760))
         # cabecera de la página: título, el estado ("Listo para usar", "Probando la red...") y chips a la derecha
         L = px(52)
         tit_ = nav_title(pg)
         deck.create_text(0, y + px(2), anchor="nw", text=tit_, font=F_H1, fill=CARD_FG, tags=("dyn",))
-        DECK["msg"] = deck.create_text(px(1), y + px(4) + F_H1.metrics("linespace"), anchor="nw", text=msg_var.get(),
+        DECK["msg"] = deck.create_text(px(1), y + px(4) + F_H1.metrics("linespace"), anchor="nw", text=msg_,
                                        font=F_ROW, fill=UI_MUT, width=max(px(200), W // 2), tags=("dyn",))
-        title_w = max(F_H1.measure(tit_), min(W // 2, F_ROW.measure(msg_var.get()))) + px(24)
+        title_w = max(F_H1.measure(tit_), min(W // 2, F_ROW.measure(msg_))) + px(24)
         chips = chip_list()
         gap = px(8)
         total = sum(chip_w(c_) for c_ in chips) + gap * (len(chips) - 1)
@@ -19606,7 +20230,7 @@ def build_ui():
             hits.append(((cx, cy, cx + cw_, cy + ch_h), "chip", c_))
             cx += cw_ + gap
         y = max(y_after, y + px(4) + F_H1.metrics("linespace") + F_ROW.metrics("linespace") * (
-            1 + F_ROW.measure(msg_var.get()) // max(1, W // 2))) + px(18)
+            1 + F_ROW.measure(msg_) // max(1, W // 2))) + px(18)
         # avisos (administrador, monitor, driver): van en su recuadro, solo si hay (en Inicio y en Chequeo)
         if "alerts" not in DECK:
             DECK["alerts"] = deck.create_window(0, 0, anchor="nw", window=alerts_fr)
@@ -19666,7 +20290,7 @@ def build_ui():
             return y
 
         def cards_draw(vis_c, y):
-            if vis_c and pg not in ("inicio", "juegos", "pc", "red", "chequeo"):
+            if vis_c and pg not in ("inicio", "juegos", "pc", "red", "chequeo", "informes"):
                 deck.create_text(px(2), y, anchor="nw", text="ACCIONES", font=F_SEC, fill=UI_MUT, tags=("dyn",))
                 y += F_SEC.metrics("linespace") + px(8)
             n_ = len(vis_c)
@@ -19869,7 +20493,7 @@ def build_ui():
             y = hero_draw(hero_[0] if hero_ else None, y)
             y = tiles_draw(y) + px(4)
             y = cards_draw([c_ for c_ in vis_c if c_._base_text != BTN_GAME], y)
-        elif pg in ("pc", "red", "chequeo"):
+        elif pg in ("pc", "red", "chequeo", "informes"):
             # 1.70.0: la PC por dentro. Las tarjetas de acción no se ven (sus botones están en la pantalla), salvo la
             # que está trabajando: muestra su progreso y la cruz para cancelar
             corre_ = [c_ for c_ in vis_c if c_._prog()]
@@ -19884,81 +20508,37 @@ def build_ui():
                             deck.itemconfigure(i_, state="hidden")
             y = tiles_draw(y)
             y = cards_draw(corre_, y)
-            y = {"pc": mipc_draw, "red": red_draw, "chequeo": chq_draw}[pg](y, W, hits)
+            y = {"pc": mipc_draw, "red": red_draw, "chequeo": chq_draw, "informes": inf_draw}[pg](y, W, hits)
         else:
             y = tiles_draw(y)
             y = cards_draw(vis_c, y)
         # resultado del último informe (tarjeta con el veredicto)
         if "resw" not in DECK:
             DECK["resw"] = deck.create_window(0, 0, anchor="nw", window=res_fr)
-        if DECK["res"] and pg in ("inicio", "informes"):       # en Chequeo, el resultado es la rueda
+        if DECK["res"] and pg == "inicio":       # en Chequeo el resultado es la rueda; en Informes, el gráfico
             deck.coords(DECK["resw"], X0, y)
             deck.itemconfigure(DECK["resw"], width=W, height=rh_, state="normal")
             y += rh_ + px(14)
         else:
             deck.itemconfigure(DECK["resw"], state="hidden")
         # últimas partidas (Inicio: solo la última; Juegos e Informes: todas)
-        rows = LAST.get("rows") if pg in ("juegos", "informes") else None
+        rows = LAST.get("rows") if pg == "juegos" else None
         if pg == "juegos":                            # 1.69.4: título como en Inicio y cuántos juegos hay
             deck.create_text(px(2), y, anchor="nw", text="Últimas partidas", font=F_TITLE, fill=CARD_FG, tags=("dyn",))
             if rows:
                 deck.create_text(W - px(2), y + px(2), anchor="ne", font=F_DESC, fill=UI_MUT, tags=("dyn",),
                                  text="%d juego%s en los últimos 30 días" % (len(rows), "" if len(rows) == 1 else "s"))
             y += F_TITLE.metrics("linespace") + px(10)
-        elif pg == "informes":
-            deck.create_text(px(2), y, anchor="nw", text="ÚLTIMAS PARTIDAS",
-                             font=F_SEC, fill=UI_MUT, tags=("dyn",))
-            y += F_SEC.metrics("linespace") + px(8)
-        if pg not in ("juegos", "informes"):
+        if pg != "juegos":
             pass
-        elif pg == "juegos" and rows:
+        elif rows:
             y = juegos_grid(rows, y)
-        elif not rows:
+        else:
             ph = px(56)
             deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
             deck.create_text(px(16), y + ph // 2, anchor="w", font=F_ROW, fill=UI_MUT, width=W - px(32), tags=("dyn",),
                              text="Todavía no mediste ningún juego. Tocá 'Medir un juego', jugá unos 10 minutos y "
                                   "volvé a tocarlo: acá vas a ver cada partida.")
-            y += ph + px(8)
-        else:
-            rh = px(50)
-            ph = rh * len(rows)
-            DECK["rowpanel"] = deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
-            for i_, r_ in enumerate(rows):
-                ry = y + i_ * rh
-                if i_:
-                    deck.create_line(px(14), ry, W - px(14), ry, fill=DK_FACE[2], tags=("dyn",))
-                cy_ = ry + rh // 2
-                deck.create_image(px(16) + px(16), cy_, image=r_["icon"], tags=("dyn",))
-                nx = px(60)
-                deck.create_text(nx, cy_, anchor="w", text=r_["name"], font=F_ROWB, fill=CARD_FG, tags=("dyn",))
-                deck.create_text(nx + F_ROWB.measure(r_["name"]) + px(12), cy_, anchor="w", text=r_["meta"],
-                                 font=F_ROW, fill=UI_MUT, tags=("dyn",))
-                rx = W - px(16)
-                if r_["has_rep"]:
-                    deck.create_image(rx - px(7), cy_, image=I("chevron-right", 14, UI_MUT), tags=("dyn",))
-                rx -= px(24)
-                gt_ = r_["grade_pill"]
-                gw_ = F_PILL.measure(gt_) + px(20)
-                gcol = r_["grade_col"]
-                deck.create_image(rx - gw_, cy_ - px(12), anchor="nw", tags=("dyn",), image=pill_img(
-                    gw_, px(24), mix_color(DK_FACE[0], gcol, 0.20 if DK else 0.14),
-                    mix_color(DK_FACE[0], gcol, 0.20 if DK else 0.14)))
-                deck.create_text(rx - gw_ // 2, cy_, text=gt_, font=F_PILL, fill=gcol, tags=("dyn",))
-                rx -= gw_ + px(12)
-                if r_["fps_small"]:
-                    deck.create_text(rx, cy_, anchor="e", text=r_["fps_small"], font=F_ROW, fill=UI_MUT, tags=("dyn",))
-                    rx -= F_ROW.measure(r_["fps_small"]) + px(12)
-                if r_["gm"]:
-                    gmt = "modo juego"
-                    mw_ = F_PILL.measure(gmt) + px(34)
-                    deck.create_image(rx - mw_, cy_ - px(12), anchor="nw", tags=("dyn",),
-                                      image=pill_img(mw_, px(24), PILL_GM[0], PILL_GM[0]))
-                    deck.create_image(rx - mw_ + px(15), cy_, image=I("device-gamepad-2", 12, PILL_GM[1]), tags=("dyn",))
-                    deck.create_text(rx - mw_ + px(25), cy_, anchor="w", text=gmt, font=F_PILL, fill=PILL_GM[1],
-                                     tags=("dyn",))
-                if r_["has_rep"]:
-                    hits.append(((0, ry, W, ry + rh), "row", (i_, r_["dir"])))
             y += ph + px(8)
         for nt_ in ((LAST.get("note_gm"), LAST.get("note_steam")) if pg == "juegos" else ()):
             if nt_:
@@ -20414,6 +20994,8 @@ def build_ui():
             except Exception:
                 log_event("WARN", "No se pudo comparar con y sin modo juego", sys.exc_info())
         LAST["note_gm"] = cmp_ or None
+        if NAV["page"] == "informes":                    # terminó una partida con Informes a la vista
+            inf_refrescar()
         tiles_refresh(True)
 
     def open_last():
@@ -24221,6 +24803,8 @@ def build_ui():
                     fly_ram_done(m[1])
                 elif kind == "chq":
                     chq_llego(*m[1:])
+                elif kind == "inf":
+                    inf_llego(m[1])
                 elif kind == "red_fin":
                     S["net_task"] = False
                     red_guardar(m[1])
@@ -24470,7 +25054,7 @@ def build_ui():
         S["poll_id"] = root.after(120, poll) if activity() else None
 
     def activity():
-        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or MPC["ram_busy"] or MPC["busy"] or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"] or LINK["busy"]
+        return (S["busy"] or S["pm"] is not None or not q.empty() or PCM["reading"] or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or PCM.get("ram_busy") or FLY.get("ram_busy") or FLY.get("disk_busy") or MPC["ram_busy"] or MPC["busy"] or INF["busy"] or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"] or LINK["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
 
