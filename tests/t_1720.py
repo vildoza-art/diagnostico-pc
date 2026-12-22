@@ -15,7 +15,7 @@ EV = {"whea": [], "kp41": [], "bsod": []}
 P = lambda i, e: {x["id"]: x for x in d.chequeo_pruebas(i, e, "últimos 7 día(s)")}
 r = P(info(), EV)
 assert len(r) == 8 and [r[k]["niv"] for k in ("bsod", "discos", "energia", "voltaje", "ram", "reinicios", "whea")] == ["ok"] * 7, {k: (v["niv"], v["corto"]) for k, v in r.items()}
-assert r["espacio"]["niv"] == "warn" and r["espacio"]["corto"].startswith("E: casi lleno, 10 GB") and r["espacio"]["acc"][0] == "disco:E:" and "C:" in r["espacio"]["txt"]
+assert r["espacio"]["niv"] == "bad" and r["espacio"]["corto"].startswith("E: casi lleno, 10 GB") and r["espacio"]["acc"][0] == "disco:E:" and "C:" in r["espacio"]["txt"]
 assert r["ram"]["corto"].startswith("6400")
 r = P(info(vols=[{"L": "C", "Disk": "0", "Size": 998 * G, "Free": 9 * G}]), EV); assert r["espacio"]["acc"][0] == "limpiar"
 ev = {"whea": [{"t": "2026-12-10T10:00:00", "LevelDisplayName": "Error", "msg": "Processor core. Cache Hierarchy Error. Processor APIC ID: 4"}],

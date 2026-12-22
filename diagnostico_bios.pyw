@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.81.1 El color del resultado general del chequeo sale del conjunto de las 8 pruebas, no de la peor: con 6 bien, 1 en naranja
+         y 1 en rojo queda en naranja. Cada prueba conserva su color, y un disco casi lleno vuelve a marcarse en rojo.
   1.81.0 Las tres ventanas chicas con el estilo nuevo: Ver la PC en el celular (el QR al lado de la dirección y una sola llave),
          Refrescar PC (una llave por paso y el resultado de cada uno) y Reportar un problema. Al bajar con la rueda, los botones
          de la ventana van sobre una franja y ya no se mezclan con lo de atrás. El rojo queda para lo grave de verdad: un
@@ -679,7 +681,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.81.0"
+VERSION = "1.81.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -16443,6 +16445,19 @@ CHQ_NOMBRES = (("bsod", "Pantallazos azules"), ("discos", "Salud de los discos")
                ("reinicios", "Reinicios de golpe"), ("whea", "Errores de hardware"))
 
 
+def chequeo_general(pruebas):
+    """Color del resultado general, por el conjunto y no por la peor: "ok" si está todo bien; "bad" si en promedio está mal
+    (bien 0, aviso 1, grave 2; de 1 para arriba) o si un disco está fallando, que pone en riesgo los archivos; si no,
+    "warn". None si no hay nada revisado. Lógica pura."""
+    pr = [x for x in pruebas or () if x.get("niv")]
+    if not pr:
+        return None
+    puntos = sum({"warn": 1, "bad": 2}.get(x["niv"], 0) for x in pr)
+    if puntos >= len(pr) or any(x["niv"] == "bad" and x.get("id") == "discos" for x in pr):
+        return "bad"
+    return "warn" if puntos else "ok"
+
+
 def _chq_fechas(evs):
     """'8/12 a las 22:14' de cada evento, el más nuevo primero, sin repetir."""
     out = []
@@ -16984,7 +16999,7 @@ def disk_level(free_gb, total_gb):
     """Cómo está el espacio libre del disco: la misma regla en la ventana y en el panel. Cuenta el porcentaje y
     también los GB (en un disco grande, 13 % libre son más de 100 GB: está bien)."""
     fr = free_gb / total_gb if total_gb else 1.0
-    if free_gb < 5:                              # rojo solo si está por quedarse sin lugar
+    if fr < 0.05 or free_gb < 15:
         return "bad"
     if fr < 0.10 or free_gb < 30:
         return "warn"
@@ -18590,10 +18605,11 @@ def build_ui():
                     med_ = ((r_.get("phases") or {}).get("idle") or {}).get("med")
                     return ("%.0f ms" % med_ if med_ is not None else "sin internet"), r_["grade"][1]
             elif key == "chequeo":
-                nv_ = [x_["niv"] for x_ in (chq_ultimo() or {}).get("pr") or () if x_["niv"]]
+                pr_ = (chq_ultimo() or {}).get("pr")
+                nv_ = [x_["niv"] for x_ in pr_ or () if x_["niv"]]
                 n_ = len(nv_) - nv_.count("ok")
                 if nv_:
-                    return ("%d aviso%s" % (n_, "" if n_ == 1 else "s"), "bad" if "bad" in nv_ else "warn") if n_ else ("Bien", "ok")
+                    return ("%d aviso%s" % (n_, "" if n_ == 1 else "s"), chequeo_general(pr_)) if n_ else ("Bien", "ok")
         except Exception:
             pass
         return None
@@ -19453,10 +19469,6 @@ def build_ui():
         ok_ = isinstance(r, dict) and isinstance(r.get("pr"), list) and len(r["pr"]) == len(CHQ_NOMBRES)
         if not ok_ or not all(isinstance(x_, dict) and "niv" in x_ for x_ in r["pr"]):
             return None
-        for x_ in r["pr"]:                            # chequeos guardados antes de 1.81: poco lugar ya no es rojo
-            m_ = re.search(r", (\d+) GB$", str(x_.get("corto") or "")) if x_.get("id") == "espacio" else None
-            if m_ and x_["niv"] == "bad" and int(m_.group(1)) >= 5:
-                x_["niv"] = "warn"
         return r
 
     def chq_revisando():
@@ -20462,7 +20474,7 @@ def build_ui():
                 b_ = len(pr_) - len(malas_)
                 L_.append(("Chequeo", malas_[0].get("tit") or malas_[0].get("nom") or "Hay un aviso" if malas_ else "Tu PC está sana",
                            ("Ver el aviso" if len(malas_) == 1 else "Ver los avisos") if malas_ else "Ver", b_ / float(len(pr_)), "%d de %d" % (b_, len(pr_)), "bien",
-                           LVL_COL_MAIN["bad" if malas_[0]["niv"] == "bad" else "warn"] if malas_ else "#8fe05a", irc_))
+                           LVL_COL_MAIN[chequeo_general(pr_)] if malas_ else "#8fe05a", irc_))
             else:
                 L_.append(("Chequeo", "Errores, discos y reinicios", "Revisar", 0, "—", "sin revisar", az_, irc_))
             g_ = px(14)
@@ -26690,7 +26702,7 @@ def build_ui():
                      "tip": "Libera RAM, temporales y la memoria del DNS.\nClic derecho: elegir qué hacer." + (
                          ("\n" + up_[0]) if up_ else "")},
             "check": {"sub": "%d de %d bien" % (hay_.count("ok"), len(hay_)) if hay_ else "Sin revisar",
-                      "col": LVL_COL["bad" if "bad" in hay_ else "warn" if "warn" in hay_ else "ok"] if hay_ else None,
+                      "col": LVL_COL[chequeo_general(chq_["pr"])] if hay_ else None,
                       "tip": "Busca errores de hardware, reinicios y problemas en los discos y la RAM."},
             "pcm": {"sub": "Limpieza", "tip": "Limpieza y programas que arrancan con Windows."}}
         # un solo renglón con el resultado de lo último que se tocó (o si conviene reiniciar)

@@ -85,6 +85,9 @@ def justa(k): cv = k.adv_canvas; assert abs(cv.winfo_height() - k.OP["alto"]) < 
 MAX = []; dk = deck()
 root.geometry("1100x560+0+0"); corre(3); root._nav("inicio"); corre(.5)
 root._chq_test({'t': 1797800000, 'desc': '', 'pr': [dict(x, niv='bad' if x['id'] == 'espacio' else 'ok', corto='E: casi lleno, 10 GB' if x['id'] == 'espacio' else 'Bien', tit='x', txt='x') for x in d.chequeo_pruebas(None, None, '', None)]}); m = root._qf_model()
+root._nav("chequeo"); corre(.3); root._nav("inicio"); corre(.3)
+cl = lambda t_: [dk.itemcget(i, "fill") for i in dk.find_all() if dk.type(i) == "text" and dk.itemcget(i, "text") == t_]
+assert cl("1 aviso") == ["#ffb000"], cl("1 aviso")
 assert "#ff5c5c" not in str(m) and "7 de 8 bien" in str(m), str(m)[:1500]
 B = root._barra_est; assert not B.get("tira_on")
 for _ in range(6): dk.event_generate("<Button-5>", x=500, y=300); root.update()

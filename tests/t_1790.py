@@ -30,3 +30,8 @@ print("OK t_1790")
 import datetime
 n = datetime.datetime(2026, 12, 22, 0, 40).timestamp()
 assert d.ago_text(n - 3700, n) == "hace 1 h" and d.ago_text(n - 8 * 3600, n) == "ayer" and d.ago_text(n - 600, n) == "hace 10 min"
+
+g = lambda *n: d.chequeo_general([{"id": i, "niv": v} for i, v in zip(("bsod", "espacio", "energia", "voltaje", "ram", "reinicios", "whea", "discos"), n)])
+O, W, B = "ok", "warn", "bad"
+assert g(W, B, O, O, O, O, O, O) == W and g(O, B, O, O, O, O, O, O) == W and g(B, B, B, O, O, O, O, O) == W      # el caso de él: 6 bien, 1 naranja, 1 rojo
+assert g(O, O, O, O, O, O, O, O) == O and g(B, B, B, B, O, O, O, O) == B and g(O, O, O, O, O, O, O, B) == B and g(None, None) is None
