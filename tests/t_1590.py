@@ -143,7 +143,7 @@ assert st2["panel_on"] is True and st2["panel_port"] == 8800 and st2["panel_fw"]
 
 # --- la ventana: sección, arranque condicionado y cierre ---
 src = open(P, encoding="utf-8").read()
-assert '("panel", "Panel para tablet")' in src
+assert '("panel", "Celular / tablet"' in src
 assert 'if ST.get("panel_on"):' in src and 'PANEL["srv"].detener()' in src
 assert "import http.server                           # se carga recién al activar el panel" in src
 print("OK t_1590")

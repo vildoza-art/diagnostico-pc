@@ -9,7 +9,7 @@ La ventana se adapta al tamaño y al escalado de pantalla de Windows (notebooks,
 Arriba ves tu equipo (procesador, placa de video y RAM). Debajo de los botones, la tarjeta "Última partida"
 con el ícono del juego (sacado de su .exe, una sola vez), cómo anduvo y el botón "Ver informe".
 Permiso de administrador: al abrir, el programa pide el permiso de Windows (hace falta para medir juegos y
-varias funciones). Si lo rechazás, sigue sin esos permisos. Se desactiva en Opciones avanzadas → Apariencia.
+varias funciones). Si lo rechazás, sigue sin esos permisos. Se desactiva en Opciones avanzadas → Inicio y bandeja.
 
 Bandeja: al minimizar, el programa queda como ícono al lado del reloj. Doble clic (izquierdo o derecho) en el ícono = programa completo. Un clic (izquierdo o derecho) =
 panel rápido: RAM, espacio libre, Refrescar PC, Modo juego, Medir un juego, PC Manager, Chequeo, Último informe, Abrir ventana
@@ -62,7 +62,7 @@ carpeta Descargas al abrirse o al abrir el panel, y aparece "Versión nueva X ·
 guarda la versión actual en C:\DiagnosticoPC\versiones (las últimas 10). En Opciones avanzadas → Actualizaciones
 están "Instalar desde archivo…" y "Volver a esta versión".
 
-Iniciar con Windows: Opciones avanzadas → Apariencia → "Iniciar con Windows". Hay que tener el programa abierto
+Iniciar con Windows: Opciones avanzadas → Inicio y bandeja → "Iniciar con Windows". Hay que tener el programa abierto
 como administrador al marcarla. Crea la tarea programada 'DiagnosticoPC' (se ve en el Programador de tareas): 30 s
 después de iniciar sesión el programa arranca directo en la bandeja, ya como administrador y sin el aviso de Windows.
 Con esta opción activa, la X solo oculta la ventana; para cerrarlo del todo: Salir en el panel de la bandeja.
@@ -144,7 +144,7 @@ MIENTRAS TRABAJA
     En ese caso no inventa números.
   - Durante "Medir un juego" muestra el tiempo jugado y los sensores en vivo.
   "Cancelar" detiene lo que esté en curso. Si cancelás una medición, lo grabado queda guardado sin
-  analizar y lo podés analizar después con "Reanalizar última captura de FPS" (Opciones avanzadas).
+  analizar y lo podés analizar después con "Volver a analizar la última partida" (Opciones avanzadas).
   Al terminar avisa con ✔ (listo), ✖ (falló) o ■ (cancelado), y en el test de RAM además parpadea
   el programa en la barra de tareas.
 

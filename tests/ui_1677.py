@@ -28,15 +28,15 @@ def b():
     [x for x in root.winfo_children() if x.winfo_class() == "TButton" and x.cget("text") == d.ADV_BUTTON][0].invoke()
     root.update()
     adv = [x for x in root.winfo_children() if x.winfo_class() == "Toplevel" and "Opciones" in x.title()][0]
-    ha = [c for c in adv.winfo_children() if c.winfo_class() == "Frame" and any(
-        x.winfo_class() == "Canvas" for x in c.winfo_children())][0]
-    assert ha.winfo_ismapped() and int(ha.winfo_children()[1].cget("width")) == root._barra_bw
-    # lista de secciones: se ve una sola por vez
-    cvs = [c for c in adv.winfo_children() if c.winfo_class() == "Canvas"][0]
-    lfs = [c for c in cvs.winfo_children()[0].winfo_children() if c.winfo_class() == "TLabelframe"]
+    # 1.78.0: la X se dibuja en el lienzo y se ve una sola sección por vez
+    cvs = [c for c in adv.winfo_children() if c.winfo_class() == "Canvas"][1]
+    assert root._op["barra"] and cvs.find_withtag("opx")
     root._adv_show("panel"); root.update()
-    vis = [c.cget("text").strip() for c in lfs if c.winfo_ismapped()]
-    assert vis == ["PANEL PARA TABLET"], vis
+    tx = [cvs.itemcget(i, "text") for i in cvs.find_withtag("op") if cvs.type(i) == "text"]
+    assert "Ver la PC en otro aparato" in tx and "Tema" not in tx, tx
+    W = cvs.winfo_width()
+    cvs.event_generate("<ButtonPress-1>", x=W - 8, y=8); cvs.event_generate("<ButtonRelease-1>", x=W - 8, y=8); root.update()
+    assert adv.state() == "withdrawn"
     assert not ERR
     print("OK ui_1677")
   except Exception:

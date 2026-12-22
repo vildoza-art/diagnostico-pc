@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.78.0 Opciones avanzadas rehecha con el estilo nuevo: una opción por renglón, con su explicación corta y una llave para
+         prender o apagar; la lista de la izquierda agrupada como los botones del costado; "Inicio y bandeja" aparte. El
+         juego a medir se elige de una lista (los que ya mediste) o se escribe.
   1.77.1 Limpieza después del rediseño: se sacó el código de las pantallas viejas que ya no se usaba, no se cargan íconos
          que no se muestran y, al esconder la ventana, se sueltan las imágenes de las otras pantallas. En Juegos, el borde
          de la tarjeta se ilumina al pasar el mouse.
@@ -663,23 +666,28 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.77.1"
+VERSION = "1.78.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
 ADV_BUTTON = "Opciones avanzadas"
 # lista de la izquierda de Opciones: (sección, nombre corto, ícono)
-ADV_NAV = (("vista", "Apariencia", "brush"), ("gm", "Modo juego", "rocket"),
-           ("juego", "Medición de juegos", "device-gamepad-2"), ("hud", "Indicador en pantalla", "sparkles"),
-           ("sens", "Sensores", "cpu"), ("panel", "Panel celular / tablet", "device-mobile"),
-           ("ram", "Memoria RAM", "stack-2"), ("hist", "Informes", "report-analytics"),
-           ("upd", "Actualizaciones", "cloud-download"), ("cc", "Experto (overclock)", "bolt"),
-           ("acerca", "Acerca de", "file-text"))
-ADV_SECTIONS = (("vista", "Apariencia"), ("gm", "Modo juego"), ("juego", "Medición de juegos"), ("hud", "Indicador de colores en pantalla"),
-                ("sens", "Sensores"), ("panel", "Panel para tablet"), ("ram", "Memoria RAM"),
-                ("hist", "Informes e historial"), ("upd", "Versiones guardadas y actualizaciones"),
-                ("acerca", "Acerca de"))
-EXPERT_SECTION = ("cc", "Curve Optimizer por núcleo (CoreCycler)")
+# (clave, nombre, ícono, explicación); None = separación entre grupos
+ADV_NAV = (("vista", "Apariencia", "brush", "Cómo se ve el programa."),
+           ("arranque", "Inicio y bandeja", "rocket", "Cómo arranca el programa y qué hace al minimizarlo o cerrarlo."),
+           None,
+           ("juego", "Medir un juego", "device-gamepad-2", "Qué juego se mide y contra qué objetivo se compara."),
+           ("gm", "Modo juego", "bolt", "Pausa lo que molesta mientras jugás y después deja todo como estaba."),
+           ("hud", "Indicador en pantalla", "sparkles", "Las luces de colores que avisan qué está frenando al juego."),
+           None,
+           ("sens", "Sensores", "cpu", "De dónde salen las temperaturas, los voltajes y los relojes."),
+           ("ram", "Memoria RAM", "stack-2", "Cuánto dura el test y a qué velocidad tendría que andar tu memoria."),
+           ("panel", "Celular / tablet", "device-mobile", "Ver temperaturas y FPS en vivo desde otro aparato de tu casa."),
+           None,
+           ("hist", "Informes", "report-analytics", "El informe completo de la PC y la carpeta donde se guarda todo."),
+           ("upd", "Actualizaciones", "cloud-download", "Buscar versiones nuevas o volver a una anterior."),
+           ("cc", "Experto (overclock)", "adjustments", "Curve Optimizer por núcleo, con los resultados de CoreCycler."),
+           ("acerca", "Acerca de", "file-text", "Datos del programa."))
 WINDOW_TITLE = APP_TITLE        # (la marca By: Vildoza-art queda en Acerca de, la cabecera del código y error_log.txt)
 # colores de la interfaz (estilos fijos: no cuestan nada mientras el programa corre)
 UI_ACCENT, UI_ACCENT_SUB = "#1f4e8c", "#c9d8ef"
@@ -9684,7 +9692,7 @@ def corecycler_findings(res, events=None, co_values=None, folder=""):
     if res is None:
         F.append((INFO, "CoreCycler", "No encontré registros recientes de CoreCycler%s." % (
             " en %s" % folder if folder else ""),
-            "Elegí la carpeta de CoreCycler en Opciones avanzadas → Curve Optimizer, o corré una prueba primero."))
+            "Elegí la carpeta de CoreCycler en Opciones avanzadas → Experto, o corré una prueba primero."))
         return F
     if "error" in res:
         return [(INFO, "CoreCycler", "No se pudo leer el registro: %s" % res["error"], "")]
@@ -15270,6 +15278,25 @@ def luz_rgba(w, h, col, a0):
     return w, h, fila * h
 
 
+def llave_rgba(w, h, off, on, bola_off, bola_on, t):
+    """Llave de prender/apagar (w x h): t de 0 (apagada) a 1 (prendida). (w, h, RGBA). Lógica pura."""
+    mez = lambda a, b: tuple(int(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t) for i in (1, 3, 5))
+    fon, bol = mez(off, on), mez(bola_off, bola_on)
+    r = h / 2.0
+    rb = r * 0.74
+    cx = r + (w - 2 * r) * t
+    out = bytearray()
+    for y in range(h):
+        dy = y + 0.5 - r
+        for x in range(w):
+            X = x + 0.5
+            qx = r - X if X < r else (X - (w - r) if X > w - r else 0.0)
+            a = min(1.0, max(0.0, r - (qx * qx + dy * dy) ** 0.5))
+            k = min(1.0, max(0.0, rb + 0.5 - ((X - cx) ** 2 + dy * dy) ** 0.5))
+            out += bytes([int(fon[i] * (1 - k) + bol[i] * k) for i in range(3)] + [int(255 * a + 0.5)])
+    return w, h, bytes(out)
+
+
 def apagar_rgba(res, e, fondo="#1b2838"):
     """Mezcla una imagen (w, h, RGBA) con el fondo: así se ven los juegos no elegidos."""
     from PIL import Image
@@ -15860,7 +15887,7 @@ def fps_findings(fp):
         return F
     if fp.get("error"):
         act = ("Repetí la sesión de juego un poco más larga (5-10 minutos jugando)." if fp.get("error_kind") == "short"
-               else "Probá 'Reanalizar última captura de FPS'; si sigue igual, pasame este informe y el error_log.txt.")
+               else "Probá 'Volver a analizar la última partida' (Opciones avanzadas → Medir un juego); si sigue igual, pasame este informe y el error_log.txt.")
         F.append((WARN, "Medición de FPS", fp["error"], act))
         return F
     F.append((INFO, "FPS en %s" % (game_label(fp["game"]) if fp.get("game") else "el juego"),
@@ -17185,7 +17212,6 @@ def build_ui():
     style = ttk.Style()
     base_font = ("Segoe UI" if IS_WINDOWS else "TkDefaultFont")
     DK = ST.get("theme", THEMES[0]) == "Oscuro"
-    note_fg = DARK["muted"] if DK else "#666"
     card_colors = CARD_COLORS_DARK if DK else CARD_COLORS
     if DK:
         try:
@@ -22168,25 +22194,35 @@ def build_ui():
     if DK:
         adv.configure(bg=DARK["bg"])
     adv.transient(root)
-    # contenido con barra de desplazamiento: si la ventana queda chica, se baja con la rueda del mouse
-    adv_canvas = tk.Canvas(adv, highlightthickness=0, bd=0,
-                           bg=DARK["bg"] if DK else (style.lookup("TFrame", "background") or root.cget("bg")))
+    adv.minsize(px(720), px(420))
+    # todo dibujado en un lienzo, como la ventana principal; los campos y botones van encima. Solo existe la sección
+    # elegida: al cerrar la ventana se sueltan las imágenes.
+    OP = {"sel": None, "filas": {}, "imgs": {}, "vivas": [], "job": None, "barra": False, "x_hov": False,
+          "hits": [], "nav": [], "nav_hov": None, "tope": 0}
+    OP_BG = DARK["bg"] if DK else LIGHT_BG
+    OP_CARA = DK_FACE[1] if DK else "#f4f6f9"          # lisa: los campos y botones se apoyan encima sin que se note
+    OP_CAMPO = "#0f1720" if DK else "#ffffff"
+    OP_NAV = DARK["head"] if DK else "#dfe4eb"
+    OP_ACC = DARK["neon"] if DK else UI_ACCENT
+    if DK:
+        for w_ in ("TCombobox", "TSpinbox", "TEntry"):
+            style.configure("Op." + w_, fieldbackground=OP_CAMPO, background=OP_CAMPO, foreground=DARK["fg"],
+                            bordercolor=DARK["border"], lightcolor=OP_CAMPO, darkcolor=OP_CAMPO,
+                            arrowcolor=DARK["text_fg"], arrowsize=px(15) if w_ == "TCombobox" else px(11),
+                            padding=(px(8), px(5)))
+            style.map("Op." + w_, fieldbackground=[("readonly", OP_CAMPO)], foreground=[("readonly", DARK["fg"])],
+                      background=[("active", DARK["surf2"])], bordercolor=[("focus", DARK["neon"])],
+                      selectbackground=[("readonly", OP_CAMPO)], selectforeground=[("readonly", DARK["fg"])])
+    adv_nav = tk.Canvas(adv, bg=OP_NAV, width=px(230), highlightthickness=0, bd=0)
+    adv_nav.pack(side="left", fill="y")
+    adv_canvas = tk.Canvas(adv, highlightthickness=0, bd=0, bg=OP_BG)
     adv_vsb = ttk.Scrollbar(adv, orient="vertical", command=adv_canvas.yview)
-    adv_canvas.configure(yscrollcommand=adv_vsb.set)
-    adv_canvas.pack(side="left", fill="both", expand=True)
-    adv_body = ttk.Frame(adv_canvas, padding=px(12))
-    adv_win_id = adv_canvas.create_window(0, 0, window=adv_body, anchor="nw")
 
-    def adv_scroll_update(_e=None):
-        adv_canvas.configure(scrollregion=(0, 0, adv_body.winfo_reqwidth(), adv_body.winfo_reqheight()))
-        need = adv_body.winfo_reqheight() > adv_canvas.winfo_height() + 2
-        if need and not adv_vsb.winfo_ismapped():
-            adv_vsb.pack(side="right", fill="y", before=adv_canvas)
-        elif not need and adv_vsb.winfo_ismapped():
-            adv_vsb.pack_forget()
-            adv_canvas.yview_moveto(0)
-    adv_body.bind("<Configure>", adv_scroll_update)
-    adv_canvas.bind("<Configure>", lambda e: (adv_canvas.itemconfigure(adv_win_id, width=e.width), adv_scroll_update()))
+    def op_scroll(a, b):
+        adv_vsb.set(a, b)
+        op_barra_dib()                                    # la X queda pegada arriba
+    adv_canvas.configure(yscrollcommand=op_scroll)
+    adv_canvas.pack(side="left", fill="both", expand=True)
 
     def adv_wheel(e):
         """Rueda del mouse en cualquier parte de la ventana de opciones (menos en listas y casillas numéricas)."""
@@ -22213,85 +22249,372 @@ def build_ui():
     root.bind_all("<MouseWheel>", adv_wheel, add="+")
     root.bind_all("<Button-4>", lambda e: (setattr(e, "delta", 120), adv_wheel(e))[1], add="+")
     root.bind_all("<Button-5>", lambda e: (setattr(e, "delta", -120), adv_wheel(e))[1], add="+")
-    sections = {}
-    for key_, title_ in ADV_SECTIONS:
-        lf = ttk.LabelFrame(adv_body, text=" %s " % title_.upper(), padding=(px(12), px(8)))
-        sections[key_] = (lf, [])
-    sections[EXPERT_SECTION[0]] = (ttk.LabelFrame(adv_body, text=" %s " % EXPERT_SECTION[1].upper(),
-                                                  padding=(px(12), px(8))), [])
+    def op_img(key, make):
+        im = OP["imgs"].get(key)
+        if im is None:
+            im = OP["imgs"][key] = make()
+        return im
 
-    # ---- Opciones como la ventana principal: lista de secciones a la izquierda y, a la derecha, solo la elegida
-    ADVN = {"sel": None, "rows": {}}
-    adv_nav = tk.Frame(adv, bg=DARK["head"] if DK else "#e9edf2", width=px(220))
-    adv_nav.pack(side="left", fill="y", before=adv_canvas)
-    adv_nav.pack_propagate(False)
-    NBG_ = DARK["head"] if DK else "#e9edf2"
-    NSEL_ = "#2a3f5a" if DK else "#d6dce5"
-    NHOV_ = DARK["surf"] if DK else "#dde3ea"
+    def op_txt(v):
+        """Texto fijo, variable de Tk o función."""
+        return v() if callable(v) else (v.get() if hasattr(v, "get") else v)
 
-    def adv_nav_pintar():
-        for k_, (row_, bar_, lab_) in ADVN["rows"].items():
-            on_ = k_ == ADVN["sel"]
-            bg_ = NSEL_ if on_ else (NHOV_ if getattr(row_, "_hov", False) else NBG_)
-            for w_ in (row_, lab_):
-                w_.configure(bg=bg_)
-            bar_.configure(bg=(DARK["neon"] if DK else UI_ACCENT) if on_ else bg_)
-            lab_.configure(fg=(DARK["fg"] if DK else "#1d1d1b") if on_ else (DARK["muted"] if DK else "#5a6271"))
+    # ---- armar las secciones: cada opción es una fila (nombre, explicación y su control a la derecha)
+    def op_grupo(sec, titulo, si=None):
+        OP["filas"].setdefault(sec, []).append({"tipo": "grupo", "t": titulo, "si": si})
+
+    def op_nota(sec, texto):
+        OP["filas"].setdefault(sec, []).append({"tipo": "nota", "t": texto, "si": None})
+
+    def op_fila(sec, titulo, desc="", ctl=None, si=None, campo=None, estado=None, lista=None):
+        """ctl(padre) arma el control. campo=(clave, variable): se valida con la tabla CAMPOS. estado() -> (texto,
+        nivel). lista: en vez de sumarla a la sección, la agrega ahí (secciones que se rearman)."""
+        f = {"tipo": "fila", "t": titulo, "d": desc, "si": si, "err": "", "w": None, "sw": None, "estado": estado}
+        if ctl is not None:
+            f["w"] = ctl(adv_canvas)
+        if campo:
+            campo_bind(f["w"], campo[1], campo[0], f)
+        (OP["filas"].setdefault(sec, []) if lista is None else lista).append(f)
+        for v_ in (titulo, desc):
+            if hasattr(v_, "trace_add"):
+                v_.trace_add("write", lambda *a: op_refrescar())
+        return f
+
+    def op_caja(*ctls):
+        """Varios controles juntos en la misma fila."""
+        def mk(p_):
+            fr = tk.Frame(p_, bg=OP_CARA)
+            for i_, c_ in enumerate(ctls):
+                c_(fr).pack(side="left", padx=(px(8) if i_ else 0, 0))
+            return fr
+        return mk
+
+    def op_boton(texto, cmd, icono=None, estilo="TButton"):
+        def mk(p_):
+            kw = {"image": I(icono, 16, gap=6), "compound": "left"} if icono else {}
+            return ttk.Button(p_, text=texto, command=cmd, style=estilo if DK else "TButton", **kw)
+        return mk
+
+    def op_combo(var, valores, ancho=20, fijo=True):
+        return lambda p_: ttk.Combobox(p_, values=valores, textvariable=var, width=ancho, font=(base_font, 10),
+                                       state="readonly" if fijo else "normal", style="Op.TCombobox" if DK else "TCombobox")
+
+    def op_numero(var, a, b, ancho=6):
+        return lambda p_: ttk.Spinbox(p_, from_=a, to=b, width=ancho, textvariable=var, font=(base_font, 10),
+                                      style="Op.TSpinbox" if DK else "TSpinbox")
+
+    def op_entrada(var, ancho=24):
+        return lambda p_: ttk.Entry(p_, textvariable=var, width=ancho, font=(base_font, 10),
+                                    style="Op.TEntry" if DK else "TEntry")
+
+    def op_llave(sec, titulo, desc, var, cmd=None, si=None):
+        """Fila con llave de prender/apagar. Anda con clic (en toda la fila), con Tab y Espacio."""
+        w_, h_ = px(42), px(23)
+        st_ = {"t": 1.0 if var.get() else 0.0, "job": None}
+
+        def img(t):
+            t = round(t * 5) / 5.0
+            return op_img(("llave", t), lambda: photo_rgba(*llave_rgba(
+                w_, h_, "#3d4450" if DK else "#b9c1cc", "#1a9fff" if DK else UI_ACCENT,
+                "#c7d5e0" if DK else "#ffffff", "#ffffff", t)))
+
+        def mk(p_):
+            return tk.Label(p_, bg=OP_CARA, bd=0, cursor="hand2", takefocus=1, highlightthickness=max(1, px(1)),
+                            highlightbackground=OP_CARA, highlightcolor=OP_ACC)
+
+        def paso():
+            st_["job"] = None
+            fin = 1.0 if var.get() else 0.0
+            ver = adv.state() != "withdrawn" and lb.winfo_ismapped()
+            d_ = fin - st_["t"]
+            st_["t"] = fin if abs(d_) <= 0.21 or not ver else st_["t"] + (0.2 if d_ > 0 else -0.2)
+            if OP["sel"] and adv.state() != "withdrawn":
+                lb.configure(image=img(st_["t"]))
+            if st_["t"] != fin:
+                st_["job"] = adv.after(16, paso)
+
+        def tocar(_e=None):
+            var.set(not var.get())
+            if cmd:
+                cmd()
+            return "break"
+        f = op_fila(sec, titulo, desc, mk, si)
+        lb = f["w"]
+        f["sw"], f["pinta"] = tocar, lambda: lb.configure(image=img(st_["t"]))
+        for ev_ in ("<Button-1>", "<space>", "<Return>"):
+            lb.bind(ev_, tocar)
+        var.trace_add("write", lambda *a: paso() if st_["job"] is None else None)
+        return f
+
+    # ---- dibujo
+    def op_visibles(sec):
+        return [f for f in OP["filas"].get(sec, ()) if f["si"] is None or f["si"]()]
+
+    def op_desc(f):
+        return (f["err"], "#ff7b6b" if DK else "#c0392b") if f["err"] else (op_txt(f["d"]), UI_MUT)
+
+    def op_draw():
+        """Dibuja la sección elegida. Se llama al abrir, al cambiar de sección o de tamaño y si aparece o se va algo."""
+        OP["job"] = None
+        sec = OP["sel"]
+        cv = adv_canvas
+        cv.delete("op")
+        OP["hits"], OP["vivas"] = [], []
+        if sec is None or adv.state() == "withdrawn":
+            return
+        W, H = cv.winfo_width(), cv.winfo_height()
+        if W < px(120):
+            return
+        _k, nombre, _ic, expl = next(x for x in ADV_NAV if x and x[0] == sec)
+        if DK and not cv.find_withtag("luz"):             # las mismas luces de fondo de la ventana principal
+            for g_, anc in zip(DECK["glow"][:2], ("nw", "ne")):
+                cv.create_image(0, 0, anchor=anc, image=deck.itemcget(g_, "image"), tags=("luz", "luz_" + anc))
+        cv.coords("luz_ne", W, 0)
+        x0, x1 = px(28), W - px(28)
+        y = px(26)
+        cv.create_text(x0, y, anchor="nw", text=nombre, font=F_TVAL, fill="#ffffff" if DK else CARD_FG, tags=("op",))
+        y += F_TVAL.metrics("linespace") + px(2)
+        t_ = cv.create_text(x0, y, anchor="nw", text=expl, font=F_HERO_D, fill=UI_MUT, width=x1 - x0 - px(40), tags=("op",))
+        y = cv.bbox(t_)[3] + px(16)
+        pad, hueco = px(20), px(14)
+
+        def tarjeta(filas, y):
+            """Una tarjeta con sus filas, separadas por una línea fina."""
+            y_ini, lineas = y, []
+            for i_, f in enumerate(filas):
+                if i_:
+                    lineas.append(y)
+                w_ = f["w"]
+                if f["sw"]:
+                    f["pinta"]()                          # antes de medirla: sin imagen no ocupa lugar
+                cw = w_.winfo_reqwidth() if w_ is not None else 0
+                est = f["estado"]() if f["estado"] else None
+                if est:
+                    cw = F_DESCB.measure(est[0]) + px(24)
+                tw = x1 - x0 - 2 * pad - (cw + px(24) if cw else 0)
+                abajo = bool(cw) and tw < px(210)         # ventana angosta: el control va debajo del texto
+                if abajo:
+                    tw = x1 - x0 - 2 * pad
+                yt = y + hueco
+                a_ = cv.create_text(x0 + pad, yt, anchor="nw", text=op_txt(f["t"]), font=F_TITLE, fill=CARD_FG, width=tw,
+                                    tags=("op", "op_txt"))
+                yb = cv.bbox(a_)[3]
+                d_, col = op_desc(f)
+                b_ = cv.create_text(x0 + pad, yb + px(2), anchor="nw", text=d_, font=F_HERO_D, fill=col, width=tw,
+                                    tags=("op", "op_txt"))
+                if d_:
+                    yb = cv.bbox(b_)[3]
+                hc = w_.winfo_reqheight() if w_ is not None else 0
+                if abajo:
+                    yc, yb = yb + px(8) + hc // 2, yb + px(8) + hc
+                else:
+                    if hc > yb - yt:                      # control más alto que el texto: el texto se centra
+                        dy = (hc - (yb - yt)) // 2
+                        cv.move(a_, 0, dy)
+                        cv.move(b_, 0, dy)
+                        yb = yt + hc
+                    yc = (yt + yb) // 2
+                if w_ is not None:
+                    if f["sw"]:
+                        OP["hits"].append(((x0, y, x1, yb + hueco), f["sw"]))
+                    cv.create_window(x0 + pad if abajo else x1 - pad, yc, anchor="w" if abajo else "e", window=w_,
+                                     tags=("op",))
+                elif est:
+                    cl_ = LVL_COL_MAIN.get(est[1], UI_MUT)
+                    fo_ = mix_color(OP_CARA, cl_, 0.22)
+                    ph = F_DESCB.metrics("linespace") + px(8)
+                    cx_ = x0 + pad if abajo else x1 - pad - cw + px(4)
+                    cv.create_image(cx_, yc, anchor="w", tags=("op",), image=op_img(
+                        ("pil", cw - px(4), ph, fo_), lambda: photo_rgba(*card_rgba(cw - px(4), ph, px(3), 0, fo_, fo_, fo_,
+                                                                                    bw=0.0))))
+                    cv.create_text(cx_ + (cw - px(4)) // 2, yc, text=est[0], font=F_DESCB, fill=cl_, tags=("op",))
+                OP["vivas"].append((f, a_, b_, op_txt(f["t"]), d_, col))
+                y = yb + hueco
+            w_c, h_c = x1 - x0, y - y_ini
+            c_ = cv.create_image(x0, y_ini, anchor="nw", tags=("op",), image=op_img(("cara", w_c, h_c), lambda: photo_rgba(
+                *card_rgba(w_c, h_c, px(12), 0, OP_CARA, OP_CARA, DK_FACE[2], bw=max(1.0, px(1.0))))))
+            cv.tag_lower(c_)
+            if cv.find_withtag("luz"):
+                cv.tag_raise(c_, "luz")
+            for l_ in lineas:
+                cv.create_line(x0 + pad, l_, x1 - pad, l_, fill=mix_color(OP_CARA, DK_FACE[2], 0.75), tags=("op",))
+            return y
+
+        for k_ in [k_ for k_ in OP["imgs"] if k_[0] == "cara"]:
+            OP["imgs"].pop(k_)
+        vis, i = op_visibles(sec), 0
+        while i < len(vis):
+            f = vis[i]
+            if f["tipo"] == "grupo":
+                y += px(4)
+                a_ = cv.create_text(x0, y, anchor="nw", text=f["t"], font=F_TITLE, fill=CARD_FG, tags=("op",))
+                y = cv.bbox(a_)[3] + px(8)
+                i += 1
+            elif f["tipo"] == "nota":
+                a_ = cv.create_text(x0 + px(2), y - px(4), anchor="nw", text=op_txt(f["t"]), font=F_HERO_D, fill=UI_MUT,
+                                    width=x1 - x0 - px(4), tags=("op",))
+                y = cv.bbox(a_)[3] + px(14)
+                i += 1
+            else:
+                j = i
+                while j < len(vis) and vis[j]["tipo"] == "fila":
+                    j += 1
+                y = tarjeta(vis[i:j], y) + px(16)
+                i = j
+        OP["firma"] = [id(f) for f in vis]
+        need = y > H + 2
+        cv.configure(scrollregion=(0, 0, W, max(y, H)))
+        OP["alto"] = y
+        if need and not adv_vsb.winfo_ismapped():
+            adv_vsb.pack(side="right", fill="y", before=adv_canvas)
+        elif not need and adv_vsb.winfo_ismapped():
+            adv_vsb.pack_forget()
+            cv.yview_moveto(0)
+        op_barra_dib()
+
+    def op_refrescar():
+        """Cambió algún texto: si ocupa lo mismo se cambia en el lugar; si no, se vuelve a dibujar una sola vez."""
+        try:
+            if OP["sel"] is None or adv.state() == "withdrawn" or OP["job"]:
+                return
+            otra = [id(f) for f in op_visibles(OP["sel"])] != OP.get("firma")
+            nuevas = []
+            for f, a_, b_, t0, d0, c0 in OP["vivas"]:
+                t_, (d_, c_) = op_txt(f["t"]), op_desc(f)
+                if not otra and (t_, d_, c_) != (t0, d0, c0):
+                    h0 = [adv_canvas.bbox(k_) for k_ in (a_, b_)]
+                    adv_canvas.itemconfigure(a_, text=t_)
+                    adv_canvas.itemconfigure(b_, text=d_, fill=c_)
+                    h1 = [adv_canvas.bbox(k_) for k_ in (a_, b_)]
+                    otra = bool(d_) != bool(d0) or any(p and q_ and p[3] - p[1] != q_[3] - q_[1] for p, q_ in zip(h0, h1))
+                nuevas.append((f, a_, b_, t_, d_, c_))
+            OP["vivas"] = nuevas
+            if otra:
+                OP["job"] = adv.after_idle(op_draw)
+        except Exception:
+            log_event("WARN", "Opciones: no se pudo refrescar un texto", sys.exc_info())
+
+    def op_barra_dib():
+        """La X para cerrar, arriba a la derecha (solo si la ventana no tiene la barra de Windows)."""
+        cv = adv_canvas
+        cv.delete("opx")
+        if not OP["barra"]:
+            return
+        W, t_ = cv.winfo_width(), int(cv.canvasy(0))
+        bw, bh, r_ = px(46), px(34), px(5)
+        if OP["x_hov"]:
+            cv.create_rectangle(W - bw, t_, W, t_ + bh, width=0, fill="#c42b1c", tags=("opx",))
+        cx, cy = W - bw // 2, t_ + bh // 2
+        fg_ = "#ffffff" if OP["x_hov"] else CARD_FG
+        for s_ in (1, -1):
+            cv.create_line(cx - r_, cy - s_ * r_, cx + r_ + 1, cy + s_ * (r_ + 1), fill=fg_, width=max(1, px(1)), tags=("opx",))
+
+    def op_nav_dib():
+        cv = adv_nav
+        cv.delete("all")
+        Wn, H = px(230), max(cv.winfo_height(), px(200))
+        cv.create_text(px(22), px(24), anchor="w", text="Opciones", font=F_LOGO, fill="#ffffff" if DK else CARD_FG)
+        n, g = sum(1 for x in ADV_NAV if x), sum(1 for x in ADV_NAV if not x)
+        y, gap = px(52), px(12)
+        h_ = max(px(22), min(px(38), (H - y - px(10) - g * gap) // n))      # pantalla baja: se aprietan y entran todas
+        OP["nav"] = []
+        for x in ADV_NAV:
+            if not x:
+                y += gap
+                continue
+            k_, t_, ic_ = x[:3]
+            sel, hov = k_ == OP["sel"], k_ == OP["nav_hov"]
+            if sel or hov:
+                a_ = (0.42 if DK else 0.26) if sel else (0.16 if DK else 0.12)
+                cv.create_image(0, y, anchor="nw", image=op_img(("luz", h_, a_), lambda: photo_rgba(
+                    *luz_rgba(Wn, h_, OP_ACC, a_))))
+            if sel:
+                cv.create_rectangle(0, y, max(3, px(4)), y + h_, width=0, fill=OP_ACC)
+            cv.create_image(px(32), y + h_ // 2, image=I(ic_, 18, CARD_FG if sel or hov else ("#8fa3b8" if DK else UI_MUT)))
+            cv.create_text(px(54), y + h_ // 2, anchor="w", text=t_, font=F_ROWB,
+                           fill=CARD_FG if sel or hov else mix_color(CARD_FG, UI_MUT, 0.5))
+            OP["nav"].append((y, y + h_, k_))
+            y += h_
+
+    def op_nav_en(y):
+        return next((k_ for a_, b_, k_ in OP["nav"] if a_ <= y < b_), None)
+
+    def op_nav_mover(e=None):
+        k_ = op_nav_en(e.y) if e is not None else None
+        if k_ != OP["nav_hov"]:
+            OP["nav_hov"] = k_
+            adv_nav.configure(cursor="hand2" if k_ else "")
+            op_nav_dib()
+
+    def op_nav_clic(e):
+        k_ = op_nav_en(e.y)
+        if k_:
+            adv_show(k_)
+        elif OP["barra"] and e.y < px(48):
+            marco_mover(adv)
+    adv_nav.bind("<Motion>", op_nav_mover)
+    adv_nav.bind("<Leave>", lambda e: op_nav_mover())
+    adv_nav.bind("<Button-1>", op_nav_clic)
+    adv_nav.bind("<Configure>", lambda e: op_nav_dib() if adv.state() != "withdrawn" else None)
+
+    def op_en_x(e):
+        return OP["barra"] and e.x >= adv_canvas.winfo_width() - px(46) and e.y < px(34)
+
+    def op_mover(e=None):
+        x_ = bool(e is not None and op_en_x(e))
+        if x_ != OP["x_hov"]:
+            OP["x_hov"] = x_
+            op_barra_dib()
+
+    def op_clic(e):
+        if op_en_x(e):
+            return
+        adv_canvas.focus_set()                            # tocar afuera de un campo lo da por terminado
+        y_ = adv_canvas.canvasy(e.y)
+        for (a_, b_, c_, d_), fn in OP["hits"]:
+            if a_ <= e.x < c_ and b_ <= y_ < d_:
+                fn()
+                return
+        if OP["barra"] and e.y < px(40):
+            marco_mover(adv)
+    adv_canvas.bind("<Motion>", op_mover)
+    adv_canvas.bind("<Leave>", lambda e: op_mover())
+    adv_canvas.bind("<Button-1>", op_clic)
+    adv_canvas.bind("<ButtonRelease-1>", lambda e: close_adv() if op_en_x(e) else None)
+
+    def op_tam(e):
+        """Cambió el tamaño: se dibuja una vez, cuando se queda quieto un instante."""
+        if (e.width, e.height) == OP["tope"]:
+            return
+        OP["tope"] = (e.width, e.height)
+        if OP["job"]:
+            adv.after_cancel(OP["job"])
+        OP["job"] = adv.after(30, op_draw)
+    adv_canvas.bind("<Configure>", op_tam)
 
     def adv_show(key):
         """Muestra una sola sección (la elegida en la lista de la izquierda)."""
-        if key not in sections:
+        if not any(x and x[0] == key for x in ADV_NAV):
             return
-        for k_, (lf_, _it) in sections.items():
-            if k_ != key:
-                lf_.pack_forget()
-        sections[key][0].pack(fill="x", pady=(px(0), px(8)))
-        ADVN["sel"] = key
-        adv_nav_pintar()
-        try:
-            adv_canvas.yview_moveto(0)
-            adv_body.update_idletasks()
-            adv_scroll_update()
-        except Exception:
-            pass
+        OP["sel"] = key
+        if adv.state() == "withdrawn":
+            return
+        adv_canvas.yview_moveto(0)
+        op_nav_dib()
+        op_draw()
     root._adv_show = adv_show
-    tk.Frame(adv_nav, bg=NBG_, height=px(8)).pack(fill="x")
-    for key_, nombre_, ico_ in ADV_NAV:
-        row_ = tk.Frame(adv_nav, bg=NBG_, cursor="hand2")
-        row_.pack(fill="x", padx=px(8), pady=px(1))
-        bar_ = tk.Frame(row_, bg=NBG_, width=max(3, px(3)))
-        bar_.pack(side="left", fill="y")
-        lab_ = tk.Label(row_, text=nombre_, bg=NBG_, fg=DARK["muted"] if DK else "#5a6271",
-                        font=(base_font, 10, "bold"), anchor="w", image=I(ico_, 16, gap=10), compound="left",
-                        padx=px(10), pady=px(7))
-        lab_.pack(side="left", fill="x", expand=True)
-        ADVN["rows"][key_] = (row_, bar_, lab_)
-        for w_ in (row_, lab_):
-            w_.bind("<Button-1>", lambda e, k_=key_: adv_show(k_))
-            w_.bind("<Enter>", lambda e, r_=row_: (setattr(r_, "_hov", True), adv_nav_pintar()))
-            w_.bind("<Leave>", lambda e, r_=row_: (setattr(r_, "_hov", False), adv_nav_pintar()))
-
-    def toggle_expert(show=None):
-        """(Antes se plegaban las opciones de experto; ahora son una sección más de la lista.)"""
-        return None
-
-    def opt_row(label, widget_fn, sec="juego", campo=None):
-        fr = ttk.Frame(sections[sec][0])
-        sections[sec][1].append(fr)
-        ttk.Label(fr, text=label).pack(side="left")
-        w_ = widget_fn(fr)
-        w_.pack(side="left", padx=px(6))
-        if campo:
-            campo_bind(w_, campo[1], campo[0], fr)
-        return fr
+    root._op = OP                                         # para las pruebas automáticas
 
     CB_LOGGED = {}
 
-    def campo_bind(w_, var, clave, holder):
-        """Limpia al escribir o pegar; al salir del campo, si el valor no sirve lo marca con un mensaje corto."""
-        msg_ = ttk.Label(holder, text="", foreground="#e0533d")
-        msg_.pack(side="left", padx=px(4))
+    def campo_bind(w_, var, clave, fila):
+        """Limpia al escribir o pegar; al salir del campo, si el valor no sirve la fila muestra un mensaje corto."""
         lock = [False]
+
+        def aviso(t_):
+            if fila["err"] != t_:
+                fila["err"] = t_
+                op_refrescar()
 
         def on_write(*_a):
             if lock[0]:
@@ -22309,8 +22632,8 @@ def build_ui():
                     finally:
                         lock[0] = False
                     s_ = t_
-            if msg_.cget("text") and not campo_error(clave, str(s_)):
-                msg_.configure(text="")
+            if fila["err"] and not campo_error(clave, str(s_)):
+                aviso("")
 
         def on_out(_e=None):
             try:
@@ -22318,7 +22641,7 @@ def build_ui():
             except Exception:
                 s_ = ""
             e_ = campo_error(clave, s_)
-            msg_.configure(text=e_)
+            aviso(e_)
             if e_ and CB_LOGGED.get(clave) != e_:          # una vez por motivo; nunca se anota lo escrito
                 CB_LOGGED[clave] = e_
                 log_event("INFO", "Campo con valor no válido: %s" % clave, context=e_)
@@ -22341,68 +22664,89 @@ def build_ui():
     hud_corner_var = tk.StringVar(value=ST.get("hud_corner") if ST.get("hud_corner") in HUD_CORNERS else HUD_CORNERS[0])
     size_names = [n_ for n_, _ in HUD_SIZES]
     hud_size_var = tk.StringVar(value=ST.get("hud_size") if ST.get("hud_size") in size_names else "Normal")
-    cmb_holder = {}
+    # "Automático" en la lista = campo vacío en los ajustes
+    juego_ver = tk.StringVar(value=game_var.get() or TARGET_AUTO_LABEL)
 
-    def mk_combo(fr):
-        c = ttk.Combobox(fr, values=SOURCE_CHOICES, textvariable=source_var, state="readonly", width=18)
-        cmb_holder["c"] = c
-        return c
-    opt_items = [
-        opt_row("Objetivo de FPS%s:" % (" (monitor: %d Hz)" % monitor_refresh_hz() if monitor_refresh_hz() else ""),
-            lambda fr: ttk.Combobox(fr, values=(TARGET_AUTO_LABEL, "60", "75", "120", "144", "165", "240", "360"),
-                                    textvariable=target_var, width=11), campo=("fps", target_var)),
-        opt_row("Juego (.exe, vacío = automático):", lambda fr: ttk.Entry(fr, textvariable=game_var, width=16), campo=("juego", game_var)),
-        opt_row("Fuente de sensores:", mk_combo, "sens"),
-        opt_row("RAM esperada (MT/s):",
-                lambda fr: ttk.Combobox(fr, values=(TARGET_AUTO_LABEL, "2666", "3200", "3600", "4800", "5200", "5600",
-                                                    "6000", "6400", "7200", "8000"), textvariable=exp_var, width=11), "ram",
-                campo=("ram_mts", exp_var)),
-        opt_row("Test de RAM — minutos:", lambda fr: ttk.Spinbox(fr, from_=RAMTEST_MIN_MINUTES, to=240, width=5, textvariable=ramtest_min_var), "ram",
-                campo=("ram_min", ramtest_min_var)),
-        opt_row("Test de RAM — % de la memoria libre:", lambda fr: ttk.Spinbox(fr, from_=30, to=85, width=4, textvariable=ramtest_pct_var), "ram",
-                campo=("ram_pct", ramtest_pct_var)),
-        opt_row("Días de historial de errores:", lambda fr: ttk.Spinbox(fr, from_=1, to=90, width=4, textvariable=days_var), "hist",
-                campo=("dias", days_var)),
-    ]
+    def juego_sync(*_a):
+        v_ = juego_ver.get()
+        v_ = "" if v_.strip() == TARGET_AUTO_LABEL else v_
+        if game_var.get() != v_:
+            game_var.set(v_)
+    juego_ver.trace_add("write", juego_sync)
 
-    def opt_check(text, var, sec):
-        c = ttk.Checkbutton(sections[sec][0], text=text, variable=var)
-        sections[sec][1].append(c)
-        return c
+    def juego_lista():
+        try:
+            vs_ = sorted({sm["game"] for _d, sm in recent_sessions(40, scan=150) if sm.get("game")}, key=str.lower)
+        except Exception:
+            vs_ = []
+        juego_fila["w"].configure(values=[TARGET_AUTO_LABEL] + vs_)
+    hz_ = monitor_refresh_hz()
+    op_fila("juego", "Objetivo de FPS", "Automático usa los Hz de tu monitor%s." % (" (%d Hz)" % hz_ if hz_ else ""),
+            op_combo(target_var, (TARGET_AUTO_LABEL, "60", "75", "120", "144", "165", "240", "360"), 14, False),
+            campo=("fps", target_var))
+    juego_fila = op_fila("juego", "Juego", "Automático detecta el que estés jugando. También podés elegir uno o escribir su .exe.",
+                         op_combo(juego_ver, (TARGET_AUTO_LABEL,), 26, False), campo=("juego", juego_ver))
+    juego_fila["w"].configure(postcommand=juego_lista)
+    gm_auto_var = tk.BooleanVar(value=bool(ST.get("gm_auto", True)))
+    meas_net_var = tk.BooleanVar(value=bool(ST.get("meas_net", True)))
+    op_llave("juego", "Modo juego al medir", "Se prende al empezar y se apaga al terminar.", gm_auto_var)
+    op_llave("juego", "Medir la conexión de la partida", "Suma al informe el ping y los cortes con el servidor del juego.",
+             meas_net_var)
+    op_grupo("juego", "Herramientas")
+    op_fila("juego", "Volver a analizar la última partida", "Rehace el informe sin tener que jugar de nuevo.",
+            op_boton("Analizar", lambda: on_reanalyze()))
+    cmb_source = op_fila("sens", "Fuente de sensores", "Automática usa HWiNFO si está abierto; si no, LibreHardwareMonitor.",
+                         op_combo(source_var, SOURCE_CHOICES, 22))["w"]
+    op_grupo("sens", "Registrar solo sensores")
+    btn_mon = op_fila("sens", "Anotar temperaturas y relojes, sin FPS", "Para ver cómo se porta la PC con cualquier uso.",
+                      op_boton("Solo sensores (sin FPS)", lambda: on_monitor()))["w"]
+    op_llave("sens", "Cargar el procesador mientras se anota", "Lo pone a trabajar al máximo, hasta 30 minutos. Calienta la PC.",
+             stress_var)
+    op_fila("sens", "Lista completa de sensores", "Guarda todo lo que se puede leer, para revisar si falta alguno.",
+            op_boton("Volcar sensores", lambda: on_dump()))
+    op_fila("ram", "Velocidad esperada", "En MT/s, con EXPO o XMP activado. Si anda más lenta, el chequeo te avisa.",
+            op_combo(exp_var, (TARGET_AUTO_LABEL, "2666", "3200", "3600", "4800", "5200", "5600", "6000", "6400", "7200",
+                               "8000"), 14, False), campo=("ram_mts", exp_var))
+    op_grupo("ram", "Test de memoria")
+    op_fila("ram", "Cuántos minutos dura", "Más tiempo encuentra más fallas.",
+            op_numero(ramtest_min_var, RAMTEST_MIN_MINUTES, 240), campo=("ram_min", ramtest_min_var))
+    op_fila("ram", "Cuánta memoria libre usa", "En porcentaje. El resto queda para Windows.",
+            op_numero(ramtest_pct_var, 30, 85), campo=("ram_pct", ramtest_pct_var))
+    op_fila("hist", "Días de errores que se revisan", "Cuánto para atrás mira el informe en el registro de Windows.",
+            op_numero(days_var, 1, 90), campo=("dias", days_var))
+    op_fila("hist", "Informe completo de la PC", "Lo arma ahora y queda en la pantalla Informes.",
+            op_boton("Generar informe", lambda: on_report()))
+    op_fila("hist", "Carpeta del programa", "Informes, partidas medidas, ajustes y registro de errores.",
+            op_boton("Abrir carpeta", lambda: on_open_folder(), "folder-open"))
+
     theme_var = tk.StringVar(value=ST.get("theme") if ST.get("theme") in THEMES else THEMES[0])
-    opt_row("Tema:", lambda fr: ttk.Combobox(fr, values=THEMES, textvariable=theme_var, state="readonly", width=10), "vista")
+    op_fila("vista", "Tema", "El cambio se ve al volver a abrir el programa.", op_combo(theme_var, THEMES, 14))
     tray_var = tk.BooleanVar(value=bool(ST.get("tray", True)))
-    opt_check("Al minimizar, ir a la bandeja", tray_var, "vista")
+    op_llave("arranque", "Al minimizar, ir a la bandeja", "La ventana queda como ícono al lado del reloj.", tray_var)
     barra_win_var = tk.BooleanVar(value=bool(ST.get("barra_windows", False)))
     if IS_WINDOWS:
-        opt_check("Barra de título de Windows (la de siempre; se aplica al volver a abrir el programa)", barra_win_var,
-                  "vista").configure(command=lambda: ST.__setitem__("barra_windows", bool(barra_win_var.get())))
+        op_llave("vista", "Barra de título de Windows", "La de siempre, arriba de la ventana. Se aplica al volver a abrir el "
+                 "programa.", barra_win_var, lambda: ST.__setitem__("barra_windows", bool(barra_win_var.get())))
     panel_qt_var = tk.BooleanVar(value=bool(ST.get("panel_qt", True)))
-    opt_check("Panel de la bandeja nuevo (Qt): animaciones suaves y bordes lisos", panel_qt_var, "vista").configure(
-        command=lambda: ST.__setitem__("panel_qt", bool(panel_qt_var.get())))
-    QTI = {"busy": False, "cancel": threading.Event(), "q": queue.Queue()}
+    op_llave("arranque", "Panel chico nuevo", "El que sale al tocar el ícono del reloj: animaciones suaves y bordes lisos.",
+             panel_qt_var, lambda: ST.__setitem__("panel_qt", bool(panel_qt_var.get())))
+    QTI = {"busy": False, "cancel": threading.Event(), "q": queue.Queue(), "txt": tk.StringVar(value=""), "ok": True}
 
-    def qt_row(fr):
-        box_ = ttk.Frame(fr)
-        QTI["lbl"] = ttk.Label(box_, text="")
-        QTI["lbl"].pack(side="left")
+    def qt_row(p_):
+        box_ = tk.Frame(p_, bg=OP_CARA)
         QTI["btn"] = ttk.Button(box_, text="Instalar Qt (unos 80 MB)", command=lambda: qt_instalar_ui())
-        QTI["bar"] = ttk.Progressbar(box_, length=px(160), maximum=100)
-        qt_row_ui()
+        QTI["btn"].pack(side="right")
+        QTI["bar"] = ttk.Progressbar(box_, length=px(140), maximum=100)
         return box_
 
-    def qt_row_ui():
+    def qt_row_ui(msg=None):
         if QTI["busy"]:
             return
-        ok_ = qt_instalado()
-        QTI["lbl"].configure(text="Qt %s instalado." % QT_VERSION_REQ if ok_ else
-                             "Qt no está instalado: el panel usa el diseño de siempre.")
+        QTI["ok"] = qt_instalado()
         QTI["bar"].pack_forget()
-        if ok_:
-            QTI["btn"].pack_forget()
-        else:
-            QTI["btn"].configure(text="Instalar Qt (unos 80 MB)", state="normal")
-            QTI["btn"].pack(side="left", padx=(px(8), 0))
+        QTI["btn"].configure(text="Instalar Qt (unos 80 MB)", state="normal")
+        QTI["txt"].set(msg or "Qt no está instalado: por ahora se usa el diseño anterior.")
+        op_refrescar()
 
     def qt_instalar_ui():
         """Baja Qt con permiso, con barra de progreso real y tiempo restante. Se puede cancelar."""
@@ -22423,7 +22767,8 @@ def build_ui():
         QTI["cancel"].clear()
         QTI["btn"].configure(text="Cancelar")
         QTI["bar"].configure(mode="determinate", value=0)
-        QTI["bar"].pack(side="left", padx=(px(8), 0), before=QTI["btn"])
+        QTI["bar"].pack(side="right", padx=(0, px(8)))
+        root.after(50, op_draw)                           # la fila se ensancha: se vuelve a acomodar
         cola = QTI["q"]
 
         def prog(pct, hecho, total, eta, texto):
@@ -22449,61 +22794,50 @@ def build_ui():
                         if pct is None:
                             QTI["bar"].configure(mode="indeterminate")
                             QTI["bar"].start(12)
-                            QTI["lbl"].configure(text="%s…" % texto)
+                            QTI["txt"].set("%s…" % texto)
                         else:
                             QTI["bar"].configure(value=pct)
-                            QTI["lbl"].configure(text="%s: %.0f %% · %.0f de %.0f MB%s" % (
+                            QTI["txt"].set("%s: %.0f %% · %.0f de %.0f MB%s" % (
                                 texto, pct, hecho / 2 ** 20, total / 2 ** 20,
                                 (" · faltan %s" % _ago(eta)) if eta is not None else ""))
                     else:
                         QTI["busy"] = False
                         QTI["bar"].stop()
-                        qt_row_ui()
-                        QTI["lbl"].configure(text=m_[2])
+                        qt_row_ui(m_[2])
                         say(m_[2])
                         return
             except queue.Empty:
                 pass
             root.after(150, poll)
         root.after(150, poll)
-    opt_row("Qt:", qt_row, "vista")
+    op_fila("arranque", "Componente del panel nuevo", QTI["txt"], qt_row, si=lambda: QTI["busy"] or not QTI["ok"])
+    qt_row_ui()
     ask_admin_var = tk.BooleanVar(value=bool(ST.get("ask_admin", True)))
-    opt_check("Pedir permiso de administrador al abrir", ask_admin_var, "vista")
+    op_llave("arranque", "Pedir permiso de administrador al abrir", "Hace falta para medir juegos y leer algunos sensores.",
+             ask_admin_var)
     autostart_var = tk.BooleanVar(value=bool(ST.get("autostart", False)))
-    opt_check("Iniciar con Windows", autostart_var, "vista").configure(
-        command=lambda: on_autostart())
+    op_llave("arranque", "Iniciar con Windows", "Arranca escondido, al lado del reloj, y la X solo oculta la ventana. Para "
+             "cerrarlo del todo: Salir, en el panel chico.", autostart_var, lambda: on_autostart())
+    OP["filas"]["arranque"].insert(0, OP["filas"]["arranque"].pop())
     # --- Panel para tablet (ver la PC en vivo desde otro aparato de la casa) ---
     PANEL = {"srv": PanelServidor(), "job": None, "busy": False}
     panel_var = tk.BooleanVar(value=bool(ST.get("panel_on")))
     panel_port_var = tk.StringVar(value=str(ST.get("panel_port") or PANEL_PORT_DEFAULT))
     panel_addr_var = tk.StringVar(value="")
     panel_st_var = tk.StringVar(value="")
-    pn_fr = ttk.Frame(sections["panel"][0])
-    pn_fr._full = True
-    sections["panel"][1].append(pn_fr)
-    ttk.Checkbutton(pn_fr, text="Activar el panel (ver temperaturas, FPS y más en una tablet o celular de tu casa)",
-                    variable=panel_var, command=lambda: on_panel_toggle()).pack(anchor="w")
-    pn_r1 = ttk.Frame(pn_fr)
-    pn_r1.pack(fill="x", pady=(px(6), 0))
-    ttk.Label(pn_r1, text="En la tablet, abrí el navegador y escribí:").pack(side="left")
-    ttk.Label(pn_r1, textvariable=panel_addr_var, font=("Segoe UI", 11, "bold"), foreground=DARK["neon"] if DK else UI_ACCENT
-              ).pack(side="left", padx=px(8))
-    pn_r2 = ttk.Frame(pn_fr)
-    pn_r2.pack(fill="x", pady=(px(6), 0))
-    ttk.Button(pn_r2, text="Copiar dirección", command=lambda: panel_copy()).pack(side="left", padx=(0, px(8)))
-    ttk.Button(pn_r2, text="Probar en esta PC", command=lambda: panel_try()).pack(side="left", padx=(0, px(18)))
-    ttk.Label(pn_r2, text="Puerto:").pack(side="left")
-    pn_sp = ttk.Spinbox(pn_r2, from_=1024, to=65535, width=6, textvariable=panel_port_var)
-    pn_sp.pack(side="left", padx=px(6))
-    campo_bind(pn_sp, panel_port_var, "puerto", pn_r2)
-    ttk.Button(pn_r2, text="Aplicar", command=lambda: panel_apply_port()).pack(side="left")
-    ttk.Label(pn_fr, textvariable=panel_st_var, wraplength=px(760), justify="left").pack(fill="x", pady=(px(6), 0))
-    ttk.Label(pn_fr, foreground=note_fg, wraplength=px(760), justify="left",
-              text="La tablet tiene que estar en el mismo wifi o router. Temperaturas, VRAM y FPS salen de HWiNFO si "
-                   "está abierto; si no, el programa los lee solo (LibreHardwareMonitor y PresentMon) mientras la "
-                   "tablet mira, y los cierra a los 15 s de dejar de mirar. Solo responde a tu red de casa y no gasta nada "
-                   "mientras nadie mira. En la tablet, tocá “Pantalla completa” para sacar la barra del "
-                   "navegador.").pack(fill="x", pady=(px(4), 0))
+    op_llave("panel", "Ver la PC en otro aparato", panel_st_var, panel_var, lambda: on_panel_toggle())
+    op_fila("panel", panel_addr_var, "Escribí esta dirección en el navegador del celular, la tablet o la TV.", op_caja(
+        op_boton("Copiar", lambda: panel_copy()), op_boton("Probar en esta PC", lambda: panel_try())),
+        si=lambda: PANEL["srv"].activo)
+    op_fila("panel", "Guía con código QR", "Los pasos para conectarlo, y un código para leer con la cámara.",
+            op_boton("Ver guía", lambda: (close_adv(), panel_guia())))
+    op_fila("panel", "Puerto", "Cambialo solo si otro programa ya usa este.", op_caja(
+        op_numero(panel_port_var, 1024, 65535, 8), op_boton("Aplicar", lambda: panel_apply_port())))
+    pn_fila = OP["filas"]["panel"][-1]
+    campo_bind(pn_fila["w"].winfo_children()[0], panel_port_var, "puerto", pn_fila)
+    op_nota("panel", "Tiene que estar en el mismo wifi o router. Las temperaturas y los FPS salen de HWiNFO si está abierto; si "
+                     "no, el programa los lee solo mientras alguien mira y deja de hacerlo a los 15 segundos. Responde "
+                     "únicamente a aparatos de tu casa.")
 
     def panel_port():
         try:
@@ -22627,73 +22961,33 @@ def build_ui():
         else:
             panel_st_var.set("Primero activá el panel.")
 
-    upd_fr = ttk.Frame(sections["upd"][0])
-    upd_fr._full = True
-    sections["upd"][1].append(upd_fr)
-    upd_note = ttk.Label(upd_fr, text="Tenés la versión %s." % VERSION, wraplength=px(760), justify="left")
-    upd_note.pack(fill="x")
-    upd_b1 = ttk.Frame(upd_fr)
-    upd_b1.pack(fill="x", pady=(px(6), 0))
-    upd_btn_inst = ttk.Button(upd_b1, text="Instalar", image=I("download", 16, gap=6), compound="left",
-                              command=lambda: upd_install())
-    ttk.Button(upd_b1, text="Buscar ahora", image=I("refresh", 16, gap=6), compound="left",
-               command=lambda: upd_scan(force_online=True)).pack(side="left", padx=(0, px(8)))
-    ttk.Button(upd_b1, text="Instalar desde archivo…", image=I("folder-open", 16, gap=6), compound="left",
-               command=lambda: upd_from_file()).pack(side="left")
-    upd_b2 = ttk.Frame(upd_fr)
-    upd_b2.pack(fill="x", pady=(px(8), 0))
-    ttk.Label(upd_b2, text="Versiones guardadas:").pack(side="left")
+    upd_note = tk.StringVar(value="Tenés la versión %s." % VERSION)
     upd_ver_var = tk.StringVar(value="")
-    upd_ver_cb = ttk.Combobox(upd_b2, textvariable=upd_ver_var, state="readonly", width=16, values=[])
-    upd_ver_cb.pack(side="left", padx=px(6))
-    ttk.Button(upd_b2, text="Volver a esta versión", image=I("history", 16, gap=6), compound="left",
-               command=lambda: upd_rollback()).pack(side="left")
-    upd_info = ttk.Label(upd_fr, foreground=note_fg, wraplength=px(760), justify="left",
-                         text=("Busca versiones nuevas al abrir el programa (en GitHub, una vez por día, y en tu carpeta "
-                               "Descargas). " if UPDATE_REPO else "Busca versiones nuevas en tu carpeta Descargas al "
-                               "abrir el programa o el panel. ") + "Antes de instalar guarda la versión actual en "
-                               "%s (las últimas %d), para poder volver atrás." % (os.path.join(DATA_ROOT or "", "versiones"),
-                                                                                  UPDATE_KEEP))
-    upd_info.pack(fill="x", pady=(px(8), 0))
-    gm_auto_var = tk.BooleanVar(value=bool(ST.get("gm_auto", True)))
-    meas_net_var = tk.BooleanVar(value=bool(ST.get("meas_net", True)))
-    gm_fr = ttk.Frame(sections["gm"][0])
-    gm_fr._full = True
-    sections["gm"][1].append(gm_fr)
-    ttk.Checkbutton(gm_fr, text="Prender el modo juego al medir un juego (y apagarlo al terminar)",
-                    variable=gm_auto_var).pack(anchor="w")
-    ttk.Label(gm_fr, text="Ajustes de Windows para juegos:", font=(base_font, 9, "bold")).pack(anchor="w",
-                                                                                              pady=(px(8), px(2)))
-    gm_set_fr = ttk.Frame(gm_fr)
-    gm_set_fr.pack(fill="x")
-    gm_b = ttk.Frame(gm_fr)
-    gm_b.pack(fill="x", pady=(px(6), 0))
-    gm_fix_btn = ttk.Button(gm_b, text="Corregir los que faltan", image=I("bolt", 16, gap=6), compound="left",
-                            command=lambda: gm_settings_fix_ui())
-    gm_fix_btn.pack(side="left", padx=(0, px(8)))
-    ttk.Button(gm_b, text="Deshacer mis cambios", image=I("arrow-back-up", 16, gap=6), compound="left",
-               command=lambda: gm_settings_undo_ui()).pack(side="left")
-    ttk.Label(gm_fr, foreground=note_fg, justify="left", text=(
-        "El modo juego (en el panel de la bandeja) pausa Windows Update, la Optimización de distribución y la búsqueda "
-        "de Windows, libera la RAM de navegadores y programas de fondo, y saca el plan de energía de 'ahorro'. Al "
-        "apagarlo, todo vuelve a como estaba. No sube los FPS: busca menos tirones. Medí una partida con y otra sin "
-        "él para comparar.")).pack(fill="x", pady=(px(8), 0))
-    vista_note = ttk.Label(sections["vista"][0], foreground=note_fg,
-                           text="El cambio de tema se ve al volver a abrir el programa. Bandeja: al minimizar, la ventana "
-                                "queda como ícono al lado del reloj. Permiso de administrador: hace falta para medir juegos "
-                                "y varias funciones. Iniciar con Windows: arranca en la bandeja y la X solo oculta la "
-                                "ventana (para cerrarlo: Salir en el panel).")
-    sections["vista"][1].append(vista_note)
-    opt_row("Indicador en pantalla:", lambda fr: ttk.Combobox(fr, values=HUD_MODES, textvariable=hud_var,
-                                                              state="readonly", width=30), "hud")
-    opt_row("Esquina:", lambda fr: ttk.Combobox(fr, values=HUD_CORNERS, textvariable=hud_corner_var,
-                                                state="readonly", width=20), "hud")
-    opt_row("Tamaño:", lambda fr: ttk.Combobox(fr, values=size_names, textvariable=hud_size_var,
-                                               state="readonly", width=8), "hud")
-    hud_note = ttk.Label(sections["hud"][0], foreground=note_fg,
-                         text="Con dos pantallas va en la que no está el juego. 'Fijo' en la misma pantalla que el juego "
-                              "puede sumar latencia (Windows pasa a mezclar la imagen); en ese caso te avisa.")
-    sections["hud"][1].append(hud_note)
+    upd_nueva = lambda: upd_available()
+    op_fila("upd", lambda: "Versión nueva: %s" % (upd_nueva() or ("", "", ""))[2], "El programa se cierra, se actualiza y se "
+            "vuelve a abrir solo.", op_boton("Instalar", lambda: upd_install(), "download", "Verde.TButton"),
+            si=lambda: bool(upd_nueva()))
+    op_fila("upd", "Buscar versiones nuevas", upd_note, op_boton("Buscar ahora", lambda: upd_scan(force_online=True), "refresh"))
+    op_fila("upd", "Instalar desde un archivo", "Si ya bajaste el programa y querés usar esa copia.",
+            op_boton("Elegir archivo…", lambda: upd_from_file(), "folder-open"))
+    op_grupo("upd", "Volver atrás")
+    op_fila("upd", "Versiones guardadas", "Antes de cada actualización se guarda la que tenías (las últimas %d)." % UPDATE_KEEP,
+            op_caja(op_combo(upd_ver_var, [], 18), op_boton("Volver a esta", lambda: upd_rollback(), "history")))
+    upd_ver_cb = OP["filas"]["upd"][-1]["w"].winfo_children()[0]
+    op_nota("upd", ("Busca solo al abrir el programa: en GitHub, una vez por día, y en tu carpeta Descargas." if UPDATE_REPO else
+                    "Busca solo en tu carpeta Descargas, al abrir el programa o el panel."))
+    # modo juego: los ajustes de Windows se revisan al abrir la ventana (gm_settings_refresh rearma las filas)
+    op_llave("gm", "Prenderlo al medir un juego", "Y apagarlo al terminar. También se puede prender a mano desde el panel "
+             "chico.", gm_auto_var)
+    op_grupo("gm", "Ajustes de Windows para juegos")
+    OP_GM_FIJAS = list(OP["filas"]["gm"])
+    gm_fix_btn = op_boton("Corregir", lambda: gm_settings_fix_ui(), "bolt")(adv_canvas)
+    gm_undo_btn = op_boton("Deshacer", lambda: gm_settings_undo_ui(), "arrow-back-up")(adv_canvas)
+    gm_nucleo_btn = op_boton("Abrir", lambda: open_target("windowsdefender://coreisolation"))(adv_canvas)
+    op_fila("hud", "Cuándo se muestra", "Fijo, en la misma pantalla que el juego, puede sumar un poco de demora; si pasa, te avisa.",
+            op_combo(hud_var, HUD_MODES, 30))
+    op_fila("hud", "Esquina", "Con dos pantallas va en la que no está el juego.", op_combo(hud_corner_var, HUD_CORNERS, 20))
+    op_fila("hud", "Tamaño", "", op_combo(hud_size_var, size_names, 20))
 
     cc_var = tk.BooleanVar(value=bool(ST.get("cc_on")))
     cc_dir_var = tk.StringVar(value=ST.get("cc_dir", ""))
@@ -22738,34 +23032,19 @@ def build_ui():
             say("[%s] %s — %s" % (sev_, t_, d_) + (("\n      → " + a_) if a_ else ""))
 
 
-    def mk_cc_dir(fr):
-        box = ttk.Frame(fr)
-        e_ = ttk.Entry(box, textvariable=cc_dir_var, width=22)
-        e_.pack(side="left")
-        ttk.Button(box, text="Elegir…", command=on_cc_pick).pack(side="left", padx=(px(4), px(0)))
-        campo_bind(e_, cc_dir_var, "carpeta", box)
-        return box
-    opt_row("Carpeta:", mk_cc_dir, "cc")
-    chk_cc = ttk.Checkbutton(sections["cc"][0], text="Leer el registro de CoreCycler en los informes", variable=cc_var,
-                             command=on_cc_toggle)
-    sections["cc"][1].append(chk_cc)
-    opt_row("Tus valores actuales (opcional):",
-            lambda fr: ttk.Entry(fr, textvariable=co_var, width=24), "cc", campo=("co", co_var))
-    btn_cc = ttk.Button(sections["cc"][0], text="Ver resultado de CoreCycler", command=on_cc_view)
-    sections["cc"][1].append(btn_cc)
-    cc_note = ttk.Label(sections["cc"][0], foreground=note_fg,
-                        text="Lee solo el registro más nuevo (últimos 14 días). Valores en orden Core 0, 1, 2…, por ejemplo: "
-                             "-10 -5 -15 -5 -15 -10. "
-                             "Con ellos te digo el número exacto al que subir un núcleo que falle.")
-    sections["cc"][1].append(cc_note)
-    if ST.get("cc_on"):
-        toggle_expert(True)
-    opt_check("Carga sintética de CPU en 'Solo sensores' (máx. 30 min)", stress_var, "sens")
-    about_lbl = ttk.Label(sections["acerca"][0], foreground=note_fg, justify="left",
-                          text="%s v%s — %s\nID del programa: %s · © 2026 %s. Todos los derechos reservados." % (
-                              APP_TITLE, VERSION, CREDITO, PROGRAM_ID, AUTOR))
-    sections["acerca"][1].append(about_lbl)
-    cmb_source = cmb_holder["c"]
+    op_llave("cc", "Sumar CoreCycler a los informes", "Lee solo su registro más nuevo, de los últimos 14 días.", cc_var, on_cc_toggle)
+    op_fila("cc", "Carpeta de CoreCycler", "Donde está el programa. Al prender la opción se busca sola.",
+            op_caja(op_entrada(cc_dir_var, 26), op_boton("Elegir…", on_cc_pick)))
+    cc_fila = OP["filas"]["cc"][-1]
+    campo_bind(cc_fila["w"].winfo_children()[0], cc_dir_var, "carpeta", cc_fila)
+    op_fila("cc", "Tus valores actuales (opcional)", "En orden Core 0, 1, 2… Por ejemplo: -10 -5 -15 -5 -15 -10. Con ellos te digo a "
+            "qué número subir un núcleo que falle.", op_entrada(co_var, 26), campo=("co", co_var))
+    op_fila("cc", "Resultado de CoreCycler", "Lo muestra en Detalles técnicos, en la ventana principal.",
+            op_boton("Ver resultado", on_cc_view))
+    op_fila("acerca", "%s v%s" % (APP_TITLE, VERSION), CREDITO)
+    op_fila("acerca", "ID del programa: %s" % PROGRAM_ID, "© 2026 %s. Todos los derechos reservados." % AUTOR)
+    op_fila("acerca", "¿Algo anda mal?", "Te arma el reporte y ves todo antes de mandarlo.",
+            op_boton("Reportar un problema", lambda: (close_adv(), report_open()), "bug"))
 
     def close_adv():
         try:
@@ -22773,6 +23052,10 @@ def build_ui():
         except Exception:
             log_event("WARN", "No se pudieron guardar los ajustes al cerrar Opciones avanzadas", sys.exc_info())
         adv.withdraw()
+        adv_canvas.delete("op", "luz", "opx")             # cerrada no guarda dibujos en memoria
+        adv_nav.delete("all")
+        OP["imgs"].clear()
+        OP["vivas"], OP["hits"], OP["tope"] = [], [], 0
 
     def open_adv():
         """Abre (o trae al frente) la ventana de opciones, del tamaño justo y dentro de la pantalla."""
@@ -22781,9 +23064,8 @@ def build_ui():
             l_s, t_s, r_s, b_s = scr(root)
             sw, sh = r_s - l_s, b_s - t_s
             wd = min(px(1040), int(sw * 0.94))
-            adv_reflow(wd - px(24) - adv_nav_w())
-            if ADVN["sel"] is None:
-                adv_show("vista")
+            if OP["sel"] is None:
+                OP["sel"] = "vista"
             adv.update_idletasks()
             ht = min(px(660), sh - px(80))           # alto fijo: cada sección entra; si no, se baja con la rueda
             x = min(max(l_s, root.winfo_x() + px(40)), r_s - wd)
@@ -22793,23 +23075,13 @@ def build_ui():
                 show_dark(adv, adv.deiconify)     # se oscurece y después se ve (sin destello claro)
             else:
                 adv.deiconify()
-            adv.after(150, fit_adv)
+            adv.update_idletasks()
+            op_nav_dib()
+            op_draw()
         if PANEL["job"] is None:
             panel_tick()
         adv.lift()
         adv.focus_set()
-    def fit_adv():
-        """(Con la lista de secciones el alto es fijo: cada sección se ve entera o se baja con la rueda.)"""
-        try:
-            adv_scroll_update()
-        except Exception:
-            pass
-
-    def adv_nav_w():
-        try:
-            return adv_nav.winfo_reqwidth()
-        except Exception:
-            return px(220)
     adv.protocol("WM_DELETE_WINDOW", close_adv)
     adv_toggle.configure(command=open_adv)
     adv_toggle.grid_remove()
@@ -22897,7 +23169,16 @@ def build_ui():
         win.bind("<Map>", al_mostrar, add="+")
         return h
 
-    ADV_BARRA = barra_ventana(adv, "Opciones", "settings", close_adv, minimizar=False, antes=adv_nav)
+    def op_al_mostrar(e):
+        """La primera vez que se muestra: se saca la barra de Windows y la X se dibuja en el lienzo. Si no se puede (o se
+        eligió la de Windows), queda la normal."""
+        if e.widget is adv and not OP.get("puesta"):
+            OP["puesta"] = True
+            pr_ = bool(os.environ.get("DIAGPC_BARRA_PRUEBA"))
+            if pr_ or (IS_WINDOWS and not ST.get("barra_windows", False)):
+                OP["barra"] = marco_propio_instalar(adv, principal=False) or pr_
+                op_barra_dib()
+    adv.bind("<Map>", op_al_mostrar, add="+")
 
     if DK:
         try:
@@ -24841,61 +25122,7 @@ def build_ui():
     btn_adm = ttk.Button(adm, text="Abrir como administrador", command=on_admin)
     btn_adm.grid(row=0, column=1, sticky="e", padx=(px(8), px(0)))
 
-    def adv_button(text, cmd, sec):
-        b = ttk.Button(sections[sec][0], text=text, command=cmd)
-        sections[sec][1].append(b)
-        return b
-    btn_reana = adv_button("Reanalizar última captura de FPS", on_reanalyze, "juego")
-    btn_mon = adv_button("Solo sensores (sin FPS)", on_monitor, "sens")
-    btn_dump = adv_button("Volcar sensores", on_dump, "sens")
-    btn_rep = adv_button("Generar informe ahora", on_report, "hist")
-    btn_sess = adv_button("Abrir carpeta del programa", on_open_folder, "hist")
     cmb_source.bind("<<ComboboxSelected>>", on_source)
-
-    ADV_RF = {"w": None, "oc": None, "job": None}
-
-    def adv_reflow(width):
-        """Dentro de cada sección: 1, 2 o 3 columnas según el ancho de la ventana de opciones.
-        Solo vuelve a acomodar si cambió el número de columnas; si no, ajusta el corte de los textos."""
-        oc = 1 if width < px(700) else (2 if width < px(1200) else 3)
-        regrid = oc != ADV_RF["oc"]
-        ADV_RF["w"], ADV_RF["oc"] = width, oc
-        for lf, items in sections.values():
-            for i, it in enumerate(items):
-                if getattr(it, "_full", False):        # bloque a todo el ancho (actualizaciones)
-                    if regrid:
-                        it.grid_forget()
-                        it.grid(row=i, column=0, columnspan=oc, sticky="ew", pady=px(3))
-                    for ch in it.winfo_children():
-                        if isinstance(ch, ttk.Label):
-                            ch.configure(wraplength=max(px(200), width - px(60)))
-                    continue
-                if isinstance(it, ttk.Label):          # nota: fila propia a todo el ancho (va última)
-                    if regrid:
-                        it.grid_forget()
-                        it.grid(row=(i + oc - 1) // oc, column=0, columnspan=oc, sticky="w", pady=(px(4), px(0)))
-                    it.configure(wraplength=max(px(200), width - px(60)))
-                    continue
-                if regrid:
-                    it.grid_forget()
-                    it.grid(row=i // oc, column=i % oc, sticky="w", padx=(px(0), px(18)), pady=px(3))
-                if isinstance(it, ttk.Frame):
-                    for ch in it.winfo_children():
-                        if isinstance(ch, ttk.Label):
-                            ch.configure(wraplength=max(px(180), width // oc - px(140)))
-
-    def on_adv_resize(event):
-        # <Configure> llega también al mover la ventana y por cada widget hijo: se ignora si el ancho no cambió
-        # y se espera a que el usuario suelte el borde (80 ms) para no recalcular en cada píxel.
-        if event.widget is not adv or adv.state() == "withdrawn" or event.width <= px(200):
-            return
-        wd_ = event.width - px(24) - adv_nav_w()
-        if wd_ == ADV_RF["w"]:
-            return
-        if ADV_RF["job"]:
-            adv.after_cancel(ADV_RF["job"])
-        ADV_RF["job"] = adv.after(80, lambda: (ADV_RF.update(job=None), adv_reflow(wd_)))
-    adv.bind("<Configure>", on_adv_resize)
 
     def reflow(width=None):
         if width is None:
@@ -25137,7 +25364,7 @@ def build_ui():
                     btn_ram.configure(state="normal")
                     btn_mon.configure(text="Solo sensores (sin FPS)", state="normal")
                     prog_done("cancel", "Medición cancelada", "Los datos quedaron sin analizar en: %s" % m[1] if m[1] else "")
-                    say("Medición cancelada." if not m[1] else "Medición cancelada. Los datos quedaron en %s; podés analizarlos con 'Reanalizar última captura de FPS'." % m[1])
+                    say("Medición cancelada." if not m[1] else "Medición cancelada. Los datos quedaron en %s; podés analizarlos con 'Volver a analizar la última partida' (Opciones avanzadas → Medir un juego)." % m[1])
                 elif kind == "game_done":
                     hud_close()
                     S["pm"] = None
@@ -27673,17 +27900,12 @@ def build_ui():
         except Exception:
             pass
         try:
-            upd_note.configure(text=UPD["note"] or ("Tenés la versión %s." % VERSION))
-            av = upd_available()
-            if av:
-                upd_btn_inst.configure(text="Instalar la versión %s" % av[2], state="normal")
-                upd_btn_inst.pack(side="left", padx=(0, px(8)))
-            else:
-                upd_btn_inst.pack_forget()
+            upd_note.set(UPD["note"] or ("Tenés la versión %s." % VERSION))
             vs = ["%s%s" % (v, " (la actual)" if v == VERSION else "") for v, _p in versions_list()]
             upd_ver_cb.configure(values=vs)
             if vs and not upd_ver_var.get():
                 upd_ver_var.set(vs[0])
+            op_refrescar()
         except Exception:
             pass
         upd_row_update()
@@ -27778,35 +28000,33 @@ def build_ui():
 
     def gm_settings_refresh():
         try:
-            for w__ in gm_set_fr.winfo_children():
-                w__.destroy()
+            filas = list(OP_GM_FIJAS)
             items = game_settings_check()
-            if not items:
-                ttk.Label(gm_set_fr, text="(Solo en Windows)").pack(anchor="w")
             for key, name, ok, desc in items:
-                col_ = LVL_COL_MAIN["ok"] if ok else LVL_COL_MAIN["warn"]
-                ttk.Label(gm_set_fr, text="%s — %s" % (name, "bien" if ok else "conviene corregirlo"),
-                          image=I("circle-check" if ok else "alert-triangle", 14, col_, gap=6), compound="left",
-                          foreground=col_).pack(anchor="w")
-                ttk.Label(gm_set_fr, text=desc, foreground=note_fg).pack(anchor="w", padx=(px(20), 0))
-            gm_fix_btn.configure(state="normal" if any(not x[2] for x in items) else "disabled")
+                op_fila("gm", name, desc, lista=filas,
+                        estado=lambda ok=ok: ("Bien", "ok") if ok else ("Conviene corregirlo", "warn"))
+            if not items:
+                op_fila("gm", "Solo en Windows", "Acá se revisan los ajustes que ayudan a los juegos.", lista=filas)
             hv = hvci_state()
             if hv is not None:          # es seguridad: solo se informa y se abre la pantalla de Windows; decide el usuario
-                col_ = LVL_COL_MAIN["ok"] if not hv else note_fg
-                ttk.Label(gm_set_fr, text="Integridad de memoria (aislamiento del núcleo) — %s" % (
-                    "prendida" if hv else "apagada"), image=I("circle-check" if not hv else "alert-triangle", 14,
-                                                               LVL_COL_MAIN["ok"] if not hv else LVL_COL_MAIN["warn"],
-                                                               gap=6), compound="left",
-                          foreground=LVL_COL_MAIN["ok"] if not hv else LVL_COL_MAIN["warn"]).pack(anchor="w", pady=(px(4), 0))
-                ttk.Label(gm_set_fr, wraplength=px(560), justify="left", foreground=note_fg, text=(
+                op_fila("gm", "Integridad de memoria: %s" % ("prendida" if hv else "apagada"), (
                     "Protege contra controladores maliciosos. Microsoft reconoce que en algunas PC le resta rendimiento "
                     "a los juegos. Si querés probar: apagala, reiniciá y medí el mismo juego para comparar; si no "
                     "cambia nada, volvé a prenderla." if hv else
-                    "No le resta rendimiento a los juegos. Si la prendés por seguridad, medí un juego antes y después.")
-                          ).pack(anchor="w", padx=(px(20), 0))
-                ttk.Button(gm_set_fr, text="Abrir Aislamiento del núcleo",
-                           command=lambda: open_target("windowsdefender://coreisolation")).pack(
-                    anchor="w", padx=(px(20), 0), pady=(px(3), 0))
+                    "No le resta rendimiento a los juegos. Si la prendés por seguridad, medí un juego antes y después."),
+                    lambda p_: gm_nucleo_btn, lista=filas)
+            falta_ = any(not x[2] for x in items)
+            gm_fix_btn.configure(state="normal" if falta_ else "disabled")
+            op_fila("gm", "Corregir los que faltan" if falta_ else "No hay nada para corregir",
+                    "Se aplican al abrir el próximo juego.", lambda p_: gm_fix_btn, lista=filas)
+            op_fila("gm", "Deshacer mis cambios", "Deja los ajustes de Windows como estaban.", lambda p_: gm_undo_btn, lista=filas)
+            filas.append({"tipo": "nota", "si": None, "t": (
+                "El modo juego pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la RAM de "
+                "programas de fondo y saca el plan de energía de ahorro. No sube los FPS: busca menos tirones. Medí una "
+                "partida con y otra sin él para comparar.")})
+            OP["filas"]["gm"] = filas
+            if OP["sel"] == "gm":
+                op_draw()
         except Exception:
             log_event("WARN", "No se pudieron revisar los ajustes de juegos", sys.exc_info())
 
