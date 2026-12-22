@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.82.0 Indicador en pantalla nuevo: dice con palabras qué está fallando ("Frena el procesador", "Tirón fuerte") y aparece
+         solo cuando pasa algo, unos segundos; el resto del tiempo la ventana está oculta de verdad. No repite el mismo aviso
+         antes de un minuto. En Opciones, "Ver ejemplo" lo muestra sin tener que jugar.
   1.81.2 Indicador en pantalla: la luz de CPU casi nunca se prendía aunque el procesador frenara. Ahora CPU y GPU avisan cuál de
          los dos causa cada caída, con los tiempos de los cuadros del juego (como el informe). "Temp" mira la temperatura de
          los dos, los tirones cuentan solo los del juego y no avisa si cambiaste de ventana. "Trabas" pasa a llamarse "Tirones"
@@ -685,7 +688,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.81.2"
+VERSION = "1.82.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -697,7 +700,7 @@ ADV_NAV = (("vista", "Apariencia", "brush", "Cómo se ve el programa."),
            None,
            ("juego", "Medir un juego", "device-gamepad-2", "Qué juego se mide y contra qué objetivo se compara."),
            ("gm", "Modo juego", "bolt", "Pausa lo que molesta mientras jugás y después deja todo como estaba."),
-           ("hud", "Indicador en pantalla", "sparkles", "Las luces de colores que avisan qué está frenando al juego."),
+           ("hud", "Indicador en pantalla", "sparkles", "El cartel que te avisa, mientras jugás, qué está fallando."),
            None,
            ("sens", "Sensores", "cpu", "De dónde salen las temperaturas, los voltajes y los relojes."),
            ("ram", "Memoria RAM", "stack-2", "Cuánto dura el test y a qué velocidad tendría que andar tu memoria."),
@@ -7845,10 +7848,39 @@ def net_minutes(rows):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# INDICADOR EN PANTALLA (mientras se mide): 6 puntos de color, sin números. Usa lo que ya se mide cada segundo.
+# INDICADOR EN PANTALLA (mientras se mide): dice qué está fallando. Usa lo que ya se mide cada segundo.
 # ---------------------------------------------------------------------------------------------------------------
 HUD_ITEMS = ("CPU", "GPU", "RAM", "Temp", "Red", "Tirones")
-HUD_COLORS = {0: "#22b35e", 1: "#f5b31a", 2: "#e0443e", None: "#5f5f5f"}
+HUD_COLORS = {0: "#8fe05a", 1: "#ffb000", 2: "#ff5c5c", None: "#5f7488"}
+HUD_ICONOS = {"CPU": "cpu", "GPU": "device-desktop", "RAM": "stack-2", "Temp": "temperature", "Red": "wifi", "Tirones": "activity"}
+HUD_ORDEN = ("Tirones", "Temp", "RAM", "Red", "CPU", "GPU")     # si pasan dos cosas a la vez, cuál se dice
+HUD_FONDO = "#141d27"
+
+
+def hud_mensaje(k, lv, det):
+    """(título, detalle) de lo que está pasando. det: lo que guardó HudState al decidir los colores. Lógica pura."""
+    if not k or not lv:
+        return "Todo bien", "Midiendo la partida"
+    if k == "CPU":
+        return "Frena el procesador", "La placa de video está esperando"
+    if k == "GPU":
+        return "Frena la placa de video", "Está trabajando al máximo"
+    if k == "Tirones":
+        ms = det.get("ms") or 0
+        return ("Tirón fuerte" if lv == 2 else "Hubo un tirón"), "La imagen se frenó %s segundos" % (
+            "%.2f" % (ms / 1000.0)).replace(".", ",")
+    if k == "Temp":
+        que, t = det.get("temp") or ("Procesador", 0)
+        return ("Está muy caliente" if lv == 2 else "Temperatura alta"), "%s a %.0f °C" % (que, t)
+    if k == "RAM":
+        if det.get("vram"):
+            return "Memoria de video llena", "Bajá la calidad de las texturas"
+        return ("Casi no queda memoria" if lv == 2 else "Queda poca memoria"), "%s GB libres" % (
+            "%.1f" % ((det.get("libre") or 0) / 1024.0)).replace(".", ",")
+    if lv == 2:
+        return "Conexión inestable", "Se perdieron %d de los últimos 10 pings" % (det.get("lost") or 2)
+    return ("Se cortó un instante", "Se perdió un ping") if det.get("lost") else (
+        "Saltó el ping", "%.0f ms en este momento" % (det.get("ping") or 0))
 
 
 class HudState:
@@ -7862,6 +7894,7 @@ class HudState:
         self.spike_t = 0.0
         self.spike_ms = 0.0
         self.fps = []            # FPS de los últimos 60 s: con eso se sabe cuánto da el juego cuando anda bien
+        self.det = {}            # datos para el cartel (temperatura, memoria libre, etc.)
         self.frena = []          # quién frenó en los últimos 3 s: "cpu", "gpu" o None
 
     def quien_frena(self, cuadros):
@@ -7893,11 +7926,16 @@ class HudState:
             c_ = 0 if ct is None else (2 if ct >= self.tj - 3 else (1 if ct >= self.tj - 10 else 0))
             g_ = 0 if gt is None else (2 if gt >= 90 else (1 if gt >= 83 else 0))
             L["Temp"] = max(c_, g_)
+            self.det["temp"] = ("Placa de video", gt) if g_ > c_ else ("Procesador", ct or 0)
         if sysrow and sysrow[1] is not None and sysrow[2]:
             free, tot = sysrow[2] - sysrow[1], sysrow[2]
             L["RAM"] = 2 if free < max(0.05 * tot, 1024) else (1 if free < max(0.15 * tot, 2560) else 0)
             if vram_total and sysrow[6] is not None and sysrow[6] >= 0.95 * vram_total:
+                self.det["vram"] = L["RAM"] == 0
                 L["RAM"] = max(L["RAM"], 1)
+            else:
+                self.det["vram"] = False
+            self.det["libre"] = free
         if netrow is not None and netrow[2] is not None:
             v = netrow[2]
             self.net = (self.net + [v])[-10:]
@@ -7905,9 +7943,11 @@ class HudState:
                 self.base = (self.base + [v])[-60:]
             lost = sum(1 for x in self.net if x < 0)
             med = statistics.median(self.base) if len(self.base) >= 5 else None
+            self.det["lost"], self.det["ping"] = lost, v
             L["Red"] = 2 if lost >= 2 else (1 if lost == 1 or (med is not None and v >= med + NET_SPIKE_MS) else 0)
         if spike_ms:
             self.spike_t, self.spike_ms = now, spike_ms
+            self.det["ms"] = spike_ms
         if now - self.spike_t <= 5:
             L["Tirones"] = 2 if self.spike_ms >= 150 else 1
         else:
@@ -7916,22 +7956,31 @@ class HudState:
 
 
 class HudPolicy:
-    """Cuándo se ve: al empezar unos segundos; después solo cuando algo empeora (5 s) o sigue mal (cada 60 s)."""
+    """Cuándo aparece: solo si algo falla, unos segundos. El mismo aviso no se repite antes de un minuto (20 s si es grave y
+    volvió a empeorar), para que no moleste jugando."""
 
     def __init__(self, now=None):
-        now = time.time() if now is None else now
-        self.until = now + 6
+        self.until = 0.0
         self.prev = {}
-        self.last_alert = 0.0
+        self.dicho = {}          # (qué, nivel) -> cuándo se avisó
+        self.causa = None        # qué se está avisando
+        self.ult = -1e9          # último aviso: los leves se separan al menos 30 s entre sí
 
     def visible(self, levels, now=None):
         now = time.time() if now is None else now
-        worse = any((lv or 0) > (self.prev.get(k) or 0) for k, lv in levels.items())
-        still_bad = any((lv or 0) >= 1 for lv in levels.values())
-        if worse or (still_bad and now - self.last_alert >= 60):
-            self.until = max(self.until, now + 5)
-            self.last_alert = now
+        nuevas = []
+        for k in HUD_ORDEN:
+            lv = levels.get(k) or 0
+            hace = now - self.dicho.get((k, lv), -1e9)
+            if lv and (hace >= 60 and (lv == 2 or now - self.ult >= 30) or (lv == 2 and lv > (self.prev.get(k) or 0) and hace >= 20)):
+                nuevas.append((-lv, HUD_ORDEN.index(k), k))
         self.prev = dict(levels)
+        if nuevas:
+            k = min(nuevas)[2]
+            if now >= self.until or (levels[k] or 0) >= (self.causa or ("", 0))[1]:      # uno grave no se tapa con uno leve
+                self.causa = (k, levels[k])
+                self.until = now + (6 if levels[k] == 2 else 5)
+                self.dicho[self.causa] = self.ult = now
         return now < self.until
 
 
@@ -8077,48 +8126,75 @@ def foreground_monitor_rect():
 
 
 class LiveHud:
-    """Píldora semitransparente arriba a la derecha del monitor del juego. No toma el foco, deja pasar los clics
-    y cuando no hace falta queda invisible (transparencia 0) en vez de cerrarse y abrirse."""
+    """Cartel chico en una esquina: qué está fallando, con el detalle, y los seis íconos al costado. No toma el foco y deja
+    pasar los clics. Cuando no hace falta la ventana queda oculta de verdad: no hay nada dibujado sobre el juego."""
 
     def __init__(self, root, scale=1.0, tjmax=95, vis_log=None, fixed=False, corner=None):
         import tkinter as tk
+        import tkinter.font as tkfont
         self.state, self.policy = HudState(tjmax), HudPolicy()
         self.root, self.shown, self.where = root, None, None
         self.fixed, self.corner, self.n = fixed, corner or HUD_CORNERS[0], 0
         self.same_screen = False      # fijo y en la misma pantalla que el juego (puede pasarlo a "compuesto")
         self.vis_log = vis_log if vis_log is not None else []     # [[desde, hasta]]: cuándo se vio sobre la pantalla
-        import tkinter.font as tkfont
-        self.h = int(28 * scale)
+        self.e = lambda v: max(1, int(round(v * scale)))
+        self.h, self.w, self.dib = self.e(54), self.e(300), None
         self.win = tk.Toplevel(root)
+        self.win.withdraw()
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
-        self.win.configure(bg="#141414")
-        f = tkfont.Font(root=root, family="Segoe UI", size=max(7, int(8 * scale)), weight="bold")
-        r, gap, pad = int(5 * scale), int(4 * scale), int(12 * scale)
-        widths = [f.measure(n) for n in HUD_ITEMS]
-        self.w = pad + sum(2 * r + gap + w_ + pad for w_ in widths)
-        self.cv = tk.Canvas(self.win, width=self.w, height=self.h, bg="#141414", highlightthickness=0)
+        self.win.attributes("-alpha", 0.0)
+        self.win.configure(bg=HUD_FONDO)
+        fam = "Segoe UI" if IS_WINDOWS else "TkDefaultFont"
+        self.f1 = tkfont.Font(root=root, family=fam, size=-self.e(15), weight="bold")      # en píxeles: ya va con la escala
+        self.f2 = tkfont.Font(root=root, family=fam, size=-self.e(12))
+        self.cv = tk.Canvas(self.win, width=self.w, height=self.h, bg=HUD_FONDO, highlightthickness=0, bd=0)
         self.cv.pack()
-        self.dots = {}
-        x = pad
-        for name, w_ in zip(HUD_ITEMS, widths):
-            self.dots[name] = self.cv.create_oval(x, self.h // 2 - r, x + 2 * r, self.h // 2 + r, fill=HUD_COLORS[None],
-                                                  outline="")
-            self.cv.create_text(x + 2 * r + gap, self.h // 2, text=name, anchor="w", fill="#e8e8e8", font=f)
-            x += 2 * r + gap + w_ + pad
+        self._dibujar(None, 0, {})
         self._place()
-        self._alpha(0.0)          # invisible hasta el primer segundo; ahí aparece y queda registrado
+        self.win.deiconify()          # transparente del todo: solo para que Windows cree la ventana
+        round_corners(self.win)
         self._click_through()
+        self._mostrar(False)
 
-    def _place(self):
+    def _dibujar(self, k, lv, L):
+        """Dibuja el cartel si cambió algo. Devuelve True si cambió el ancho (hay que volver a ubicarlo)."""
+        t1, t2 = hud_mensaje(k, lv, self.state.det)
+        clave = (t1, t2, tuple(L.get(x) for x in HUD_ITEMS))
+        if clave == self.dib:
+            return False
+        self.dib = clave
+        e, cv, col = self.e, self.cv, HUD_COLORS[lv or 0]
+        x_t = e(18) + e(24) + e(11)
+        x_m = x_t + max(self.f1.measure(t1), self.f2.measure(t2)) + e(13)
+        w = x_m + e(13) + 3 * e(16) + 2 * e(7) + e(13)
+        cv.delete("all")
+        cv.create_rectangle(0, 0, e(5), self.h, width=0, fill=col)
+        cv.create_image(e(18), self.h // 2, anchor="w", image=icon(HUD_ICONOS.get(k) if lv else "circle-check", e(24), col))
+        a1, a2 = self.f1.metrics("linespace"), self.f2.metrics("linespace")
+        y = (self.h - a1 - a2) // 2
+        cv.create_text(x_t, y, anchor="nw", text=t1, font=self.f1, fill="#ffffff")
+        cv.create_text(x_t, y + a1, anchor="nw", text=t2, font=self.f2, fill="#a9bccd")
+        cv.create_line(x_m, e(9), x_m, self.h - e(9), fill="#2f4760", width=e(1))
+        for i, n in enumerate(HUD_ITEMS):
+            v = L.get(n) or 0
+            cv.create_image(x_m + e(13) + (i % 3) * e(23), self.h // 2 + (-e(10) if i < 3 else e(10)), anchor="w",
+                            image=icon(HUD_ICONOS[n], e(16), HUD_COLORS[v] if v else HUD_COLORS[None]))
+        if w == self.w:
+            return False
+        self.w = w
+        cv.configure(width=w)
+        return True
+
+    def _place(self, siempre=False):
         mons, prim = list_monitors()
         rect = pick_hud_monitor(mons, foreground_monitor_rect(), prim)
         if rect is None:
             rect = (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         self.same_screen = bool(self.fixed and len(mons) <= 1)
-        if rect != self.where:
+        if rect != self.where or siempre:
             self.where = rect
-            x, y = hud_geometry(rect, self.w, self.h, self.corner, int(self.h * 0.6))
+            x, y = hud_geometry(rect, self.w, self.h, self.corner, self.e(16))
             self.win.geometry("%dx%d+%d+%d" % (self.w, self.h, x, y))
 
     def _click_through(self):
@@ -8127,44 +8203,77 @@ class LiveHud:
         try:
             import ctypes
             self.win.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
+            hwnd = self.hwnd = ctypes.windll.user32.GetParent(self.win.winfo_id()) or self.win.winfo_id()
+            ctypes.windll.user32.ShowWindow(hwnd, 0)
+            self.win.attributes("-alpha", 0.94)       # una sola vez, ya oculta: después solo se muestra o se oculta
             gwl = -20
             ex = ctypes.windll.user32.GetWindowLongW(hwnd, gwl)
             # capa + transparente a los clics + no se activa + no aparece en la barra de tareas
             ctypes.windll.user32.SetWindowLongW(hwnd, gwl, ex | 0x80000 | 0x20 | 0x08000000 | 0x80)
-            # Windows registra la ventana en la barra de tareas al mostrarla: se oculta y se vuelve a mostrar
-            # (sin activarla, para no robarle el foco al juego) para que tome el estilo de ventana auxiliar
-            ctypes.windll.user32.ShowWindow(hwnd, 0)
-            ctypes.windll.user32.ShowWindow(hwnd, 8)
             self.win.attributes("-topmost", True)
         except Exception:
             log_event("WARN", "No se pudo hacer el indicador transparente a los clics", sys.exc_info())
 
-    def _alpha(self, a):
-        if a != self.shown:
-            self.shown = a
-            try:
-                self.win.attributes("-alpha", a)
-            except Exception:
-                pass
+    def _mostrar(self, ver):
+        """Muestra u oculta la ventana sin activarla (el juego no pierde el foco)."""
+        if ver == self.shown:
+            return
+        self.shown = ver
+        try:
+            if IS_WINDOWS and getattr(self, "hwnd", None):
+                import ctypes
+                if ver:
+                    ctypes.windll.user32.ShowWindow(self.hwnd, 8)          # mostrar sin activar
+                    self.win.attributes("-topmost", True)
+                else:
+                    ctypes.windll.user32.ShowWindow(self.hwnd, 0)          # oculta: Windows no la mezcla con el juego
+            else:
+                self.win.attributes("-alpha", 0.94 if ver else 0.0)
+                (self.win.deiconify if ver else self.win.withdraw)()
+        except Exception:
+            log_event("WARN", "No se pudo mostrar u ocultar el indicador", sys.exc_info())
 
     def tick(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None, cuadros=None):
-        L = self.state.levels(sens, sysrow, vram_total, netrow, spike_ms, now, cuadros)
-        for k, lv in L.items():
-            self.cv.itemconfigure(self.dots[k], fill=HUD_COLORS[lv])
-        vis = True if self.fixed else self.policy.visible(L, now)
         t = time.time() if now is None else now
+        L = self.state.levels(sens, sysrow, vram_total, netrow, spike_ms, t, cuadros)
         self.n += 1
-        if self.fixed and self.n % 10 == 0:        # fijo: cada 10 s revisa si el juego cambió de pantalla
-            self._place()
-        if vis and self.shown != 0.9:              # recién aparece: ubicarla y ponerla adelante (no en cada segundo)
-            self._place()
-            self.win.attributes("-topmost", True)
+        if self.fixed:
+            vis = True
+            peor = max(((L.get(k) or 0, -i, k) for i, k in enumerate(HUD_ORDEN)), default=(0, 0, None))
+            cambio = self._dibujar(peor[2], peor[0], L)
+        else:
+            antes = self.policy.causa, self.policy.until
+            vis = self.policy.visible(L, t)
+            cambio = False
+            if vis and (self.policy.causa, self.policy.until) != antes:      # un aviso nuevo; después queda quieto
+                cambio = self._dibujar(self.policy.causa[0], self.policy.causa[1], L)
+        if cambio or (vis and not self.shown) or (self.fixed and self.n % 10 == 0):      # el juego pudo cambiar de pantalla
+            self._place(cambio)
+        if vis and not self.shown:
             self.vis_log.append([t, None])
-        elif not vis and self.shown == 0.9 and self.vis_log and self.vis_log[-1][1] is None:
+        elif not vis and self.shown and self.vis_log and self.vis_log[-1][1] is None:
             self.vis_log[-1][1] = t
-        self._alpha(0.9 if vis else 0.0)
+        self._mostrar(vis)
         return L, vis
+
+    def muestra(self):
+        """Ejemplo para Opciones: tres avisos, uno atrás del otro, y se cierra solo."""
+        self.state.det.update(ms=180.0, temp=("Procesador", 88))
+        casos = [("CPU", 1), ("Temp", 1), ("Tirones", 2)]
+
+        def paso(i=0):
+            try:
+                if i >= len(casos):
+                    self.close()
+                    return
+                k, lv = casos[i]
+                self._dibujar(k, lv, {k: lv})
+                self._place(True)
+                self._mostrar(True)
+                self.root.after(2500, lambda: paso(i + 1))
+            except Exception:
+                self.close()
+        paso()
 
     def close(self):
         try:
@@ -11581,6 +11690,19 @@ def pcm_fast_startup():
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 ICON_MASKS = {
+    "activity": ("eNrtl89LAkEUx58HQZDAQ4JohP4PdSy8BEUFYR0kXPvxD0TgLQ9R/0IRhZpBgeSpDtHFfkHZqUsHL2on6ZaHBC/Sa+bpuusixb65"
+             "7vcyb2fmw+737duZWQBHjv7U0ju+hPn4yBciFvn8OkqNs/k88Wk2/0l8nYuHsaspJfuIWSX7iC2Pin2hpJJ9xDsl+4g/Qbb9b34J"
+             "fEjypMItgQDdeXWbmqh9fo3AgL8jm7x9/lRyVYBr2ba9PPsZgGV6jg2e/QSAuymDR6Z9ER1SFGHaB5gkfo9pX4hKoOEaPm+x8NBX"
+             "aWdU7w7p9oVSFJf1WYVZE76CA+qnSaPLEMVBtGje4DOWobi5v9q7uLVMOjD4Y8vQTa+/ZtgHiFsmHRl8zPpsAeoeM9kXeh6cs2DO"
+             "36Wel1caS1FvwmRfyJ8uGVm+mBv+JlwNyVQozsmwZvOV79NNJ2RY56y7kX5yu8Wv2a35J0k13QBJUyptaJOwGNM+gLctuSumfaEz"
+             "yXX8TPsAUQK3NJ59ISqBtyx7296lOzfZu27EKHLepnlv+ZB4yyb/1OJp9fgc89CRU7IPMK1kX/90+Yc2SCudufSlT2PzcC6PbD4+"
+             "7ytiecb5d3H0j34ByyZKig=="),
+    "temperature": ("eNpjYBgFtAL8kU1r1jRF8JGpXffefzC4p0mW9uj/MPA9kgzter/h+v//1idZO9v1/0jgGgup+gMhGm/cgNC+pOqfBNL1Auhu83cg"
+             "Vh+p+i+CdJWAWDUg1llS9YNdHQpihYOZ5OsPG9U/VPVfPQAEV8nXjwRGpH5Kw280/Q6s/hAQK4Qc/fzo+kmrRDUfgjVFIvTfVyNB"
+             "u8QTSKJNBHGMIezHEkRr57sG0fJaBMzdA+Fd4CFWfx9Ew0J5CJdjPYTfRaR2gW9g5XOZYAJMc8EC3wSJ058NVl2NLFQLFkojTv8W"
+             "kNqjqGKnQGLriWs5/MSwnoGhHiT2hZkY/dpgtxqjCpqBBYlqSDmAlaqiCqqBBW2J0Q9Jb7qoggZgwQBi9HuDlZqiClqCBd2I0a8C"
+             "VlqKKlgJFpQnRj/zH5DSl2wocfIKJPaDhPj/n4oslPmf+PhncIe0eiWR8uMDsJATkRkAkuFeWcD4VmDX/99LbP6T/gxW/ysXwi2C"
+             "tIQ/ShFdAMTDGt4Pj595+B3KiSahAMr5jwFySCoAU9F0/0slsQA2P42s/bQJ6R0In5Uw3St9yOsACbonlJUmuAsyjAKaAQDDs4xD"),
     "device-mobile": "eNpjYBgF1AXqJQtWYQULilQJ65bf9O8/TvBvnQwB7WZv/uMFr0zw205AO9AAvC7Y9J8gWIsv6CB+PwcOrsMIPYfBAhchYYAnEEvAKrIhHG2Efi2ISCGYU4hb/zyw7TBeF0x7J0wE7II5uPWvAsmvhnO1QkKBIEQLLrAaJL+KgP5R+VH5UflR+VH5UfmRLs/i6MhCgX6B8///nxcgX389iF9Pvv6FIP5C8vXHg/jx5OtnbPn4sYVxiMX/atzyhNpP4Pbbedzylwi034rBzb18/NIFuPWrQdqvl7C3/y9B2q8qeBrA6wm3n9fga3/LviKk/aU03g6AyWuK+g9AF6zF139ZI024B6RSOAd7+M0pUBntXVIbAAAFb1DZ",
     "home": "eNrt1z1Lw0AYB/C0dDN0ETdxFEGQfAVBUUvQqRVfBr+EYLCb4KxLvoC43GBx1KClU110FYROnVREKoUkDjnNmaTX5l6eXO2WZ7rL3e+fENp7iKblNbkybNsYg5sexp6pzDdc/Fv+1lhcOcD0cVS+OcbdFZ8gurvvqz1BdHd/c91VeYKEa5pKAMVVAoZ49oARnjUgxbMFMHiWACaHB3A4NIDLYQECDgkQcnmAhMsCpFwcAOCiABDnBwA5LyA+61oFmS+0GGei4cUnXVPmm/FOj2osdnJSBjIfJFttlsfJtZnjh/7fpX77aDq5jFnecFP+oIep+txPedcY6pMItWlv4ZE6pH0boXRfrVG+Eoz6YJXyNdaboXzxBafquQj3K2T4blVJ1T/IdBnuT8kvZDFeWfoO5ydwfxmObgZLTji/gHsUjtBgiZrnPveT8VWIL5BNVZavkKV5sV8gm9ZYfo4s3U6JvE7+SXiWebQ+kbXXK4S64aCLkornjTey5ZF9NO9gYG1zWss1jDd4TUq/h/A7ndtcSvUvme5ZJVF7Ku+dhy/M6XQcRFU8P9st5x+V/1o/0oU9Og==",
     "mail": ("eNrtlj9OwzAUxo2aIQqUvT0Bfw7QLKTtCQBV4SSo4gi0cAF2GEiRChJqBSp7Ya6SpeUAIFF20prYarCd2M2zWDLk2/zyfu99dpzo"
@@ -11980,7 +12102,7 @@ ICONOS = {   # regla 25: un degradado por uso (mismo significado = mismo ícono 
     "history": ("#6366f1", "#0ea5e9"), "download": ("#22c55e", "#0ea5e9"), "cloud-download": ("#38bdf8", "#22c55e"),
     "bolt": ("#facc15", "#f97316"), "alert-triangle": ("#f59e0b", "#ef4444"), "circle-check": ("#22c55e", "#10b981"),
     "circle-x": ("#f43f5e", "#e11d48"), "circle-minus": ("#64748b", "#94a3b8"), "home": ("#8b5cf6", "#22d3ee"),
-    "device-mobile": ("#22d3ee", "#8b5cf6"),
+    "device-mobile": ("#22d3ee", "#8b5cf6"), "activity": ("#f43f5e", "#f97316"), "temperature": ("#f97316", "#ef4444"),
 }
 TILE_GRIS = ("#4b5563", "#374151")                   # botón deshabilitado o sin dato: mismo dibujo, en gris
 _TILE = {"png": {}, "fail": set()}
@@ -22907,10 +23029,23 @@ def build_ui():
     gm_undo_btn = op_boton("Deshacer", lambda: gm_settings_undo_ui(), "arrow-back-up")(adv_canvas)
     gm_gpu_btn = op_boton("Abrir", lambda: open_target("ms-settings:display-advancedgraphics"))(adv_canvas)
     gm_nucleo_btn = op_boton("Abrir", lambda: open_target("windowsdefender://coreisolation"))(adv_canvas)
-    op_fila("hud", "Cuándo se muestra", "Fijo, en la misma pantalla que el juego, puede sumar un poco de demora; si pasa, te avisa.",
+    op_fila("hud", "Cuándo se muestra", "Automático: aparece unos segundos y solo si algo falla; el resto del tiempo no hay nada sobre el juego. Fijo "
+            "puede sumar un poco de demora si está en la misma pantalla.",
             op_combo(hud_var, HUD_MODES, 30))
     op_fila("hud", "Esquina", "Con dos pantallas va en la que no está el juego.", op_combo(hud_corner_var, HUD_CORNERS, 20))
     op_fila("hud", "Tamaño", "", op_combo(hud_size_var, size_names, 20))
+
+    def hud_ejemplo():
+        """Muestra el cartel con la esquina y el tamaño elegidos, sin medir nada."""
+        try:
+            if getattr(root, "_hud_ej", None) is not None:
+                root._hud_ej.close()
+            root._hud_ej = LiveHud(root, scale=max(1.0, px(100) / 100.0) * dict(HUD_SIZES).get(hud_size_var.get(), 1.0),
+                                   corner=hud_corner_var.get())
+            root._hud_ej.muestra()
+        except Exception:
+            log_event("WARN", "No se pudo mostrar el ejemplo del indicador", sys.exc_info())
+    op_fila("hud", "Ver cómo queda", "Muestra tres avisos de ejemplo en la esquina elegida.", op_boton("Ver ejemplo", hud_ejemplo))
 
     cc_var = tk.BooleanVar(value=bool(ST.get("cc_on")))
     cc_dir_var = tk.StringVar(value=ST.get("cc_dir", ""))

@@ -20,7 +20,7 @@ chk(st.levels({}, None, None, None, 0.0, t + 20)["Tirones"] == 0, "el tirón se 
 # política de aparición
 p = d.HudPolicy(now=0)
 g = dict.fromkeys(d.HUD_ITEMS, 0)
-chk(p.visible(g, 1) and not p.visible(g, 7), "se ve al empezar y se oculta a los 6 s")
+chk(not p.visible(g, 1) and not p.visible(g, 7), "si está todo bien no aparece, tampoco al empezar")
 y = dict(g, Red=1)
 chk(p.visible(y, 10) and p.visible(y, 14) and not p.visible(y, 16), "aparece 5 s cuando algo empeora")
 chk(p.visible(y, 71), "si sigue mal, vuelve a avisar al minuto")

@@ -187,10 +187,12 @@ CÓMO LEER EL INFORME
     proveedor. Muestra pérdida de paquetes, ping normal, picos, variación y los peores momentos con hora.
     No mide el ping al servidor del juego (Windows no muestra a qué servidor se conecta). Si el router o
     la red bloquean el ping, el informe lo dice.
-  - Indicador en pantalla: mientras medís aparece arriba a la derecha una píldora con 6 puntos. Con dos
-    pantallas va en la que NO tiene el juego, así no le suma latencia; con una sola va sobre el juego.
-    Puntos: CPU, GPU, RAM, Temp, Red y Tirones. Verde bien, amarillo atención, rojo problema, gris sin datos.
-    Se ve unos segundos al empezar y después solo cuando algo empeora (5 s; si sigue mal, avisa cada minuto).
+  - Indicador en pantalla: mientras medís, si algo falla aparece arriba a la derecha un cartel chico que dice qué
+    pasa ("Frena el procesador", "Tirón fuerte", "Temperatura alta") y se va a los 5 segundos. Si está todo bien no
+    hay nada en pantalla: la ventana queda oculta. El mismo aviso no se repite antes de un minuto (20 s si es grave).
+    Al costado, seis íconos: CPU, GPU, RAM, Temp, Red y Tirones. Amarillo atención, rojo problema, gris sin novedad.
+    Con dos pantallas va en la que NO tiene el juego; con una sola va sobre el juego mientras dura el aviso.
+    En Opciones, "Ver ejemplo" lo muestra sin tener que jugar.
     No toma el foco ni bloquea clics. En pantalla completa EXCLUSIVA Windows no deja dibujar encima, así que
     no se ve (en ventana sin bordes o "compuesto" sí).
     En Opciones avanzadas elegís el modo (Automático, Fijo o Apagado), la esquina y el tamaño. "Fijo" queda
