@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.82.2 Red: cuando el servidor baja el ritmo unos segundos (paquetes cada ~0,4 s, parejos: cambio de ronda o reaparición) ya no se
+         cuenta como corte; si solo se vio una conexión lenta del juego, no se la califica como si fuera la partida. El
+         indicador no avisa por un solo ping perdido o un salto suelto: tiene que repetirse o ser grande.
   1.82.1 El indicador ya no avisa por las pantallas de carga ni cuando no estás en el juego, y si mientras avisa un tirón llega
          otro mucho peor, lo muestra. Informe: "Hardware Composed: Independent Flip" es un modo rápido y ya no se marca
          como si sumara demora (antes aconsejaba apagar Discord o Steam sin motivo).
@@ -691,7 +694,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.82.1"
+VERSION = "1.82.2"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -6632,6 +6635,7 @@ MN_GAP_MS = 250.0              # un hueco de 250 ms sin paquetes en medio de la 
 MN_PAUSE_S = 5.0               # más de 5 s sin paquetes: pausa (menú, entre rounds), no se cuenta como corte
 MN_GAP_JOIN_S = 2.0            # huecos a menos de 2 s entre sí se cuentan como un solo corte (más largo)
 MN_SIDE_RATE = 20.0            # menos de 20 paquetes/s junto a otra conexión rápida: es una conexión aparte
+MN_SLOW_RATE = 10.0            # menos de 10 paquetes/s no alcanza para una partida en tiempo real
 MN_DUP_MS = 1.0                # pktmon anota el mismo paquete en varias capas de la placa de red (a ~0.1 ms): se
                                # cuenta una sola llegada; así el ritmo y la variación son los reales del juego
 _RE_HMS = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})\.(\d{1,9})")
@@ -7369,6 +7373,11 @@ def match_net_in_play(p_, out_ranges=None):
             e_["n"] += 1
         else:
             eps.append({"t": t_, "last": t_, "dur": ms, "worst": ms, "n": 1})
+    # el servidor baja el ritmo a propósito (muerte, cambio de ronda): paquetes cada ~0,4 s, parejos y sin faltar. Se
+    # comprobó con dos PC en la misma partida: les pasó a las dos a la vez. No es un corte.
+    lento = [e_ for e_ in eps if e_["n"] >= 4 and e_["worst"] < 700 and e_["dur"] / e_["n"] < 700]
+    eps = [e_ for e_ in eps if e_ not in lento]
+    p_["slow"] = [e_["t"] for e_ in lento]
     p_["gaps"] = len(eps)
     p_["gap_max"] = max((e_["worst"] for e_ in eps), default=0.0)
     p_["gap_long"] = max((e_["dur"] for e_ in eps if e_["n"] > 1), default=0.0)
@@ -7404,6 +7413,12 @@ def match_net_lines(mn, inet=None, out_ranges=None):
     main_rate = max((x.get("rate") or 0) for x in peers)
     main_n = sum(1 for x in peers[:3] if not ((x.get("rate") or 0) < MN_SIDE_RATE and main_rate >= 2 * MN_SIDE_RATE))
     k_ = 0
+    if 0 < main_rate < MN_SLOW_RATE:
+        F.append((INFO, "Conexión de la partida",
+                  "no se vio la conexión de una partida: el juego solo tuvo conexiones lentas (la más activa, unos %.0f paquetes "
+                  "por segundo, cuando una partida en línea suele usar 30 o más). Puede ser el menú, el chat de voz o una partida "
+                  "sin internet. No se califica." % main_rate, ""))
+        return F
     for p_ in peers[:3]:
         g = p_.get("geo") or {}
         if (p_.get("rate") or 0) < MN_SIDE_RATE and main_rate >= 2 * MN_SIDE_RATE:
@@ -7437,6 +7452,9 @@ def match_net_lines(mn, inet=None, out_ranges=None):
                     for e_ in p_["gap_eps"][:8]), " y más" if len(p_["gap_eps"]) > 8 else "")
         else:
             cut_txt = "sin cortes de más de %.0f ms en plena partida" % MN_GAP_MS
+        if p_.get("slow"):
+            cut_txt += "; %s el servidor bajó el ritmo unos segundos (%s), normal al morir o cambiar de ronda" % (
+                "una vez" if len(p_["slow"]) == 1 else "%d veces" % len(p_["slow"]), ", ".join(_hms(x) for x in p_["slow"][:4]))
         if p_.get("gaps_out"):
             cut_txt += "; %d pausa(s) más en cargas o menús, que no cuentan (ahí el servidor manda menos)" % p_["gaps_out"]
         det = "%s %s:%d%s%s — %s; %s; llega un paquete cada %.0f ms (unos %.0f por segundo, ±%.0f ms) durante %s%s." % (
@@ -7883,8 +7901,7 @@ def hud_mensaje(k, lv, det):
             "%.1f" % ((det.get("libre") or 0) / 1024.0)).replace(".", ",")
     if lv == 2:
         return "Conexión inestable", "Se perdieron %d de los últimos 10 pings" % (det.get("lost") or 2)
-    return ("Se cortó un instante", "Se perdió un ping") if det.get("lost") else (
-        "Saltó el ping", "%.0f ms en este momento" % (det.get("ping") or 0))
+    return "Saltó el ping", "%.0f ms en este momento" % (det.get("ping") or 0)
 
 
 class HudState:
@@ -7967,7 +7984,9 @@ class HudState:
             lost = sum(1 for x in self.net if x < 0)
             med = statistics.median(self.base) if len(self.base) >= 5 else None
             self.det["lost"], self.det["ping"] = lost, v
-            L["Red"] = 2 if lost >= 2 else (1 if lost == 1 or (med is not None and v >= med + NET_SPIKE_MS) else 0)
+            # un ping suelto no dice nada: tiene que repetirse (2 de los últimos 3) o ser un salto grande
+            alto = [x for x in self.net[-3:] if med is not None and x >= med + NET_SPIKE_MS]
+            L["Red"] = 2 if lost >= 2 else (1 if len(alto) >= 2 or (alto and v >= med + 100) else 0)
         if spike_ms:
             self.spike_t, self.spike_ms = now, spike_ms
             self.det["ms"] = spike_ms

@@ -13,6 +13,6 @@ R = d.fps_recommendations(fp)
 assert any("aunque el resto del tiempo limita la GPU" in r for r in R) and not any("casi no ayuda" in r for r in R), R
 sm = json.load(open("/mnt/user-data/uploads/59fded38-resumen.json"))
 F = d.match_net_lines(sm["matchnet"], sm["netplay"]["inet_st"], [])
-assert F[0][1] == "Conexión de la partida: Regular" and "1 corte(s)" in F[0][2] and "1.8 s con paquetes" in F[0][2], F[0]
+assert F[0][1] == "Conexión de la partida: Buena" and "sin cortes" in F[0][2] and "una vez el servidor bajó el ritmo" in F[0][2], F[0]
 assert F[1][1] == "Otra conexión del juego" and F[1][0] == d.INFO
 print("OK t_1461")

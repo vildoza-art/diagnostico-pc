@@ -13,7 +13,7 @@ for i in range(3):
     L = st.levels({"cpu_max": 93, "gpu_load": 80, "cpu_temp": 70, "gpu_temp": 55}, row, 16304, [t, 0, 12.0], 0.0, t + i)
 chk(L["CPU"] == 1, "CPU amarillo tras 3 s frenando a la GPU")
 L = st.levels({"cpu_max": 50, "gpu_load": 99, "cpu_temp": 93, "gpu_temp": 91}, [t, 30500, 31892, 0, 0, 0, 16000, {}], 16304, [t, 0, -1], 0.0, t + 5)
-chk(L["Temp"] == 2 and L["GPU"] == 0 and L["RAM"] == 2 and L["Red"] == 1 and L["CPU"] == 0, "temp/RAM rojo, red amarillo")
+chk(L["Temp"] == 2 and L["GPU"] == 0 and L["RAM"] == 2 and L["Red"] == 0 and L["CPU"] == 0, "temp/RAM rojo, un ping suelto no avisa")
 L = st.levels({}, None, None, [t, 0, -1], 120.0, t + 6)
 chk(L["Red"] == 2 and L["Tirones"] == 1 and L["CPU"] is None, "2 pérdidas = rojo; tirón avisada; sin sensores = gris")
 chk(st.levels({}, None, None, None, 0.0, t + 20)["Tirones"] == 0, "el tirón se borra a los 5 s")
