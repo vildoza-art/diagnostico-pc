@@ -14,8 +14,8 @@ old = os.path.join(root, "20261128_100000_A.exe")
 assert n == 1 and saved > 0 and sorted(os.listdir(old)) == ["cuadros_x.csv.gz"], os.listdir(old)
 assert gzip.open(os.path.join(old, "cuadros_x.csv.gz")).read() == data
 assert os.path.exists(os.path.join(root, "20261129_160528_RDR2.exe", "cuadros_z.csv"))     # la última queda igual
-# tramos largos de trabas
-assert "con trabas seguidas" in d.ep_when({"start": 1795983033, "end": 1795984833}) and "–" not in d.ep_when({"start": 1, "end": 5})
+# tramos largos de tirones
+assert "con tirones seguidos" in d.ep_when({"start": 1795983033, "end": 1795984833}) and "–" not in d.ep_when({"start": 1, "end": 5})
 # memoria de video que se fue llenando
 sp = {"vram_max_mb": 16018, "vram_total_mb": 16304, "vram_pct_max": 98.2, "vram_start_mb": 8400, "vram_minutes": 240}
 F = d.sysplay_findings({"sysplay": sp})

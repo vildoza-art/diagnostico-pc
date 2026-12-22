@@ -18,9 +18,9 @@ fp = {"spike_episodes": [dict(e, who="juego") for e in E([0, 3, 6, 9, 200, 204, 
 fp["spike_pattern"] = pat(fp["spike_episodes"])
 t_, main = m["spike_summary"](fp)
 assert main == "juego" and "10 de 10" in t_ and "rachas" in t_
-# los consejos: trabas del propio juego con disco y memoria tranquilos → no culpar a la PC
+# los consejos: tirones del propio juego con disco y memoria tranquilos → no culpar a la PC
 fp.update(spike_rate_after=1.5, notable_episodes=10, sysplay={"ctx_count": {"nada": 10}, "lat_p95": 0.4, "disk_letter": "E:"})
 R = m["fps_recommendations"](fp, {})
-assert any("sombreadores" in r and "no una falla de tu PC" in r and "Cómo bajarlas" in r for r in R), R
+assert any("sombreadores" in r and "no una falla de tu PC" in r and "Cómo bajarlos" in r for r in R), R
 assert not any("compilación de sombreadores o el propio juego" in r for r in R), R
 print("OK t_1380")

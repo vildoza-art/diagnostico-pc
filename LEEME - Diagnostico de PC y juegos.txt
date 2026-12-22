@@ -166,7 +166,7 @@ CÓMO LEER EL INFORME
     juego) puede no aparecer marcada.
   - Tirones: un cuadro que tarda 2,5 veces más que los anteriores y más de 20 ms. El informe dice
     cuántos fueron en los primeros 2 minutos (carga inicial, normal) y cuántos por minuto después.
-    Casi siempre son trabas del juego (carga de datos o sombreadores), no falta de potencia del CPU.
+    Casi siempre son tirones del juego (carga de datos o sombreadores), no falta de potencia del CPU.
   - Fuera de la partida: si cambiás de ventana (por ejemplo para abrir otro programa) o estás en una
     pantalla de carga o menú, ese tiempo se separa, se marca en gris en el gráfico y NO se cuenta
     en los FPS, caídas ni tirones. También las cargas o menús sin tope, donde el juego dibuja muchísimos
@@ -174,8 +174,8 @@ CÓMO LEER EL INFORME
   - Resolución: el informe dice en qué resolución estaba la ventana del juego y a cuántos Hz el monitor.
     La resolución interna de render (escalado FSR/DLSS/XeSS o la del propio juego) no se puede leer desde
     afuera. Si cambiás la resolución entre dos partidas, la comparación te avisa.
-  - Trabas: cuadros lentos agrupados (a menos de 3 s = una traba). "Se nota" si el peor cuadro dura 50 ms o
-    más. Para cada traba dice qué pasaba: disco lento, RAM justa, memoria de video llena, carga de datos o
+  - Tirones: cuadros lentos agrupados (a menos de 3 s = un tirón). "Se nota" si el peor cuadro dura 50 ms o
+    más. Para cada tirón dice qué pasaba: disco lento, RAM justa, memoria de video llena, carga de datos o
     nada de eso (entonces suele ser el propio juego o sus sombreadores).
   - Memoria y disco: RAM usada y libre, memoria del juego, memoria de video y el disco donde está el juego
     (MB/s leídos y cuánto tardó cada lectura; un SSD sano tarda 0,1-2 ms, más de 15 ms es lento). Se mide con
@@ -189,7 +189,7 @@ CÓMO LEER EL INFORME
     la red bloquean el ping, el informe lo dice.
   - Indicador en pantalla: mientras medís aparece arriba a la derecha una píldora con 6 puntos. Con dos
     pantallas va en la que NO tiene el juego, así no le suma latencia; con una sola va sobre el juego.
-    Puntos: CPU, GPU, RAM, Temp, Red y Trabas. Verde bien, amarillo atención, rojo problema, gris sin datos.
+    Puntos: CPU, GPU, RAM, Temp, Red y Tirones. Verde bien, amarillo atención, rojo problema, gris sin datos.
     Se ve unos segundos al empezar y después solo cuando algo empeora (5 s; si sigue mal, avisa cada minuto).
     No toma el foco ni bloquea clics. En pantalla completa EXCLUSIVA Windows no deja dibujar encima, así que
     no se ve (en ventana sin bordes o "compuesto" sí).

@@ -10,12 +10,12 @@ recs = d.fps_recommendations(fp)
 for r in recs: print("REC", r[:120])
 assert not any("seguido" in r for r in recs)
 for f in d.fps_findings(fp):
-    if f[1].startswith("Trabas"): print("FND", f[2])
+    if f[1].startswith("Tirones"): print("FND", f[2])
 prev = {"metodo": 2, "target": 165, "below_target_pct": 100.0, "avg_fps": 109.5, "low1_fps": 73.4, "_folder": "x"}
 cl = d.compare_lines(fp, prev); print("\n".join(cl))
 assert any("no se compara: el objetivo cambió (165 → 60" in l for l in cl)
 h = d.build_html_report(fp, "v", d.fps_findings(fp), {}, prev, recs)
-assert "La sesión anterior usó otro objetivo (165 FPS)" in h and "Trabas que se notan" in h
+assert "La sesión anterior usó otro objetivo (165 FPS)" in h and "Tirones que se notan" in h
 open("/tmp/z183.html", "w", encoding="utf-8").write(h)
-print("\n".join(l for l in d.fps_report_lines(fp) if "Trabas" in l or "| peor" in l))
+print("\n".join(l for l in d.fps_report_lines(fp) if "Tirones" in l or "| peor" in l))
 print("ZELDA 1.8.3 OK")

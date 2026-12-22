@@ -218,7 +218,7 @@ def test_panel_fps_calc_elige_el_juego(app):
     c = {"bf6.exe": [(ahora - 1.0 + i / 165.0, 6.06) for i in range(165)],
          "chrome.exe": [(ahora - 1.0 + i / 60.0, 16.7) for i in range(60)],
          "otro.exe": [(ahora - 1.0 + i / 30.0, 33.3) for i in range(30)]}
-    c["bf6.exe"] += [(ahora - 5.0, 20.0)] * 3                       # trabas viejas: bajan el 1 % low
+    c["bf6.exe"] += [(ahora - 5.0, 20.0)] * 3                       # tirones viejas: bajan el 1 % low
     r = app.panel_fps_calc(c, ahora)
     assert r["fps_app"] == "bf6" and 160 <= r["fps"] <= 170 and r["fps_low"] == 50.0 and r["frametime"] == 6.1
     assert app.panel_fps_calc(c, ahora, fg="otro.exe")["fps_app"] == "otro"   # el de adelante gana

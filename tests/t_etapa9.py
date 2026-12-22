@@ -12,7 +12,7 @@ w0, w1 = int(meta["wall0"]), int(meta["wall1"])
 rows = []
 for t in range(w0, w1):
     hh = d._hms(t)
-    slow = "19:05:32" <= hh <= "19:05:38"           # el disco tarda justo en la traba de las 19:05:36
+    slow = "19:05:32" <= hh <= "19:05:38"           # el disco tarda justo en el tirón de las 19:05:36
     rows.append([t + 0.3, 14000, 32000, 18000, 37000, 5.0, 9000 if hh < "19:00:00" else 12500,
                  {"0 C:": [2.0, 0.4, 3.0], "1 D:": [180.0 if slow else 8.0, 45.0 if slow else 0.6, 95.0 if slow else 12.0]}])
 meta.update(sys=rows, game_mem=[[w0 + 60, "longshot.exe", 2600, 2900]], game_paths={"longshot.exe": "D:\\Juegos\\Zelda\\longshot.exe"},
@@ -37,7 +37,7 @@ open("/tmp/e9.html", "w", encoding="utf-8").write(h)
 L = d.fps_report_lines(fp); assert any(l.startswith("Disco del juego") for l in L)
 # sin datos de sistema (capturas viejas): nada cambia
 fp2 = d.reanalyze_capture(src, 0); assert "sysplay" not in fp2 and not any(f[1].startswith("Disco") for f in d.fps_findings(fp2))
-# trabas con disco tranquilo -> recomendación de "no es el SSD"
+# tirones con disco tranquilo -> recomendación de "no es el SSD"
 for r in rows: r[7]["1 D:"] = [8.0, 0.6, 12.0]
 meta["sys"] = rows; json.dump(meta, open(csv_[:-4] + ".json", "w"))
 fp3 = d.reanalyze_capture(csv_, 0)

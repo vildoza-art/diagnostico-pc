@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.81.2 Indicador en pantalla: la luz de CPU casi nunca se prendía aunque el procesador frenara. Ahora CPU y GPU avisan cuál de
+         los dos causa cada caída, con los tiempos de los cuadros del juego (como el informe). "Temp" mira la temperatura de
+         los dos, los tirones cuentan solo los del juego y no avisa si cambiaste de ventana. "Trabas" pasa a llamarse "Tirones"
+         en todo el programa y en los informes.
   1.81.1 El color del resultado general del chequeo sale del conjunto de las 8 pruebas, no de la peor: con 6 bien, 1 en naranja
          y 1 en rojo queda en naranja. Cada prueba conserva su color, y un disco casi lleno vuelve a marcarse en rojo.
   1.81.0 Las tres ventanas chicas con el estilo nuevo: Ver la PC en el celular (el QR al lado de la dirección y una sola llave),
@@ -681,7 +685,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.81.1"
+VERSION = "1.81.2"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -2690,10 +2694,10 @@ def bucket_per_sec(rows, b):
 
 
 def ep_when(e_):
-    """Hora de una traba; si fue un tramo largo de trabas seguidas, "desde–hasta (N min)"."""
+    """Hora de un tirón; si fue un tramo largo de tirones seguidos, "desde–hasta (N min)"."""
     d_ = (e_.get("end") or e_["start"]) - e_["start"]
     if d_ >= 60:
-        return "%s–%s (%s con trabas seguidas)" % (_hms(e_["start"]), _hms(e_["end"]), fmt_dur(d_))
+        return "%s–%s (%s con tirones seguidos)" % (_hms(e_["start"]), _hms(e_["end"]), fmt_dur(d_))
     return _hms(e_["start"])
 
 
@@ -7843,7 +7847,7 @@ def net_minutes(rows):
 # ---------------------------------------------------------------------------------------------------------------
 # INDICADOR EN PANTALLA (mientras se mide): 6 puntos de color, sin números. Usa lo que ya se mide cada segundo.
 # ---------------------------------------------------------------------------------------------------------------
-HUD_ITEMS = ("CPU", "GPU", "RAM", "Temp", "Red", "Trabas")
+HUD_ITEMS = ("CPU", "GPU", "RAM", "Temp", "Red", "Tirones")
 HUD_COLORS = {0: "#22b35e", 1: "#f5b31a", 2: "#e0443e", None: "#5f5f5f"}
 
 
@@ -7857,23 +7861,38 @@ class HudState:
         self.base = []           # pings buenos recientes, para saber cuál es el ping normal
         self.spike_t = 0.0
         self.spike_ms = 0.0
+        self.fps = []            # FPS de los últimos 60 s: con eso se sabe cuánto da el juego cuando anda bien
+        self.frena = []          # quién frenó en los últimos 3 s: "cpu", "gpu" o None
 
-    def levels(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None):
+    def quien_frena(self, cuadros):
+        """Hay una caída (menos del 90 % de lo que venía dando) y quién la causa, con los tiempos de los propios cuadros:
+        si la placa de video trabajó casi todo el cuadro, es ella; si estuvo esperando, el procesador. cuadros: (fps, parte
+        del cuadro que trabajó la placa). Es la misma cuenta del informe. Devuelve "cpu", "gpu" o None."""
+        fps, gpu = cuadros
+        self.fps = (self.fps + [fps])[-60:]
+        normal = sorted(self.fps)[int(len(self.fps) * 0.8)]
+        quien = ("gpu" if gpu >= 0.85 else "cpu") if len(self.fps) >= 10 and fps < 0.9 * normal else None
+        self.frena = (self.frena + [quien])[-3:]
+        return next((q for q in ("cpu", "gpu") if self.frena.count(q) >= 2), None)       # 2 de 3 segundos: no parpadea
+
+    def levels(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None, cuadros=None):
         now = time.time() if now is None else now
         L = dict.fromkeys(HUD_ITEMS)
         s = sens or {}
         cm, gl = s.get("cpu_max"), s.get("gpu_load")
         if cm is not None and gl is not None:
             self.cpu_run = self.cpu_run + 1 if (cm >= 90 and gl < 85) else 0
-            L["CPU"] = 1 if self.cpu_run >= 3 else 0          # el procesador frena a la placa de video hace 3 s
-        gt = s.get("gpu_temp")
-        if gt is not None:
-            L["GPU"] = 2 if gt >= 90 else (1 if gt >= 83 else 0)
-        elif gl is not None:
+            L["CPU"] = 1 if self.cpu_run >= 3 else 0          # respaldo si todavía no hay cuadros del juego
+        if gl is not None:
             L["GPU"] = 0
-        ct = s.get("cpu_temp")
-        if ct is not None:
-            L["Temp"] = 2 if ct >= self.tj - 3 else (1 if ct >= self.tj - 10 else 0)
+        if cuadros is not None:
+            q = self.quien_frena(cuadros)
+            L["CPU"], L["GPU"] = int(q == "cpu"), int(q == "gpu")
+        ct, gt = s.get("cpu_temp"), s.get("gpu_temp")         # Temp: la peor de las dos
+        if ct is not None or gt is not None:
+            c_ = 0 if ct is None else (2 if ct >= self.tj - 3 else (1 if ct >= self.tj - 10 else 0))
+            g_ = 0 if gt is None else (2 if gt >= 90 else (1 if gt >= 83 else 0))
+            L["Temp"] = max(c_, g_)
         if sysrow and sysrow[1] is not None and sysrow[2]:
             free, tot = sysrow[2] - sysrow[1], sysrow[2]
             L["RAM"] = 2 if free < max(0.05 * tot, 1024) else (1 if free < max(0.15 * tot, 2560) else 0)
@@ -7890,9 +7909,9 @@ class HudState:
         if spike_ms:
             self.spike_t, self.spike_ms = now, spike_ms
         if now - self.spike_t <= 5:
-            L["Trabas"] = 2 if self.spike_ms >= 150 else 1
+            L["Tirones"] = 2 if self.spike_ms >= 150 else 1
         else:
-            L["Trabas"] = 0 if self.spike_t or spike_ms is not None else None
+            L["Tirones"] = 0 if self.spike_t or spike_ms is not None else None
         return L
 
 
@@ -7917,14 +7936,18 @@ class HudPolicy:
 
 
 class FrameTail:
-    """Lee solo las líneas nuevas del CSV de PresentMon (unas cientos por segundo) para avisar trabas al instante."""
+    """Lee solo las líneas nuevas del CSV de PresentMon (unas cientos por segundo) para avisar tirones al instante."""
 
     def __init__(self, path):
         self.path, self.pos, self.cols, self.buf = path, 0, None, b""
         self.recent = {}          # programa -> últimos tiempos de cuadro
+        self.peso = {}            # programa -> cuadros recientes: el juego es el que más dibuja
+        self.game = None
+        self.cuadros = None       # (fps, parte del cuadro que trabajó la placa) de la última lectura, solo del juego
 
     def poll(self):
-        """Peor traba nueva en ms (0 si no hubo). Nunca lee más de 256 KB por vez."""
+        """Peor tirón nuevo del juego en ms (0 si no hubo). Nunca lee más de 256 KB por vez."""
+        self.cuadros = None
         try:
             with open(self.path, "rb") as f:
                 f.seek(self.pos)
@@ -7934,7 +7957,7 @@ class FrameTail:
         self.pos += len(data)
         lines = (self.buf + data).split(b"\n")
         self.buf = lines.pop()
-        worst = 0.0
+        peor, suma = {}, {}
         for raw in lines:
             ln = raw.decode("utf-8", "replace").strip().lstrip("﻿")
             if not ln:
@@ -7942,9 +7965,10 @@ class FrameTail:
             parts = ln.split(",")
             if self.cols is None:
                 if "Application" in parts and "MsBetweenPresents" in parts:
-                    self.cols = (parts.index("Application"), parts.index("MsBetweenPresents"), len(parts))
+                    self.cols = (parts.index("Application"), parts.index("MsBetweenPresents"), len(parts),
+                                 parts.index("MsGPUBusy") if "MsGPUBusy" in parts else None)
                 continue
-            ia, ift, n = self.cols
+            ia, ift, n, igb = self.cols
             if len(parts) < n or parts[ia].lower() in NOT_GAMES:
                 continue
             try:
@@ -7955,11 +7979,27 @@ class FrameTail:
             if len(r) >= 30:
                 med = sorted(r)[len(r) // 2]
                 if ft > SPIKE_NOTABLE_MS and ft > 2.5 * med:
-                    worst = max(worst, ft)
+                    peor[parts[ia]] = max(peor.get(parts[ia], 0.0), ft)
             r.append(ft)
             if len(r) > 120:
                 del r[:len(r) - 120]
-        return worst
+            try:
+                gb = float(parts[igb]) if igb is not None else None
+            except ValueError:
+                gb = None
+            t_ = suma.setdefault(parts[ia], [0, 0.0, 0.0, 0])
+            t_[0] += 1
+            t_[1] += ft
+            if gb is not None:
+                t_[2] += gb
+                t_[3] += 1
+        for k in set(self.peso) | set(suma):                  # lo viejo pesa cada vez menos
+            self.peso[k] = self.peso.get(k, 0.0) * 0.8 + (suma[k][0] if k in suma else 0)
+        self.game = max(self.peso, key=self.peso.get) if self.peso else None
+        t_ = suma.get(self.game)
+        if t_ and t_[0] >= 10 and t_[1] > 0 and t_[3] >= 0.8 * t_[0]:
+            self.cuadros = (1000.0 * t_[0] / t_[1], t_[2] / t_[1])
+        return peor.get(self.game, 0.0)
 
 
 HUD_MODES = ("Automático (aparece si hay algo)", "Fijo (siempre visible)", "Apagado")
@@ -8108,8 +8148,8 @@ class LiveHud:
             except Exception:
                 pass
 
-    def tick(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None):
-        L = self.state.levels(sens, sysrow, vram_total, netrow, spike_ms, now)
+    def tick(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None, cuadros=None):
+        L = self.state.levels(sens, sysrow, vram_total, netrow, spike_ms, now, cuadros)
         for k, lv in L.items():
             self.cv.itemconfigure(self.dots[k], fill=HUD_COLORS[lv])
         vis = True if self.fixed else self.policy.visible(L, now)
@@ -8188,7 +8228,7 @@ class PresentMonCapture:
         for x in PM_EXCLUDE:
             args += ["--exclude", x]
         # búfer más grande: con 2048 (el de fábrica) PresentMon pierde eventos si hay muchos cuadros a la vez
-        # (navegador, Steam y el juego juntos), y un cuadro perdido puede aparecer como una traba que no existió
+        # (navegador, Steam y el juego juntos), y un cuadro perdido puede aparecer como un tirón que no existió
         big = args + ["--set_circular_buffer_size", str(PM_BUFFER)]
         self.qpc0_ms = time.perf_counter() * 1000.0
         self.wall0 = time.time()
@@ -8240,6 +8280,7 @@ class PresentMonCapture:
         smp = foreground_display_sample()
         if smp:
             self.display[smp] = self.display.get(smp, 0) + 1
+            self.fg_exe = smp[0]
         if LAST_FG.get("exe"):
             if LAST_FG.get("path"):
                 self.game_paths[LAST_FG["exe"]] = LAST_FG["path"]
@@ -8814,7 +8855,7 @@ def parse_presentmon_csv(path, qpc0_ms, wall0, wall1=None, game=None, anchor_end
     return frames, per_app, gname, " ".join(notes)
 
 
-TRAMO_MIN_S = 60.0           # cuadros lentos sin parar un minuto o más = tramo inestable (no una sola traba)
+TRAMO_MIN_S = 60.0           # cuadros lentos sin parar un minuto o más = tramo inestable (no un solo tirón)
 TRAMO_JOIN_S = 0.3           # dentro de un tramo, los cuadros lentos a menos de 0,3 s son el mismo tirón
 SPIKE_NOTABLE_MS = 50.0       # un tirón de 50 ms o más se nota a simple vista; los menores son "saltitos"
 
@@ -9215,10 +9256,10 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
     play_min = res["play_duration"] / 60.0
     after_min = max(0.5, play_min - 2.0)
     res["spike_rate"] = len(spikes) / max(play_min, 0.5)
-    # Episodios: cuadros lentos a menos de 3 s uno del otro son UNA traba (una sola traba larga deja varios cuadros
+    # Episodios: cuadros lentos a menos de 3 s uno del otro son UN tirón (un solo tirón largo deja varios cuadros
     # lentos seguidos). "Se nota" = el peor cuadro del episodio dura 50 ms o más; los saltitos menores casi no se ven.
-    # Si los cuadros lentos no paran por un minuto o más, no es "una traba": es un tramo inestable. Se guarda aparte
-    # (cuánto duró y qué parte de los cuadros salió lenta) y adentro cada tirón que se nota cuenta como traba propia.
+    # Si los cuadros lentos no paran por un minuto o más, no es "un tirón": es un tramo inestable. Se guarda aparte
+    # (cuánto duró y qué parte de los cuadros salió lenta) y adentro cada tirón que se nota cuenta como tirón propio.
     eps, tramos = [], []
     for e_ in group_spikes(spikes, 3.0):
         if e_["end"] - e_["start"] < TRAMO_MIN_S:
@@ -9267,7 +9308,7 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
 
 
 def group_spikes(spikes, gap_s):
-    """Junta cuadros lentos a menos de gap_s segundos uno del otro en trabas (episodios)."""
+    """Junta cuadros lentos a menos de gap_s segundos uno del otro en tirones (episodios)."""
     eps = []
     for x in sorted(spikes):
         if eps and x[0] - eps[-1]["end"] <= gap_s:
@@ -9291,7 +9332,7 @@ def tramo_txt(t_):
 
 
 def spike_who(e_):
-    """Quién demoró el peor cuadro de una traba, con los tiempos que da PresentMon para ese cuadro:
+    """Quién demoró el peor cuadro de un tirón, con los tiempos que da PresentMon para ese cuadro:
     'juego' (el juego tardó en preparar el cuadro y la placa de video estaba libre), 'gpu' (la placa de video tardó)
     u 'otro' (el cuadro se demoró fuera del juego: Windows, el driver o la presentación). (None, '') sin datos."""
     ft, cb, gb = e_.get("worst"), e_.get("w_cpu"), e_.get("w_gpu")
@@ -9307,8 +9348,8 @@ def spike_who(e_):
 
 
 def spike_pattern(eps, gap_s=12.0):
-    """Cómo se reparten las trabas que se notan en el tiempo: 'ritmo' (cada X segundos, parejo: algo programado),
-    'rachas' (varias juntas y después minutos sin ninguna: momentos del juego) o 'sueltas'. None si son pocas."""
+    """Cómo se reparten los tirones que se notan en el tiempo: 'ritmo' (cada X segundos, parejo: algo programado),
+    'rachas' (varios juntos y después minutos sin ninguna: momentos del juego) o 'sueltas'. None si son pocas."""
     ts = sorted(e_["start"] for e_ in eps if e_.get("notable"))
     if len(ts) < 5:
         return None
@@ -9333,7 +9374,7 @@ def spike_pattern(eps, gap_s=12.0):
 
 
 def spike_summary(fp):
-    """Frase con quién causó las trabas que se notan y cómo se reparten (para el informe y los consejos)."""
+    """Frase con quién causó los tirones que se notan y cómo se reparten (para el informe y los consejos)."""
     eps = [e_ for e_ in (fp.get("spike_episodes") or []) if e_.get("notable")]
     if not eps:
         return "", None
@@ -9354,11 +9395,11 @@ def spike_summary(fp):
         parts.append("llegan con ritmo fijo, cada %.0f s más o menos: eso apunta a algo que se repite (un programa de "
                      "fondo, un sensor que se lee cada tanto o el propio juego)" % pt["every"])
     elif pt and pt["kind"] == "rachas":
-        parts.append("llegan en rachas (%d rachas; la más larga, %d trabas en %s) y entre rachas pasan hasta %s sin "
-                     "ninguna: suele coincidir con momentos del juego (repeticiones, escenas, cambios de escenario)" % (
+        parts.append("llegan en rachas (%d rachas; la más larga, %d tirones en %s) y entre rachas pasan hasta %s sin "
+                     "ninguno: suele coincidir con momentos del juego (repeticiones, escenas, cambios de escenario)" % (
                          pt["groups"], pt["big_n"], fmt_dur(pt["big_s"]), fmt_dur(pt["calm_s"])))
     elif pt:
-        parts.append("llegan sueltas o de a pocas, sin ritmo fijo (no parece un programa que se repite cada tanto)")
+        parts.append("llegan sueltos o de a pocos, sin ritmo fijo (no parece un programa que se repite cada tanto)")
     return "; ".join(parts), main
 
 
@@ -9395,7 +9436,7 @@ def _pct(vals, q):
 
 
 def analyze_system_play(fp, meta):
-    """Memoria, memoria de video y disco del juego durante la partida (sin lo excluido), y qué pasaba en cada traba.
+    """Memoria, memoria de video y disco del juego durante la partida (sin lo excluido), y qué pasaba en cada tirón.
     meta: lo guardado por la captura (sys, game_mem, game_paths, vram_total_mb). Lógica pura."""
     rows = (meta or {}).get("sys") or []
     if not rows or fp.get("error"):
@@ -9918,7 +9959,7 @@ def sysplay_findings(fp):
                       "el peor segundo; ocupado hasta %.0f %%.%s" % (
                           sp.get("read_avg", 0), sp.get("read_max", 0), sp["lat_avg"], sp.get("lat_max") or 0,
                           sp.get("busy_max") or 0,
-                          (" Coincidió con %d traba(s) que se notan." % n_slow) if n_slow else ""),
+                          (" Coincidió con %d tirón(es) que se notan." % n_slow) if n_slow else ""),
                       "Lecturas lentas para un SSD: revisá su salud y temperatura, que no esté casi lleno, y si el juego está "
                       "en un disco rígido, movelo a un SSD." if slow else ""))
         else:
@@ -9936,7 +9977,7 @@ def sysplay_findings(fp):
                   "aire." if hot else ""))
     cc = sp.get("ctx_count") or {}
     if cc:
-        F.append((INFO, "Qué pasaba en las trabas que se notan",
+        F.append((INFO, "Qué pasaba en los tirones que se notan",
                   "; ".join("%s: %d" % (CTX_TXT.get(k, k), v) for k, v in sorted(cc.items(), key=lambda kv: -kv[1])) + ".",
                   ""))
     return F
@@ -9960,7 +10001,7 @@ OVERLAY_REAL = {"discord.exe", "gameoverlayui.exe", "gamebar.exe", "gamebarftser
 
 
 def spikes_significant(fp):
-    """¿Las trabas que se notan son para preocuparse? Muchas por minuto, o muchas en total aunque la partida sea larga
+    """¿Los tirones que se notan son para preocuparse? Muchos por minuto, o muchos en total aunque la partida sea larga
     (139 en 4 horas son 0,6 por minuto, pero son 139). Lógica pura."""
     n_ = (fp or {}).get("notable_episodes") or 0
     r_ = (fp or {}).get("spike_rate_after") or 0
@@ -9968,8 +10009,8 @@ def spikes_significant(fp):
 
 
 def trabas_fixes(fp, sysinfo=None):
-    """Qué hacer para sacar las trabas, paso por paso, ordenado por cuántas trabas explica cada causa medida.
-    Cada paso dice en cuántas trabas se vio, para que se entienda por qué se recomienda. Lógica pura."""
+    """Qué hacer para sacar los tirones, paso por paso, ordenado por cuántos tirones explica cada causa medida.
+    Cada paso dice en cuántos tirones se vio, para que se entienda por qué se recomienda. Lógica pura."""
     if not fp or fp.get("error"):
         return []
     spl = fp.get("sysplay") or {}
@@ -9983,55 +10024,55 @@ def trabas_fixes(fp, sysinfo=None):
     out = []
     if cc.get("vram"):
         vt_ = spl.get("vram_total_mb")
-        out.append((cc["vram"], "%d de tus trabas pasaron con la memoria de video llena%s. Cómo sacarlas: bajá la "
+        out.append((cc["vram"], "%d de tus tirones pasaron con la memoria de video llena%s. Cómo sacarlos: bajá la "
                     "calidad de texturas un nivel (es lo que más memoria de video usa) y, en partidas largas, cerrá y "
                     "abrí el juego cada 1 o 2 horas (eso la vacía)." % (
                         cc["vram"], (" (%.1f de %.1f GB)" % (spl["vram_max_mb"] / 1024.0, vt_ / 1024.0))
                         if vt_ and spl.get("vram_max_mb") else "")))
     if cc.get("ram"):
-        out.append((cc["ram"], "%d trabas pasaron con la RAM justa (Windows mandaba memoria al disco). Cómo sacarlas: "
+        out.append((cc["ram"], "%d tirones pasaron con la RAM justa (Windows mandaba memoria al disco). Cómo sacarlos: "
                     "cerrá el navegador, Discord y lo que no uses mientras jugás; si te pasa seguido, más RAM ayuda."
                     % cc["ram"]))
     if cc.get("disco"):
         media = game_disk_media(spl.get("disk_letter"), sysinfo)
-        out.append((cc["disco"], "%d trabas pasaron con el disco del juego tardando en leer (hasta %.0f ms). Cómo "
-                    "sacarlas: %sdejá al menos 15 %% libre en ese disco y revisá su salud en el chequeo." % (
+        out.append((cc["disco"], "%d tirones pasaron con el disco del juego tardando en leer (hasta %.0f ms). Cómo "
+                    "sacarlos: %sdejá al menos 15 %% libre en ese disco y revisá su salud en el chequeo." % (
                         cc["disco"], spl.get("lat_max") or 0,
                         "pasá el juego a un SSD (está en un disco rígido); " if media == "HDD" else "")))
     if cc.get("nada"):
-        out.append((cc["nada"], "%d trabas pasaron con la placa de video libre y el disco y la memoria tranquilos: es el "
+        out.append((cc["nada"], "%d tirones pasaron con la placa de video libre y el disco y la memoria tranquilos: es el "
                     "juego preparando cosas, no una falla de tu PC (casi siempre sombreadores, los efectos que arma la primera vez que los ves). "
-                    "Cómo bajarlas: seguí jugando (quedan guardados y la próxima vez no se traba), no borres la caché de "
+                    "Cómo bajarlos: seguí jugando (quedan guardados y la próxima vez no se traba), no borres la caché de "
                     "sombreadores del driver, y si el juego deja elegir DirectX 12 o Vulkan, probá el otro. Después de "
                     "actualizar el driver o el juego, la primera partida se traba más." % cc["nada"]))
     if cc.get("carga"):
-        out.append((cc["carga"], "%d trabas fueron mientras el juego cargaba datos y el disco respondió bien: es el juego "
+        out.append((cc["carga"], "%d tirones fueron mientras el juego cargaba datos y el disco respondió bien: es el juego "
                     "cargando zonas o personajes nuevos. Desde la PC no hay mucho más para hacer; suele mejorar con "
                     "parches del juego." % cc["carga"]))
     if who.get("otro"):
         ov = [a for a, _r in covering_apps(fp, min_rate=0.5) if a.lower() in OVERLAY_REAL]
-        out.append((who["otro"], "%d trabas se demoraron fuera del juego (Windows, el driver o la pantalla). Cómo "
-                    "sacarlas: desactivá los overlays%s y la grabación en segundo plano (AMD Instant Replay, Xbox Game "
+        out.append((who["otro"], "%d tirones se demoraron fuera del juego (Windows, el driver o la pantalla). Cómo "
+                    "sacarlos: desactivá los overlays%s y la grabación en segundo plano (AMD Instant Replay, Xbox Game "
                     "Bar), y tené el driver de video al día." % (
                         who["otro"], (" que estaban activos: " + ", ".join(
                             "%s (%s)" % (a, OVERLAY_APPS[a.lower()]) for a in ov[:3])) if ov else "")))
     if who.get("gpu"):
-        out.append((who["gpu"], "%d trabas fueron de la placa de video al límite. Cómo sacarlas: bajá un poco la calidad "
+        out.append((who["gpu"], "%d tirones fueron de la placa de video al límite. Cómo sacarlos: bajá un poco la calidad "
                     "gráfica o poné un tope de FPS para que le quede margen." % who["gpu"]))
     hz = (fp.get("display") or {}).get("hz")
     if hz and (fp.get("avg_fps") or 0) > hz * 1.1 and (fp.get("share") or {}).get("tope", 0) < 5 and n_tot:
         out.append((0.4 * n_tot, "Poné un tope de %d FPS (tu pantalla muestra %d): con los cuadros saliendo parejos, las "
-                    "trabas se notan menos y a la placa de video le queda margen para los momentos pesados." % (hz, hz)))
+                    "tirones se notan menos y a la placa de video le queda margen para los momentos pesados." % (hz, hz)))
     pt_ = fp.get("spike_pattern") or {}
     if pt_.get("kind") == "rachas" and pt_.get("big_n", 0) >= 5:
-        out.append((0.3 * n_tot, "Las trabas llegaron en rachas (la más larga, %d trabas en %s): suelen ser momentos o "
+        out.append((0.3 * n_tot, "Los tirones llegaron en rachas (la más larga, %d tirones en %s): suelen ser momentos o "
                     "lugares puntuales del juego. Si te acordás qué hacías ahí y siempre pasa en el mismo lugar, es el "
                     "juego (y suele corregirse con parches)." % (pt_["big_n"], fmt_dur(pt_.get("big_s") or 0))))
     elif pt_.get("kind") == "ritmo":
-        out.append((n_tot, "Las trabas se repiten cada %.0f s, como un reloj: eso casi siempre es un programa de fondo. "
+        out.append((n_tot, "Los tirones se repiten cada %.0f s, como un reloj: eso casi siempre es un programa de fondo. "
                     "Cerralos de a uno (también probá sin HWiNFO abierto) y medí de nuevo." % pt_["every"]))
     out.sort(key=lambda x: -x[0])
-    return ["Trabas: " + t_ for _w, t_ in out]
+    return ["Tirones: " + t_ for _w, t_ in out]
 
 
 def uncapped_swing(fp, hz):
@@ -10077,11 +10118,11 @@ def game_disk_media(letter, sysinfo):
     return m if m in ("SSD", "HDD") else None
 
 
-ESCENA_S = 5.0            # una traba a menos de esto de una pausa del servidor = cambio de escena
+ESCENA_S = 5.0            # un tirón a menos de esto de una pausa del servidor = cambio de escena
 
 
 def marcar_escenas(fp):
-    """Trabas que se notan justo cuando el servidor también mandó mucho menos datos: reaparición, cambio de ronda o de
+    """Tirones que se notan justo cuando el servidor también mandó mucho menos datos: reaparición, cambio de ronda o de
     mapa. Ahí el juego carga y es normal que se frene. Deja fp["escenas"] = cuántas. Lógica pura."""
     ts = [g[0] for p in ((fp or {}).get("matchnet") or {}).get("peers") or [] for g in p.get("gap_at") or []
           if (p.get("rate") or 0) >= 25]                 # solo la conexión de la partida (no voz ni datos sueltos)
@@ -10108,7 +10149,7 @@ def resumen_claro(fp):
     tit = {"ok": "Anduvo muy bien", "warn": "Anduvo bien, con caídas", "bad": "Anduvo flojo"}[niv]
     nt_ = (fp.get("notable_episodes") or 0) - (fp.get("escenas") or 0)
     if niv == "ok" and (spikes_significant(fp) or nt_ / max(1.0, (fp.get("play_duration") or 60) / 60.0) >= 1):
-        niv, tit = "warn", "Buenos FPS, pero con trabas"
+        niv, tit = "warn", "Buenos FPS, pero con tirones"
     F = []
     t = "Promedio de %.0f FPS; en los peores momentos bajó a %.0f." % (fp["avg_fps"], fp["low1_fps"])
     if fp.get("target_is_cap"):
@@ -10135,14 +10176,14 @@ def resumen_claro(fp):
     nn = fp.get("notable_episodes") or 0
     if nn:
         w = max((e for e in fp.get("spike_episodes") or [] if e.get("notable")), key=lambda x: x["worst"])
-        t = "%s; la peor congeló la imagen %s segundos (a las %s)." % (
-            "Hubo 1 traba que se nota" if nn == 1 else "Hubo %d trabas que se notan" % nn, _coma(w["worst"] / 1000.0, 2), _hms(w["worst_t"])[:5])
+        t = "%s; el peor congeló la imagen %s segundos (a las %s)." % (
+            "Hubo 1 tirón que se nota" if nn == 1 else "Hubo %d tirones que se notan" % nn, _coma(w["worst"] / 1000.0, 2), _hms(w["worst_t"])[:5])
         if fp.get("escenas"):
             t += " %s con un cambio de escena o una reaparición: ahí es normal que se frene." % (
-                "%s %d coincide%s" % ("De esas," if fp["escenas"] < nn else "Las", fp["escenas"], "" if fp["escenas"] == 1 else "n"))
-        F.append(t.replace("Las 1 coincide", "Coincide"))
+                "%s %d coincide%s" % ("De esos," if fp["escenas"] < nn else "Los", fp["escenas"], "" if fp["escenas"] == 1 else "n"))
+        F.append(t.replace("Los 1 coincide", "Coincide"))
     else:
-        F.append("No hubo trabas que se noten.")
+        F.append("No hubo tirones que se noten.")
     np = fp.get("netplay") or {}
     gw, ine = np.get("gw_st") or {}, np.get("inet_st") or {}
     if ine.get("med") is not None:
@@ -10281,7 +10322,7 @@ def fps_recommendations(fp, sysinfo=None):
     rate_after = fp.get("spike_rate_after", 0)
     first2 = fp.get("episodes_first2", 0)
     if eps and first2 >= 0.5 * len(eps) and first2 >= 3:
-        R.append("La mayoría de las trabas (%d de %d) fueron en los primeros 2 minutos: es típico de la carga inicial y "
+        R.append("La mayoría de los tirones (%d de %d) fueron en los primeros 2 minutos: es típico de la carga inicial y "
                  "de la compilación de sombreadores; suele mejorar en la siguiente partida." % (first2, len(eps)))
     spl = fp.get("sysplay") or {}
     fixes_ = trabas_fixes(fp, sysinfo) if spikes_significant(fp) else []
@@ -10292,7 +10333,7 @@ def fps_recommendations(fp, sysinfo=None):
         media = game_disk_media(spl.get("disk_letter"), sysinfo)
         disk_ok = bool(spl.get("lat_p95") is not None and spl["lat_p95"] < DISK_SLOW_MS and media != "HDD")
         if media == "HDD":
-            first = "el juego está en un disco rígido: pasarlo a un SSD suele sacar muchas trabas; además, "
+            first = "el juego está en un disco rígido: pasarlo a un SSD suele sacar muchos tirones; además, "
         elif disk_ok:
             first = "el disco del juego respondió bien, así que no es eso; "
         else:
@@ -10302,22 +10343,22 @@ def fps_recommendations(fp, sysinfo=None):
         cc0 = spl.get("ctx_count") or {}
         calm_ = bool(cc0) and set(cc0) <= {"nada", "carga"}
         if main_ == "juego" and calm_ and pt_.get("kind") != "ritmo":
-            R.append("Hay trabas que se notan seguido (%.1f por minuto después de los primeros 2 minutos), pero vienen del "
+            R.append("Hay tirones que se notan seguido (%.1f por minuto después de los primeros 2 minutos), pero vienen del "
                      "propio juego: tardó en preparar esos cuadros con la placa de video libre y el disco y la memoria "
                      "tranquilos. No es una falla de tu PC. Lo que puede ayudar: el driver de video más nuevo (la primera "
                      "partida después de actualizar puede trabarse más; compará con la segunda) y, si el juego tiene "
                      "opciones de efectos o sombras, bajarlas." % rate_after)
         elif pt_.get("kind") == "ritmo":
-            R.append("Las trabas se repiten con ritmo fijo (cada %.0f s): cerrá los programas de fondo de a uno y medí de "
+            R.append("Los tirones se repiten con ritmo fijo (cada %.0f s): cerrá los programas de fondo de a uno y medí de "
                      "nuevo (también probá una partida sin HWiNFO abierto, porque leer ciertos sensores puede trabar "
                      "cada tanto)." % pt_["every"])
         else:
-            R.append("Hay trabas que se notan seguido durante el juego (%.1f por minuto después de los primeros 2 minutos): "
+            R.append("Hay tirones que se notan seguido durante el juego (%.1f por minuto después de los primeros 2 minutos): "
                      "%scontroladores de video al día, y probá una partida con los overlays apagados (Discord, grabación) "
                      "y sin programas de fondo." % (rate_after, first))
     cc = spl.get("ctx_count") or {}
     if cc.get("disco"):
-        R.append("%d traba(s) coincidieron con el disco del juego tardando en leer (hasta %.0f ms): revisá la salud del SSD y "
+        R.append("%d tirón(es) coincidieron con el disco del juego tardando en leer (hasta %.0f ms): revisá la salud del SSD y "
                  "que tenga al menos 15 %% libre; si el juego está en un disco rígido, movelo a un SSD." % (
                      cc["disco"], spl.get("lat_max") or 0))
     if (spl.get("ram_pct_max") or 0) >= 90 or cc.get("ram") or (spl.get("pgr_lowram_p95") or 0) >= PAGING_HIGH:
@@ -10326,21 +10367,21 @@ def fps_recommendations(fp, sysinfo=None):
         vs_, vt_ = spl.get("vram_start_mb"), spl.get("vram_total_mb")
         if vs_ and vt_ and vs_ < 0.75 * vt_ and (spl.get("vram_minutes") or 0) >= 60:
             R.append("La memoria de video se fue llenando con las horas (empezó en %.0f %% y llegó al %.0f %%), y cuando "
-                     "se llenó aparecieron trabas: en sesiones largas cerrá y abrí el juego cada 1 o 2 horas, o bajá las "
+                     "se llenó aparecieron tirones: en sesiones largas cerrá y abrí el juego cada 1 o 2 horas, o bajá las "
                      "texturas un nivel para dejar margen." % (100.0 * vs_ / vt_, spl["vram_pct_max"]))
         else:
             R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
     if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not fixes_ and not (
             rate_after >= 1.0 and spike_summary(fp)[1] == "juego"):
         if (fp.get("escenas") or 0) >= 0.5 * max(1, fp.get("notable_episodes") or 0):
-            R.append("Casi todas las trabas que se notan coinciden con un cambio de escena o una reaparición: el juego carga y "
+            R.append("Casi todos los tirones que se notan coinciden con un cambio de escena o una reaparición: el juego carga y "
                      "no hay nada que corregir en tu PC.")
         elif "nada" not in cc:
-            R.append("Las trabas que se notan pasaron mientras el juego cargaba datos y el disco respondió bien, con RAM de "
+            R.append("Los tirones que se notan pasaron mientras el juego cargaba datos y el disco respondió bien, con RAM de "
                      "sobra: no es el SSD ni la RAM; es el juego cargando (mapa, personajes, efectos) y suele pasar al "
                      "entrar a una partida o cambiar de zona.")
         else:
-            R.append("Las trabas que se notan pasaron con el disco respondiendo bien y la memoria de sobra: no es el SSD ni "
+            R.append("Los tirones que se notan pasaron con el disco respondiendo bien y la memoria de sobra: no es el SSD ni "
                      "la RAM; suele ser la compilación de sombreadores o el propio juego.")
     temps = [v[2] for v in (fp.get("sens_sec") or {}).values() if v and v[2] is not None]
     if temps and max(temps) >= 90:
@@ -15309,7 +15350,7 @@ def gm_compare_text(c):
     worse = (a["trabas10"] > b["trabas10"] + 0.3) or (a["low1"] < b["low1"] * 0.95)
     verdict = ("te ayuda" if better and not worse else "no se nota diferencia" if not better and not worse
                else "no ayudó (puede ser casualidad: medí alguna partida más)")
-    return ("Modo juego %s: trabas que se notan %.1f vs %.1f cada 10 min, 1 %% bajo %.0f vs %.0f FPS "
+    return ("Modo juego %s: tirones que se notan %.1f vs %.1f cada 10 min, 1 %% bajo %.0f vs %.0f FPS "
             "(%d con / %d sin)." % (verdict, a["trabas10"], b["trabas10"], a["low1"], b["low1"], a["n"], b["n"]))
 
 
@@ -15492,7 +15533,7 @@ __RESUMEN__<div class="tiles">__TILES__</div>
 <h2>Uso de CPU y GPU</h2><div class="card chart" id="c2"><div class="legend"><span><span class="key" style="background:var(--s1)"></span>Hilo del CPU más cargado</span><span><span class="key" style="background:var(--s2)"></span>GPU</span></div><div class="tip"></div></div>
 __MEMORY__
 <h2>Caídas de FPS</h2><div class="card wrap">__EVENTS__</div>
-<h2>Trabas (tirones)</h2><div class="card wrap">__SPIKES__</div>
+<h2>Tirones</h2><div class="card wrap">__SPIKES__</div>
 __COMPARE__
 <h2>Estado de la PC</h2>__LIGHTS__<div class="card" style="margin-top:12px"><details><summary>Ver todo lo que se revisó (técnico)</summary><p><b>__VERDICT__</b></p><ul>__FINDINGS__</ul><p class="note">__TEC__</p><p class="note">__SYSTEM__</p></details></div>
 <h2>Datos</h2><div class="card"><details><summary>__TABLE_TITLE__</summary><div class="wrap">__TABLE__</div></details></div>
@@ -15549,7 +15590,7 @@ all();let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeou
 CAUSE_NOTE = {"ambos": "Los dos: el procesador y la placa de video estaban al límite a la vez, ninguno esperaba al otro.",
               "cpu": "CPU: el procesador no preparó los cuadros a tiempo (la placa de video esperaba).",
               "gpu": "GPU: la placa de video estuvo al límite (trabajó casi todo el tiempo de cada cuadro).",
-              "tiron": "Tirón: un cuadro trabado bajó el promedio de ese segundo; el detalle está en Trabas.",
+              "tiron": "Tirón: un cuadro trabado bajó el promedio de ese segundo; el detalle está en Tirones.",
               "tope": "Tope de FPS: el juego se limitó a sí mismo."}
 CAUSE_SHORT = {"ambos": "Los dos al límite", "gpu": "GPU", "cpu": "CPU", "nogpu": "No es la GPU", "otro": "Otro", "tope": "Tope de FPS", "tiron": "Tirón", "?": "—"}
 # En un tirón el cuadro largo casi siempre se ve "del lado del CPU": el juego se trabó cargando datos o sombreadores,
@@ -15603,7 +15644,7 @@ def status_lights(fp, findings):
         rate = fp.get("spike_rate_after", 0) or 0
         nn = fp.get("notable_episodes") or 0
         r = 2 if (rate >= 3 or (nn >= 50 and rate >= 1)) else (1 if spikes_significant(fp) else 0)
-        out.append(("Trabas", r, ("%d que se notan (%.1f por minuto)" % (nn, rate)) if r else "pocas o ninguna"))
+        out.append(("Tirones", r, ("%d que se notan (%.1f por minuto)" % (nn, rate)) if r else "pocos o ninguno"))
     return out
 
 
@@ -15654,8 +15695,8 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
              else E("Frecuencia de la pantalla (tu objetivo: %d)" % fp["target_user"]) if fp.get("target_is_screen")
              else delta("below_target_pct", better_up=False)),
         tile("Limita la mayoría de los cuadros", lim, "GPU %.0f %% · CPU %.0f %% de los cuadros" % (sh.get("gpu", 0), sh.get("cpu", 0) + sh.get("nogpu", 0)) if sh else ""),
-        tile("Trabas que se notan", "%d" % fp.get("notable_episodes", 0),
-             E("%d trabas en total · %.1f por minuto después de los 2 primeros minutos" % (
+        tile("Tirones que se notan", "%d" % fp.get("notable_episodes", 0),
+             E("%d tirones en total · %.1f por minuto después de los 2 primeros minutos" % (
                  len(fp.get("spike_episodes") or []), fp.get("spike_rate_after", 0)))),
     ])
     ev = fp.get("events") or []
@@ -15681,19 +15722,19 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
                      "".join("<tr><td>%s</td><td>%.0f ms</td><td>%d</td><td>%s</td><td title=\"%s\">%s</td><td>%s</td></tr>" % (
                       E(ep_when(e_)), e_["worst"], e_["n"], "Sí" if e_["notable"] else "Apenas",
                       E(e_.get("who_txt") or ""), E(WHO_SHORT.get(e_.get("who"), "—")),
-                      E(e_.get("ctx_txt") or SPIKE_SHORT.get(e_["cause"], "Traba del juego (datos/sombreadores)")))
+                      E(e_.get("ctx_txt") or SPIKE_SHORT.get(e_["cause"], "Tirón del juego (datos/sombreadores)")))
                       for e_ in eps[:12])))
-        spikes += ('<p class="note">Traba: uno o más cuadros que tardan 2,5 veces más que los anteriores (y más de 20 ms), '
+        spikes += ('<p class="note">Tirón: uno o más cuadros que tardan 2,5 veces más que los anteriores (y más de 20 ms), '
                    'agrupados si están a menos de 3 s. Peor cuadro: cuánto quedó quieta la imagen (a 60 FPS cada cuadro dura 17 ms; '
-                   'a 144, 7 ms). Cuadros lentos: cuántos cuadros lentos tuvo esa traba. Se nota si el peor cuadro dura %d ms o más. %s'
+                   'a 144, 7 ms). Cuadros lentos: cuántos cuadros lentos tuvo ese tirón. Se nota si el peor cuadro dura %d ms o más. %s'
                    '%d en los primeros 2 minutos; después, %.1f por minuto que se notan.</p>') % (
-            SPIKE_NOTABLE_MS, "Las 12 peores de %d; la lista completa está en informe.txt. " % len(eps) if len(eps) > 12 else "",
+            SPIKE_NOTABLE_MS, "Los 12 peores de %d; la lista completa está en informe.txt. " % len(eps) if len(eps) > 12 else "",
             fp.get("episodes_first2", 0), fp.get("spike_rate_after", 0))
         if spikes_significant(fp):
             fx_ = trabas_fixes(fp, sysinfo)
             if fx_:
-                spikes = ('<p><b>Cómo sacarlas</b> (según lo que pasaba en cada una):</p><ol>%s</ol>' % "".join(
-                    "<li>%s</li>" % E(f_[len("Trabas: "):]) for f_ in fx_)) + spikes
+                spikes = ('<p><b>Cómo sacarlos</b> (según lo que pasaba en cada uno):</p><ol>%s</ol>' % "".join(
+                    "<li>%s</li>" % E(f_[len("Tirones: "):]) for f_ in fx_)) + spikes
     else:
         spikes = "<p>Sin tirones.</p>"
     cmp_html = ""
@@ -15852,13 +15893,13 @@ def fps_findings(fp):
     eps = fp.get("spike_episodes") or []
     if eps:
         w = max(eps, key=lambda e_: e_["worst"])
-        F.append((WARN if spikes_significant(fp) else INFO, "Trabas (tirones)",
-                  "%d trabas (%d que se notan, el resto saltitos de menos de %d ms); %d en los primeros 2 minutos; después "
+        F.append((WARN if spikes_significant(fp) else INFO, "Tirones",
+                  "%d tirones (%d que se notan, el resto saltitos de menos de %d ms); %d en los primeros 2 minutos; después "
                   "%.1f por minuto que se notan. La peor: %.0f ms a las %s.%s" % (
                       len(eps), fp.get("notable_episodes", 0), SPIKE_NOTABLE_MS, fp.get("episodes_first2", 0),
                       fp.get("spike_rate_after", 0), w["worst"], _hms(w["worst_t"]),
                       (" De las que se notan: %s." % spike_summary(fp)[0]) if spike_summary(fp)[0] else ""),
-                  ("Cómo sacarlas, paso por paso según lo medido: mirá 'Qué hacer'." if spikes_significant(fp) else None) or
+                  ("Cómo sacarlos, paso por paso según lo medido: mirá 'Qué hacer'." if spikes_significant(fp) else None) or
                   {"juego": "Vienen del propio juego, no de tu PC: mirá 'Qué hacer'.",
                    "gpu": "La placa de video se atrasó en esos cuadros: bajá un poco la calidad gráfica y medí de nuevo.",
                    "otro": "Se demoraron fuera del juego: driver de video al día y cerrá overlays y programas de fondo."}.get(
@@ -15867,13 +15908,13 @@ def fps_findings(fp):
     for t_ in fp.get("spike_tramos") or []:
         F.append((WARN, "Tramo inestable",
                   "%s. Los cuadros lentos no pararon en todo ese rato: la imagen se sintió despareja, no fue un tirón "
-                  "suelto. Cada tirón que se nota de adentro está contado en las trabas." % tramo_txt(t_),
+                  "suelto. Cada tirón que se nota de adentro está contado en los tirones." % tramo_txt(t_),
                   "Si te pasa siempre en la misma zona o misión, es el juego en ese lugar. Un tope de FPS lo hace menos "
                   "notorio; los pasos están en 'Qué hacer'."))
     if fp.get("pm_lost"):
         F.append((INFO, "Cuadros sin registrar",
                   "PresentMon perdió %d eventos (pasa con muchas apps dibujando a la vez: navegador, Steam, Discord). "
-                  "Alguna traba corta puede ser un cuadro que no se anotó y no una traba real." % fp["pm_lost"],
+                  "Algún tirón corto puede ser un cuadro que no se anotó y no un tirón real." % fp["pm_lost"],
                   "Para la medición más limpia, cerrá el navegador y Discord mientras medís."))
     F.extend(sysplay_findings(fp))
     F.extend(net_findings(fp))
@@ -15940,7 +15981,7 @@ def fps_report_lines(fp):
         L.append("  ... y %d más" % (len(ev) - 15))
     sp = fp.get("spikes") or []
     eps = fp.get("spike_episodes") or []
-    L.append("Trabas: %d (%d que se notan, >= %d ms) con %d cuadros lentos en total (2,5 veces los anteriores y > 20 ms) | "
+    L.append("Tirones: %d (%d que se notan, >= %d ms) con %d cuadros lentos en total (2,5 veces los anteriores y > 20 ms) | "
              "primeros 2 min: %d | después: %.1f por minuto que se notan" % (
                  len(eps), fp.get("notable_episodes", 0), SPIKE_NOTABLE_MS, len(sp), fp.get("episodes_first2", 0),
                  fp.get("spike_rate_after", 0)))
@@ -20038,7 +20079,7 @@ def build_ui():
             tit_, sub_ = "Del %s al %s" % tuple(datetime.datetime.fromtimestamp(p_["t"]).strftime("%d/%m").lstrip("0").replace("/0", "/")
                                                 for p_ in (a_, b_)), "Primero la más vieja, después la más nueva"
             nums_ = []
-            for k_, t_, sube_ in (("avg", "FPS promedio", True), ("low", "1 % bajo", True), ("trabas", "Trabas cada 10 min", False)):
+            for k_, t_, sube_ in (("avg", "FPS promedio", True), ("low", "1 % bajo", True), ("trabas", "Tirones cada 10 min", False)):
                 if a_[k_] is None or b_[k_] is None:
                     continue
                 dif_ = b_[k_] - a_[k_]
@@ -24290,8 +24331,12 @@ def build_ui():
                 S["hud_tail"] = FrameTail(pm_.csv_path)
             spike = S["hud_tail"].poll() if S.get("hud_tail") else 0.0
             t1 = time.perf_counter()
+            tl_, fg_ = S.get("hud_tail"), getattr(pm_, "fg_exe", None)
+            # cambiaste de ventana: el juego baja los FPS a propósito, no es una caída
+            atras_ = bool(tl_ and tl_.game and fg_ and fg_.lower() != tl_.game.lower())
             h.tick(sens, pm_.sys_rows[-1] if pm_.sys_rows else None, pm_.vram_total_mb,
-                   net_.rows[-1] if (net_ and net_.rows) else None, spike)
+                   net_.rows[-1] if (net_ and net_.rows) else None, 0.0 if atras_ else spike,
+                   cuadros=None if atras_ else getattr(tl_, "cuadros", None))
             if h.same_screen and not S.get("hud_warned"):
                 S["hud_warned"] = True
                 say("Aviso: el indicador fijo está en la misma pantalla que el juego. Windows puede pasar el juego a "
@@ -27427,7 +27472,7 @@ def build_ui():
             if ad_:
                 op_fila("gm", "Sombreadores ya preparados", (
                     "Tu PC cumple con lo que pide Microsoft. " if ad_[0] else "Para usarlo falta: %s. " % "; ".join(ad_[1])) +
-                    "El juego se baja con los sombreadores hechos: la primera partida carga más rápido y con menos trabas. No hay "
+                    "El juego se baja con los sombreadores hechos: la primera partida carga más rápido y con menos tirones. No hay "
                     "que activar nada, pero solo sirve en juegos compatibles bajados de la app Xbox o Microsoft Store. Para "
                     "Steam y Epic está anunciado, todavía sin fecha (diciembre de 2026).",
                     estado=lambda: ("Lista", "ok") if ad_[0] else ("Falta algo", "na"), lista=filas)

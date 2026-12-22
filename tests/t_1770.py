@@ -25,11 +25,11 @@ assert [causa(0.5), causa(0.95), causa(0.05), causa(0.5, 40)] == ["ambos", "cpu"
 fp = ana(cap([("bf6.exe", 1)], lento=[(40, 60, 0.5)], hueco=(80, 90)))
 fp["spike_episodes"] = [{"start": W0 + s, "end": W0 + s, "n": 3, "worst": w, "worst_t": W0 + s, "cause": "cpu", "notable": w >= 50, "ctx": c, "ctx_txt": "x", "who": "juego", "who_txt": ""} for s, w, c in ((20, 300, "nada"), (70, 80, "nada"), (100, 90, "disco"))]
 fp["notable_episodes"] = 3; fp["matchnet"] = {"peers": [{"rate": 60, "gap_at": [[W0 + 23, 400], [W0 + 101, 300]]}, {"rate": 8, "gap_at": [[W0 + 70, 500]]}]}
-assert d.marcar_escenas(fp) == 1 and [e["escena"] for e in fp["spike_episodes"]] == [True, False, False]      # ni el chat de voz ni una traba de disco cuentan
+assert d.marcar_escenas(fp) == 1 and [e["escena"] for e in fp["spike_episodes"]] == [True, False, False]      # ni el chat de voz ni un tirón de disco cuentan
 assert d.marcar_escenas({}) == 0 and d.marcar_escenas(None) == 0
-fp["matchnet"] = {}; t, niv, F = d.resumen_claro(fp); tx = " ".join(F); assert "Hubo 1 caída" in tx and "3 trabas que se notan" in tx and "0,30 segundos" in tx and "1 coincide" in tx and "70 °C: está bien" in tx, tx
+fp["matchnet"] = {}; t, niv, F = d.resumen_claro(fp); tx = " ".join(F); assert "Hubo 1 caída" in tx and "3 tirones que se notan" in tx and "0,30 segundos" in tx and "1 coincide" in tx and "70 °C: está bien" in tx, tx
 h = d.build_html_report(fp, "SIN ERRORES", d.fps_findings(fp), {}, None, d.fps_recommendations(fp, {})); assert "Los dos al límite" in h and "Battlefield 6" in h and "None" not in h.split("<script>")[0]
 ps = json.loads(h.split("const D=")[1].split(";\nfunction")[0].replace("<\\/", "</"))["ps"]; assert any(r[1] is None for r in ps), "el hueco no se corta"
-bueno = ana(cap([("bf6.exe", 1)])); assert d.resumen_claro(bueno)[1] == "ok" and "No hubo trabas que se noten." in d.resumen_claro(bueno)[2]
+bueno = ana(cap([("bf6.exe", 1)])); assert d.resumen_claro(bueno)[1] == "ok" and "No hubo tirones que se noten." in d.resumen_claro(bueno)[2]
 assert all(k in d.CAUSE_TXT and k in d.CAUSE_SHORT for k in ("ambos", "cpu", "gpu", "tiron"))
 print("OK t_1770")

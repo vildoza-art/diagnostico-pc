@@ -1,6 +1,6 @@
 # Diagnóstico de PC y juegos
 
-<p align="center"><img src="docs/promo.gif" width="300" alt="Video corto: el programa mide una partida y dice qué causó cada traba"></p>
+<p align="center"><img src="docs/promo.gif" width="300" alt="Video corto: el programa mide una partida y dice qué causó cada tirón"></p>
 
 <p align="center"><a href="../../releases/latest"><b>⬇ Descargar gratis (última versión)</b></a> · <a href="https://vildoza-art.github.io/diagnostico-pc/">Página del programa</a> · <a href="docs/promo.mp4">Video con sonido</a></p>
 

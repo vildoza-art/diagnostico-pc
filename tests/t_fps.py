@@ -59,7 +59,7 @@ ctx = {"admin": True, "sensors_ok": True, "window_desc": "desde la marca", "ram_
 txt, verdict = d.build_report({"ram": [{"ConfiguredClockSpeed": 6000, "Capacity": 17179869184}]*2}, {"whea": [], "bsod": [], "kp41": []}, None, ctx)
 sec = txt[txt.index("FPS (PresentMon)"):txt.index("PENDIENTE")]
 print(sec)
-assert "Caídas (peores primero" in sec and "causa: CPU" in sec and "causa: GPU al límite" in sec and re.search(r"Trabas: \d+ \(\d+ que se notan, >= 50 ms\) con 3 cuadros lentos", sec) is not None
+assert "Caídas (peores primero" in sec and "causa: CPU" in sec and "causa: GPU al límite" in sec and re.search(r"Tirones: \d+ \(\d+ que se notan, >= 50 ms\) con 3 cuadros lentos", sec) is not None
 assert "[INFO] FPS en Battlefield 6" in txt and "[INFO] Quién limita los cuadros" in txt and "[INFO] Caídas de FPS — 2 caída(s)" in txt
 print("veredicto:", verdict)
 

@@ -16,11 +16,11 @@ for f in fx: print("-", f[:150])
 assert "memoria de video llena" in fx[0] and "125" in fx[0]
 assert any("tope de 60 FPS" in f for f in fx) and any("rachas" in f for f in fx) and any("sombreadores" in f for f in fx)
 L = dict((n, l) for n, l, _w in d.status_lights(fp, []))
-assert L["Trabas"] == 1, L
+assert L["Tirones"] == 1, L
 R = d.fps_recommendations(fp)
 assert sum("memoria de video" in r for r in R) == 1 and sum("tope" in r.lower() for r in R) == 1, R
 small = dict(fp, notable_episodes=2, spike_rate_after=0.1)
-assert not d.spikes_significant(small) and dict((n, l) for n, l, _w in d.status_lights(small, []))["Trabas"] == 0
+assert not d.spikes_significant(small) and dict((n, l) for n, l, _w in d.status_lights(small, []))["Tirones"] == 0
 other = dict(fp, spike_episodes=[dict(e, who="otro") for e in eps], sysplay={"ctx_count": {}},
              per_app={"Discord.exe": 200000, "SocialClubHelper.exe": 723845})
 fo = d.trabas_fixes(other)
