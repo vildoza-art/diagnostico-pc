@@ -6,8 +6,14 @@ Un programa para Windows que mide el rendimiento de cualquier juego y la estabil
 (AMD o Intel, escritorio o notebook). Reconoce el equipo solo y aplica únicamente los chequeos que le
 corresponden; si no reconoce algo, lo dice en vez de opinar.
 La ventana se adapta al tamaño y al escalado de pantalla de Windows (notebooks, 1080p, 1440p, 4K).
-Arriba ves tu equipo (procesador, placa de video y RAM). Debajo de los botones, la tarjeta "Última partida"
-con el ícono del juego (sacado de su .exe, una sola vez), cómo anduvo y el botón "Ver informe".
+Pantallas (al costado):
+  - Inicio: "Medir un juego", lo que jugaste últimamente, y cuatro relojes: memoria, disco, internet y chequeo.
+  - Juegos: tus juegos con los FPS de la última partida, comparados entre sí.
+  - Mi PC: la PC por dentro. Tocás la memoria, el procesador, la placa de video o los discos y ves sus datos. Desde
+    acá también se libera memoria, se prueba la RAM y se abren Refrescar PC y PC Manager.
+  - Red: prueba tu conexión y dibuja el camino (tu PC, tu router, tu proveedor, los servidores) para ver dónde falla.
+  - Chequeo: ocho pruebas de la PC en una rueda, con lo que hay que mirar en color.
+  - Informes: cómo te fue en cada juego a lo largo del tiempo, y todos los chequeos y pruebas de red guardados.
 Permiso de administrador: al abrir, el programa pide el permiso de Windows (hace falta para medir juegos y
 varias funciones). Si lo rechazás, sigue sin esos permisos. Se desactiva en Opciones avanzadas → Inicio y bandeja.
 
@@ -17,9 +23,13 @@ y Salir, con una línea que muestra en vivo lo que se está haciendo. Los botone
 principal; cuando algo termina con la ventana oculta, avisa con una notificación de Windows. Se cierra con un clic
 afuera, Esc o ✕. El menú clásico de Windows sigue escondido: Shift + clic derecho.
 
-Probar la red (en el panel, la fila "⇅"): 30 s de ping a internet sin carga, descargando y subiendo (contra el
-servidor de prueba de Cloudflare; usa unos cientos de MB como máximo). Dice si el ping sube cuando la conexión está
-cargada (eso es lo que da lag si alguien descarga mientras jugás) y, si hace falta, qué ajustar en el CAKE del router.
+Probar la red (pantalla Red, o "Internet → Probar" en Inicio y en el panel): 30 s de ping a tu router y a internet sin
+carga, descargando y subiendo (contra el servidor de prueba de Cloudflare; usa unos cientos de MB como máximo). Dice
+en qué tramo está el problema y si el ping sube cuando alguien usa internet mientras jugás.
+
+Ver la PC en el celular (Inicio, Mi PC u Opciones avanzadas → Celular / tablet): una página con temperaturas, uso, FPS
+y red en vivo para mirar desde un celular, una tablet o una TV conectados al wifi de tu casa. No hay que instalar nada:
+se escanea el código QR o se escribe la dirección. Viene apagado y solo funciona dentro de tu red.
 
 Animaciones: las barras se deslizan, los números suben y el panel aparece y se desvanece suave. Solo se mueven unos
 milisegundos cuando algo cambia. Si en Windows desactivás las animaciones (Accesibilidad → Efectos visuales), el
@@ -30,11 +40,9 @@ responden (te muestra cuáles), borrar temporales viejos, vaciar la caché de DN
 reiniciar el sonido de Windows, reiniciar el Bluetooth (para el mando de PS5 que no se reconecta), reiniciar el Explorador (barra de tareas; cierra las carpetas abiertas) y, si lo
 marcás, reiniciar el controlador de video (la pantalla parpadea; no con un juego abierto). No reemplaza un reinicio.
 
-Ventana principal: arriba, chips con el estado (sensores, administrador, modo juego). Debajo de los botones,
-"Últimas partidas": una fila por juego (la última partida, cuántas jugaste y el 1 % bajo de la anterior); un clic abre
-su informe. Después de un chequeo o de medir un juego aparece arriba un resumen: el veredicto, los avisos y "Ver
-informe completo". Si mediste
-el mismo juego con y sin modo juego, abajo dice si se notó la diferencia. Lo técnico está en "Detalles técnicos".
+Arriba a la derecha hay avisos cortos con el estado: ajustes de Windows por corregir, modo juego y administrador.
+Si mediste el mismo juego con y sin modo juego, el programa dice si se notó la diferencia. Lo técnico está en
+"Detalles técnicos".
 Último juego aunque no lo midas: los de Steam siempre (cuándo lo abriste y las horas totales). Los de Epic, EA, Battle.net u otras apps aparecen si ya los mediste alguna vez: Windows anota en la carpeta Prefetch cuándo se abrió
 cada .exe (hace falta abrir el programa como administrador).
 
@@ -43,7 +51,7 @@ Avisos al abrir: si el monitor está en menos Hz de los que soporta (por ejemplo
 placa de video tiene más de unos 5 meses, avisa y abre la página oficial (AMD, NVIDIA o Intel); no descarga nada.
 "No avisar más" lo apaga.
 
-Conexión de la partida: la flechita de "Medir un juego" (en la ventana y en el panel) tiene las opciones de la
+Conexión de la partida: el botón "Opciones", al lado de Empezar (y en el panel), tiene las opciones de la
 medición: prender el modo juego y medir la conexión de la partida (se pueden apagar). También "Medir solo la red de
 la partida": sin FPS, para probar con quién o desde dónde jugás. El informe dice contra quién o qué servidor jugaste
 (país y proveedor aproximados), el ping, los cortes y si el problema es de tu línea o del otro lado. Usa Packet
@@ -57,27 +65,24 @@ Al apagarlo, al cerrar el programa o al volver a abrirlo si se cortó la luz, to
 FPS: busca menos tirones. En Opciones avanzadas → Modo juego también se revisan y corrigen los ajustes de Windows
 para juegos (Modo Juego, grabación en segundo plano apagada, optimizaciones en ventana), con "Deshacer mis cambios".
 
-Actualizaciones: descargá el archivo nuevo (diagnostico_bios.pyw) y listo: el programa lo encuentra en tu
-carpeta Descargas al abrirse o al abrir el panel, y aparece "Versión nueva X · tocá para instalar". Antes de instalar
-guarda la versión actual en C:\DiagnosticoPC\versiones (las últimas 10). En Opciones avanzadas → Actualizaciones
-están "Instalar desde archivo…" y "Volver a esta versión".
+Actualizaciones: cuando hay una versión nueva en GitHub, el programa avisa y se instala con un toque. Antes guarda la
+versión actual en C:\DiagnosticoPC\versiones (las últimas 10). En Opciones avanzadas → Actualizaciones se puede buscar a
+mano, instalar desde un archivo o volver a una versión anterior.
 
 Iniciar con Windows: Opciones avanzadas → Inicio y bandeja → "Iniciar con Windows". Hay que tener el programa abierto
 como administrador al marcarla. Crea la tarea programada 'DiagnosticoPC' (se ve en el Programador de tareas): 30 s
 después de iniciar sesión el programa arranca directo en la bandeja, ya como administrador y sin el aviso de Windows.
 Con esta opción activa, la X solo oculta la ventana; para cerrarlo del todo: Salir en el panel de la bandeja.
 Desmarcar la opción borra la tarea. Si movés el .pyw de carpeta, desmarcala y volvé a marcarla.
-PC Manager (botón "⚙ PC Manager" o clic derecho en el ícono de la bandeja), con 2 secciones:
+PC Manager (en Mi PC o en el panel de la bandeja), con 2 secciones:
   - Limpieza: temporales, descargas de Windows Update, caché de Optimización de distribución, informes de errores
     y la papelera (esta última desmarcada). Primero mide cuánto libera y pregunta antes de borrar. No toca la caché
     de sombreadores de los juegos, los volcados de pantallazos azules, Prefetch, el registro ni los navegadores.
     Algunas categorías necesitan abrir el programa como administrador.
   - Inicio de Windows: activar o desactivar programas que arrancan solos (igual que el Administrador de tareas).
     Cada cambio queda guardado en inicio_cambios.json y el botón "Deshacer mis cambios" los revierte.
-  "Optimizar todo" (o "Optimizar ahora" en la bandeja) hace la Limpieza con lo marcado, siempre preguntando antes.
 Tema claro u oscuro: Opciones avanzadas → Apariencia (se ve al volver a abrir).
-El botón "⚙ Opciones avanzadas" abre una ventana aparte, ordenada por secciones (juegos, sensores,
-RAM, informes). Lo que cambies ahí se guarda al cerrarla.
+"Opciones avanzadas" (abajo, al costado) abre una ventana aparte, ordenada por secciones. Lo que cambies ahí se guarda al cerrarla.
 
 DÓNDE ESTÁN LOS ARCHIVOS
 Todo vive en una sola carpeta: C:\DiagnosticoPC\
@@ -108,16 +113,16 @@ Con "construir_instalador.bat" armás un instalador común (Instalar_Diagnostico
   - Sin firma digital, Windows puede mostrar "Windows protegió tu PC": "Más información" → "Ejecutar de todas formas".
 
 ANTES DE USARLO
-  - Windows 10 u 11 con Python instalado (python.org).
-  - Dejá HWiNFO64 abierto en "Solo sensores", con "Compatibilidad con memoria compartida" activada
-    (Ajustes principales). Esa opción dura 12 horas: después reiniciá HWiNFO.
-    Si HWiNFO no está abierto, al medir el programa prueba LibreHardwareMonitor (más pesado: lo abre
-    solo mientras mide y lo cierra al terminar).
+  - Windows 10 (1809 o más nuevo) u 11, de 64 bits. Con el instalador no hace falta tener Python.
+  - Temperaturas, consumo y relojes: el programa los lee solo (LibreHardwareMonitor). La primera vez puede pedir el
+    controlador gratuito PawnIO: tocá "Instalar driver de sensores" y seguí los pasos.
+  - HWiNFO es opcional: si está abierto en "Solo sensores" con la "Compatibilidad con memoria compartida" activada, el
+    programa lo usa y muestra más lecturas (por ejemplo el VSOC). La versión gratis corta esos datos cada 12 horas.
   - Si aparece el aviso amarillo, presioná "Abrir como administrador" (hace falta para medir juegos).
 
-LOS 4 BOTONES
+LO PRINCIPAL
   ▶ Medir un juego
-      Presionalo, jugá unos 10 minutos y volvé al programa para presionar "Terminar y ver resultado".
+      Tocá Empezar, jugá unos 10 minutos y volvé al programa para tocar "Terminar y ver resultado".
       Se abre un informe con gráficos: FPS, caídas con hora y causa (CPU o GPU), tirones y qué hacer.
       Si ya mediste ese juego antes, compara solo con la vez anterior.
 
@@ -128,14 +133,11 @@ LOS 4 BOTONES
       cada unidad (avisa si queda menos de 10-15 %). Desgaste y temperatura necesitan el programa abierto como
       administrador; algunos discos externos USB no se los informan a Windows (el informe lo dice).
 
-  Test de memoria RAM
+  Test de memoria RAM (Mi PC → Memoria → Probar si anda bien)
       Unos 30 minutos. Cerrá todo lo demás antes. Al terminar muestra el resultado solo.
 
-  Ver resultados
-      Abre el último informe con gráficos.
-
 MIENTRAS TRABAJA
-  Debajo de los botones aparece una barra:
+  El programa muestra qué está haciendo:
   - Con porcentaje y tiempo restante cuando se puede medir de verdad (test de RAM, descarga de
     PresentMon, copia de archivos, lectura de la partida).
   - Moviéndose sin porcentaje cuando no se puede saber cuánto falta (chequeo, armado del informe).
@@ -185,8 +187,9 @@ CÓMO LEER EL INFORME
   - Red durante el juego: mientras medís, hace un ping por segundo a tu router y a internet (1.1.1.1).
     Si falla el router, el problema está en tu casa (wifi, cable, PC); si solo falla internet, es el
     proveedor. Muestra pérdida de paquetes, ping normal, picos, variación y los peores momentos con hora.
-    No mide el ping al servidor del juego (Windows no muestra a qué servidor se conecta). Si el router o
-    la red bloquean el ping, el informe lo dice.
+    La conexión con el servidor o el rival se mide aparte (ver "Conexión de la partida"): regularidad y cortes, y el
+    ping solo si el otro lado lo responde. Si el servidor baja el ritmo unos segundos al morir o cambiar de ronda, el
+    informe lo dice y no lo cuenta como corte.
   - Indicador en pantalla: mientras medís, si algo falla aparece arriba a la derecha un cartel chico que dice qué
     pasa ("Frena el procesador", "Tirón fuerte", "Temperatura alta") y se va a los 5 segundos. Si está todo bien no
     hay nada en pantalla: la ventana queda oculta. El mismo aviso no se repite antes de un minuto (20 s si es grave).
@@ -197,7 +200,7 @@ CÓMO LEER EL INFORME
     no se ve (en ventana sin bordes o "compuesto" sí).
     En Opciones avanzadas elegís el modo (Automático, Fijo o Apagado), la esquina y el tamaño. "Fijo" queda
     siempre visible; con una sola pantalla eso puede sumar latencia al juego y el programa te lo avisa.
-  - CoreCycler (Curve Optimizer por núcleo, opcional): en Opciones avanzadas → "Mostrar opciones de experto"
+  - CoreCycler (Curve Optimizer por núcleo, opcional): en Opciones avanzadas → Experto
     activás la lectura y elegís la carpeta de CoreCycler (si está en Descargas, Escritorio, Documentos, C:\ o D:\ la
     encuentra solo). Cada informe lee el registro más nuevo (últimos 14 días) y dice qué núcleo falló, con
     qué prueba y a qué hora, o si la PC se reinició mientras probaba un núcleo. Si cargás tus valores
@@ -212,15 +215,16 @@ CÓMO LEER EL INFORME
   La comparación con la vez anterior solo usa sesiones medidas con el cálculo actual (versión 1.6 o
   posterior) en las que se jugó al menos 1 minuto. Las más viejas quedan guardadas pero no se comparan.
 
-OPCIONES AVANZADAS (abajo, ocultas por defecto)
-  Objetivo de FPS ("Automático" usa la frecuencia del monitor donde está el juego; podés poner otro número),
-  RAM esperada ("Automático" usa la velocidad del kit si la reconoce por su número de parte: G.Skill,
-  Corsair, Kingston Fury; si no, elegila a mano), elegir un juego por su .exe, fuente de sensores,
-  velocidad de RAM esperada, duración del test de RAM, reanalizar la última captura, registrar solo
-  sensores, generar el informe a mano, volcar sensores y abrir la carpeta del programa.
+OPCIONES AVANZADAS (abajo, al costado)
+  Apariencia · Inicio y bandeja · Medir un juego (objetivo de FPS y elegir el juego a mano) · Modo juego ·
+  Indicador en pantalla · Sensores · Memoria RAM · Celular / tablet · Informes · Actualizaciones ·
+  Experto (overclock, CoreCycler) · Acerca de.
+  "Automático" en el objetivo de FPS usa la frecuencia del monitor donde está el juego; en la RAM, la velocidad del kit
+  si la reconoce por su número de parte.
 
 SI ALGO FALLA
-  - "Sin temperatura del CPU": abrí HWiNFO con la memoria compartida activada.
+  - "Sin temperatura del CPU": abrí el programa como administrador y tocá "Instalar driver de sensores". Otra opción es
+    abrir HWiNFO con la memoria compartida activada.
   - No mide FPS: abrí el programa como administrador.
   - Otro error: revisá C:\DiagnosticoPC\error_log.txt. Si esa carpeta no se puede escribir,
     el programa te dice en pantalla dónde quedó.
@@ -228,7 +232,7 @@ SI ALGO FALLA
 Íconos: Tabler Icons (https://tabler.io/icons), licencia MIT, (c) Paweł Kuna. El aviso de licencia completo está
 al principio de la lista de íconos dentro del programa.
 
-Reportar un problema: botón abajo a la derecha en la ventana. Contás qué pasó y ves todo lo que se manda
+Reportar problema: abajo a la izquierda en la ventana. Contás qué pasó y ves todo lo que se manda
 (versión, Windows, equipo y los últimos errores), sin tu nombre de usuario, el de la PC, IPs ni mails. Se manda
 con 'Mandar por mail' (a diagnosticopc.soporte@gmail.com), 'Abrir en GitHub' (cuenta gratis) o 'Copiar' para
 pegarlo en un mail. No se envía nada solo.
