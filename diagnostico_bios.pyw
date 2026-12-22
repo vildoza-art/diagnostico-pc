@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.82.1 El indicador ya no avisa por las pantallas de carga ni cuando no estás en el juego, y si mientras avisa un tirón llega
+         otro mucho peor, lo muestra. Informe: "Hardware Composed: Independent Flip" es un modo rápido y ya no se marca
+         como si sumara demora (antes aconsejaba apagar Discord o Steam sin motivo).
   1.82.0 Indicador en pantalla nuevo: dice con palabras qué está fallando ("Frena el procesador", "Tirón fuerte") y aparece
          solo cuando pasa algo, unos segundos; el resto del tiempo la ventana está oculta de verdad. No repite el mismo aviso
          antes de un minuto. En Opciones, "Ver ejemplo" lo muestra sin tener que jugar.
@@ -688,7 +691,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.82.0"
+VERSION = "1.82.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -6081,7 +6084,8 @@ NOT_GAMES = PM_EXCLUDE + ("python.exe", "pythonw.exe", "hwinfo64.exe", "discord.
                           "battle.net.exe", "eadesktop.exe", "ubisoftconnect.exe", "upc.exe", "galaxyclient.exe",
                           "riotclientux.exe", "playnite.desktopapp.exe", "playnite.fullscreenapp.exe",
                           "lively.exe", "wallpaper32.exe", "wallpaper64.exe", "medal.exe", "hwinfo32.exe",
-                          "librehardwaremonitor.exe", "msiafterburner.exe", "rtss.exe", "taskmgr.exe")
+                          "librehardwaremonitor.exe", "msiafterburner.exe", "rtss.exe", "taskmgr.exe", "csrss.exe",
+                          "eacefsubprocess.exe")
 
 
 def tools_dirs():
@@ -7895,7 +7899,24 @@ class HudState:
         self.spike_ms = 0.0
         self.fps = []            # FPS de los últimos 60 s: con eso se sabe cuánto da el juego cuando anda bien
         self.det = {}            # datos para el cartel (temperatura, memoria libre, etc.)
+        self.ref = []            # FPS de los últimos minutos sin contar las cargas
+        self.carga = None        # [desde, última vez] que se vio una pantalla de carga
         self.frena = []          # quién frenó en los últimos 3 s: "cpu", "gpu" o None
+
+    def cargando(self, fps, now):
+        """Pantalla de carga: el juego dibuja muchísimos más cuadros que en la partida (450-1300 FPS) porque no hay nada que
+        dibujar, y al terminar se frena un momento. No es una falla. Si sigue así más de 45 s, es que el juego da eso."""
+        if fps is not None:
+            normal = statistics.median(self.ref) if len(self.ref) >= 10 else None
+            if fps >= 300 and (normal is None or fps >= 2.5 * normal):
+                if self.carga is None or now - self.carga[1] > 3:
+                    self.carga = [now, now]
+                self.carga[1] = now
+                if now - self.carga[0] > 45:
+                    self.ref, self.carga = [fps] * 10, None
+            else:
+                self.ref = (self.ref + [fps])[-300:]
+        return self.carga is not None and now - self.carga[1] <= 3
 
     def quien_frena(self, cuadros):
         """Hay una caída (menos del 90 % de lo que venía dando) y quién la causa, con los tiempos de los propios cuadros:
@@ -7912,6 +7933,8 @@ class HudState:
         now = time.time() if now is None else now
         L = dict.fromkeys(HUD_ITEMS)
         s = sens or {}
+        if self.cargando(cuadros[0] if cuadros else None, now):
+            cuadros, spike_ms = None, 0.0
         cm, gl = s.get("cpu_max"), s.get("gpu_load")
         if cm is not None and gl is not None:
             self.cpu_run = self.cpu_run + 1 if (cm >= 90 and gl < 85) else 0
@@ -7965,8 +7988,9 @@ class HudPolicy:
         self.dicho = {}          # (qué, nivel) -> cuándo se avisó
         self.causa = None        # qué se está avisando
         self.ult = -1e9          # último aviso: los leves se separan al menos 30 s entre sí
+        self.ms = 0.0            # el tirón del último aviso
 
-    def visible(self, levels, now=None):
+    def visible(self, levels, now=None, ms=0.0):
         now = time.time() if now is None else now
         nuevas = []
         for k in HUD_ORDEN:
@@ -7974,6 +7998,8 @@ class HudPolicy:
             hace = now - self.dicho.get((k, lv), -1e9)
             if lv and (hace >= 60 and (lv == 2 or now - self.ult >= 30) or (lv == 2 and lv > (self.prev.get(k) or 0) and hace >= 20)):
                 nuevas.append((-lv, HUD_ORDEN.index(k), k))
+        if levels.get("Tirones") == 2 and self.dicho.get(("Tirones", 2)) and ms > 0 and ms >= 2 * self.ms:
+            nuevas.append((-3, 0, "Tirones"))         # otro mucho peor que el que se avisó: se dice igual
         self.prev = dict(levels)
         if nuevas:
             k = min(nuevas)[2]
@@ -7981,6 +8007,8 @@ class HudPolicy:
                 self.causa = (k, levels[k])
                 self.until = now + (6 if levels[k] == 2 else 5)
                 self.dicho[self.causa] = self.ult = now
+                if k == "Tirones":
+                    self.ms = ms
         return now < self.until
 
 
@@ -8233,7 +8261,7 @@ class LiveHud:
         except Exception:
             log_event("WARN", "No se pudo mostrar u ocultar el indicador", sys.exc_info())
 
-    def tick(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None, cuadros=None):
+    def tick(self, sens=None, sysrow=None, vram_total=None, netrow=None, spike_ms=0.0, now=None, cuadros=None, jugando=True):
         t = time.time() if now is None else now
         L = self.state.levels(sens, sysrow, vram_total, netrow, spike_ms, t, cuadros)
         self.n += 1
@@ -8243,7 +8271,7 @@ class LiveHud:
             cambio = self._dibujar(peor[2], peor[0], L)
         else:
             antes = self.policy.causa, self.policy.until
-            vis = self.policy.visible(L, t)
+            vis = jugando and self.policy.visible(L, t, self.state.spike_ms)
             cambio = False
             if vis and (self.policy.causa, self.policy.until) != antes:      # un aviso nuevo; después queda quieto
                 cambio = self._dibujar(self.policy.causa[0], self.policy.causa[1], L)
@@ -10404,7 +10432,7 @@ def fps_recommendations(fp, sysinfo=None):
         R.append("El juego usa VSync la mayor parte del tiempo: agrega latencia. Si tu monitor tiene %s, conviene VSync "
                  "del juego desactivado y un tope de FPS apenas debajo de la frecuencia del monitor." % vrr)
     pm = fp.get("present_mode")
-    if pm and "composed" in pm[0].lower() and pm[1] > 50:
+    if pm and pm[0].lower().startswith("composed") and pm[1] > 50:      # "Hardware Composed" es un modo directo: está bien
         cov = covering_apps(fp)
         hud = fp.get("hud_cover_pct", 0)
         if hud >= 50:
@@ -24469,9 +24497,10 @@ def build_ui():
             tl_, fg_ = S.get("hud_tail"), getattr(pm_, "fg_exe", None)
             # cambiaste de ventana: el juego baja los FPS a propósito, no es una caída
             atras_ = bool(tl_ and tl_.game and fg_ and fg_.lower() != tl_.game.lower())
+            jug_ = bool(tl_ and tl_.game) and not atras_          # en el escritorio o en otro programa no se avisa nada
             h.tick(sens, pm_.sys_rows[-1] if pm_.sys_rows else None, pm_.vram_total_mb,
                    net_.rows[-1] if (net_ and net_.rows) else None, 0.0 if atras_ else spike,
-                   cuadros=None if atras_ else getattr(tl_, "cuadros", None))
+                   cuadros=None if atras_ else getattr(tl_, "cuadros", None), jugando=jug_)
             if h.same_screen and not S.get("hud_warned"):
                 S["hud_warned"] = True
                 say("Aviso: el indicador fijo está en la misma pantalla que el juego. Windows puede pasar el juego a "
