@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.81.0 Las tres ventanas chicas con el estilo nuevo: Ver la PC en el celular (el QR al lado de la dirección y una sola llave),
+         Refrescar PC (una llave por paso y el resultado de cada uno) y Reportar un problema. Al bajar con la rueda, los botones
+         de la ventana van sobre una franja y ya no se mezclan con lo de atrás. El rojo queda para lo grave de verdad: un
+         disco con poco lugar o la RAM cargada van en naranja.
   1.80.0 PC Manager rehecho con el estilo de Opciones: Limpieza (cuánto libera cada cosa y una llave para elegirla) e Inicio
          de Windows (una llave por programa). Se fue "Estado de la PC", que repetía lo de Mi PC.
   1.79.0 Arriba a la derecha, en vez de los nombres del equipo (están en Mi PC), cosas que sirven y se tocan: si Windows está
@@ -675,7 +679,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.80.0"
+VERSION = "1.81.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -697,6 +701,9 @@ ADV_NAV = (("vista", "Apariencia", "brush", "Cómo se ve el programa."),
            ("upd", "Actualizaciones", "cloud-download", "Buscar versiones nuevas o volver a una anterior."),
            ("cc", "Experto (overclock)", "adjustments", "Curve Optimizer por núcleo, con los resultados de CoreCycler."),
            ("acerca", "Acerca de", "file-text", "Datos del programa."))
+GUIA_NAV = (("guia", "Ver la PC en el celular", "device-mobile", "Temperaturas, uso y FPS de tus juegos, en vivo, en cualquier "
+             "aparato con navegador conectado al wifi de tu casa. No hay que instalar nada."),)
+REPORTE_NAV = (("reporte", "Reportar un problema", "bug", "Contá qué pasó y mandalo. No se envía nada hasta que vos lo hagas."),)
 PCM_NAV = (("limpieza", "Limpieza", "brush", "Archivos que ya no sirven y ocupan lugar en el disco."),
            ("inicio", "Inicio de Windows", "rocket", "Qué programas se abren solos al prender la PC."))
 WINDOW_TITLE = APP_TITLE        # (la marca By: Vildoza-art queda en Acerca de, la cabecera del código y error_log.txt)
@@ -16525,8 +16532,8 @@ def chequeo_pruebas(info, ev, desc="", expected=None):
                 m = mal[0]
                 otro = max((x for x in vv if x[0] == "ok"), key=lambda x: x[2], default=None)
                 sis = (os.environ.get("SystemDrive") or "C:")[:2].upper()
-                pon("espacio", m[0], "%s %s, %.0f GB" % (m[1], "casi lleno" if m[0] == "bad" else "con poco lugar", m[2]),
-                    "El disco %s %s" % (m[1], "está casi lleno" if m[0] == "bad" else "tiene poco lugar"),
+                pon("espacio", m[0], "%s %s, %.0f GB" % (m[1], "casi lleno" if m[0] == "bad" or m[2] < 0.05 * m[3] else "con poco lugar", m[2]),
+                    "El disco %s %s" % (m[1], "está casi lleno" if m[0] == "bad" or m[2] < 0.05 * m[3] else "tiene poco lugar"),
                     "Quedan %.0f GB de %.0f. Con tan poco lugar los juegos pueden no actualizarse y el disco escribe más lento.%s" % (
                         m[2], m[3], (" Podés pasar algo al %s, que tiene %.0f GB libres." % (otro[1], otro[2])) if otro else ""),
                     (), ("limpiar", "Limpiar archivos basura") if m[1].upper() == sis else ("disco:" + m[1],
@@ -16977,7 +16984,7 @@ def disk_level(free_gb, total_gb):
     """Cómo está el espacio libre del disco: la misma regla en la ventana y en el panel. Cuenta el porcentaje y
     también los GB (en un disco grande, 13 % libre son más de 100 GB: está bien)."""
     fr = free_gb / total_gb if total_gb else 1.0
-    if fr < 0.05 or free_gb < 15:
+    if free_gb < 5:                              # rojo solo si está por quedarse sin lugar
         return "bad"
     if fr < 0.10 or free_gb < 30:
         return "warn"
@@ -17274,6 +17281,7 @@ def build_ui():
     root._barra = barra
     BAR_BW = px(46)
     root._barra_bw = BAR_BW
+    root._barra_est = BARRA
 
     def barra_max():
         try:
@@ -17958,6 +17966,8 @@ def build_ui():
         __getitem__ = cget
 
     def deck_hit(x, y):
+        if BARRA.get("tira_on") and x >= NAV_W() and y - deck.canvasy(0) < px(32):
+            return None, None                       # está debajo de la franja de arriba: no se toca
         for c_ in cards:
             x0, y0, x1, y1 = c_._box
             if x0 <= x < x1 and y0 <= y < y1:
@@ -17975,6 +17985,8 @@ def build_ui():
         return None, None
 
     def deck_hit2(x, y):
+        if BARRA.get("tira_on") and x >= NAV_W() and y - deck.canvasy(0) < px(32):
+            return None, None, None                       # está debajo de la franja de arriba: no se toca
         for (x0, y0, x1, y1), kind, data in (list(DECK.get("side_hits", ())) + list(DECK.get("foot_hits", ())) +
                                              list(DECK.get("hits", ()))):
             if x0 <= x < x1 and y0 <= y < y1:
@@ -18228,6 +18240,30 @@ def build_ui():
         DECK["bg_w"] = W
         glow_place()
 
+    def franja(quien, lienzo, x0, alto, titulo):
+        """Franja fija arriba de un lienzo que se movió con la rueda: el mismo fondo y luces de la ventana, el nombre de la
+        sección y una línea fina. Es un lienzo aparte, así también tapa botones y campos. Los clics pasan al de abajo."""
+        cv = quien.get("tira")
+        if cv is None:
+            cv = quien["tira"] = tk.Canvas(lienzo.master, highlightthickness=0, bd=0, bg=DARK["bg"] if DK else LIGHT_BG)
+            for ev_ in ("<Motion>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                cv.bind(ev_, lambda e, ev_=ev_: lienzo.event_generate(ev_, x=e.x + quien["tira_x"], y=e.y))
+            cv.bind("<Double-Button-1>", lambda e: lienzo.event_generate("<Double-Button-1>", x=e.x + quien["tira_x"], y=e.y))
+            cv.bind("<Leave>", lambda e: lienzo.event_generate("<Leave>"))
+            for ev_ in ("<MouseWheel>", "<Button-4>", "<Button-5>") if lienzo is deck else ():
+                cv.bind(ev_, deck_wheel)
+        quien["tira_x"] = x0
+        W_ = lienzo.winfo_width() - x0
+        cv.delete("all")
+        if DK:
+            for g_, anc, gx in zip(DECK["glow"][:2], ("nw", "ne"), (-x0 if lienzo is deck else 0, W_)):
+                cv.create_image(gx, 0, anchor=anc, image=deck.itemcget(g_, "image"))
+        cv.create_text(px(26) if lienzo is deck else px(28), alto // 2, anchor="w", text=titulo, font=F_ROWB, fill=CARD_FG)
+        cv.create_line(0, alto - 1, W_, alto - 1, fill=DK_FACE[2])
+        cv.place(in_=lienzo, x=x0, y=0, width=W_, height=alto)
+        tk.Misc.tkraise(cv)
+        return cv
+
     def wbar_draw():
         """Minimizar / maximizar / cerrar dibujados en el mismo lienzo (arriba a la derecha), como Steam: la ventana
         se ve como una sola cosa. Siguen pegados arriba aunque se baje con la rueda."""
@@ -18238,31 +18274,38 @@ def build_ui():
             W_, top_ = deck.winfo_width(), int(deck.canvasy(0))
         except Exception:
             return
+        cv = deck
+        BARRA["tira_on"] = top_ > 0
+        if top_ > 0:                                  # se bajó con la rueda: van sobre una franja que tapa lo de atrás
+            cv = franja(BARRA, deck, NAV_W(), px(32), nav_title(NAV["page"]))
+            W_, top_ = W_ - NAV_W(), 0
+        elif BARRA.get("tira") is not None:
+            BARRA["tira"].place_forget()
         H_, bw_ = px(32), BAR_BW
         fg_ = DARK["fg"] if DK else "#232833"
         lw = max(1, px(1))
         for i_, k_ in enumerate(("min", "max", "x")):
             x0 = W_ - bw_ * (3 - i_)
             if BARRA["hover"] == k_:
-                deck.create_rectangle(x0, top_, x0 + bw_, top_ + H_, width=0, tags=("wbar",),
+                cv.create_rectangle(x0, top_, x0 + bw_, top_ + H_, width=0, tags=("wbar",),
                                       fill="#c42b1c" if k_ == "x" else ("#2a3f5a" if DK else "#d6dce5"))
             cx, cy, r_ = x0 + bw_ // 2, top_ + H_ // 2, px(5)
             if k_ == "min":
-                deck.create_line(cx - r_, cy, cx + r_ + 1, cy, fill=fg_, width=lw, tags=("wbar",))
+                cv.create_line(cx - r_, cy, cx + r_ + 1, cy, fill=fg_, width=lw, tags=("wbar",))
             elif k_ == "max":
                 if barra_max():                  # restaurar: cuadrado de adelante y el borde del de atrás
                     o_ = px(2)
-                    deck.create_rectangle(cx - r_, cy - r_ + o_, cx + r_ - o_, cy + r_, outline=fg_, width=lw,
+                    cv.create_rectangle(cx - r_, cy - r_ + o_, cx + r_ - o_, cy + r_, outline=fg_, width=lw,
                                           tags=("wbar",))
-                    deck.create_line(cx - r_ + o_, cy - r_ + o_, cx - r_ + o_, cy - r_, cx + r_, cy - r_,
+                    cv.create_line(cx - r_ + o_, cy - r_ + o_, cx - r_ + o_, cy - r_, cx + r_, cy - r_,
                                      cx + r_, cy + r_ - o_, cx + r_ - o_, cy + r_ - o_, fill=fg_, width=lw,
                                      tags=("wbar",))
                 else:
-                    deck.create_rectangle(cx - r_, cy - r_, cx + r_, cy + r_, outline=fg_, width=lw, tags=("wbar",))
+                    cv.create_rectangle(cx - r_, cy - r_, cx + r_, cy + r_, outline=fg_, width=lw, tags=("wbar",))
             else:
-                deck.create_line(cx - r_, cy - r_, cx + r_ + 1, cy + r_ + 1, fill=fg_, width=lw, tags=("wbar",))
-                deck.create_line(cx - r_, cy + r_, cx + r_ + 1, cy - r_ - 1, fill=fg_, width=lw, tags=("wbar",))
-        deck.tag_raise("wbar")
+                cv.create_line(cx - r_, cy - r_, cx + r_ + 1, cy + r_ + 1, fill=fg_, width=lw, tags=("wbar",))
+                cv.create_line(cx - r_, cy + r_, cx + r_ + 1, cy - r_ - 1, fill=fg_, width=lw, tags=("wbar",))
+        cv.tag_raise("wbar")
 
     def wbar_zona(ex, ey):
         """Qué hay en ese punto del lienzo (coordenadas del lienzo): un botón, el borde de arriba, la zona para
@@ -18426,7 +18469,7 @@ def build_ui():
         ram = q_.get("ram")
         if ram and ram.get("total_mb"):
             pc_ = 100.0 * ram["used_mb"] / ram["total_mb"]
-            lv_ = "bad" if pc_ >= 90 else ("warn" if pc_ >= 80 else "ok")
+            lv_ = "bad" if pc_ >= 95 else ("warn" if pc_ >= 80 else "ok")
             d_["ram"] = ("%.0f %%" % pc_, "%.1f de %.1f GB" % (ram["used_mb"] / 1024.0, ram["total_mb"] / 1024.0),
                          pc_ / 100.0, LVL_COL_MAIN[lv_], {"ok": "Bien", "warn": "Alta", "bad": "Muy alta"}[lv_])
         c_ = q_.get("c")
@@ -19408,7 +19451,13 @@ def build_ui():
     def chq_ultimo():
         r = ST.get("chq_ult")
         ok_ = isinstance(r, dict) and isinstance(r.get("pr"), list) and len(r["pr"]) == len(CHQ_NOMBRES)
-        return r if ok_ and all(isinstance(x_, dict) and "niv" in x_ for x_ in r["pr"]) else None
+        if not ok_ or not all(isinstance(x_, dict) and "niv" in x_ for x_ in r["pr"]):
+            return None
+        for x_ in r["pr"]:                            # chequeos guardados antes de 1.81: poco lugar ya no es rojo
+            m_ = re.search(r", (\d+) GB$", str(x_.get("corto") or "")) if x_.get("id") == "espacio" else None
+            if m_ and x_["niv"] == "bad" and int(m_.group(1)) >= 5:
+                x_["niv"] = "warn"
+        return r
 
     def chq_revisando():
         return any(c_._base_text == BTN_CHECK and c_._prog() == "run" for c_ in cards)
@@ -21081,57 +21130,41 @@ def build_ui():
         L.append("Python: %s" % sys.version.split()[0])
         return L
 
-    def report_open():
-        w_ = PRB.get("win")
-        if w_ is not None:
-            try:
-                w_.deiconify()
-                w_.lift()
-                w_.focus_force()
-                return
-            except Exception:
-                PRB["win"] = None
-        PRB["log"] = error_log_tail()                  # se lee una sola vez, al abrir
-        info = report_info()
+    def report_armar():
         win = tk.Toplevel(root)
         win.withdraw()
         win.title("Reportar un problema — " + APP_TITLE)
-        win.configure(bg=PBG)
+        win.configure(bg=OP_BG)
         win.transient(root)
-        PRB["win"] = win
-        WRAP = px(640)
-        barra_ = barra_ventana(win, "Reportar un problema", "bug", lambda: close_(), minimizar=False)
-        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(6 if barra_ else 14))
-        fr.pack(fill="both", expand=True)
-        if barra_ is None:
-            tk.Label(fr, text="Reportar un problema", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
-                     image=I("bug", 22, gap=10), compound="left").pack(fill="x")
-        tk.Label(fr, text="Contá qué pasó. Abajo ves exactamente lo que se manda: no lleva tu nombre de usuario, el "
-                          "nombre de tu PC, direcciones IP ni mails. No se envía nada hasta que vos lo mandes.",
-                 bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w", wraplength=WRAP).pack(
-            fill="x", pady=(px(2), px(10)))
-        tk.Label(fr, text="¿QUÉ PASÓ? ¿QUÉ ESTABAS HACIENDO?", bg=PBG, fg="#9fb3c8" if DK else PFG,
-                 font=(base_font, 9, "bold"), anchor="w").pack(fill="x")
-        tcol = dict(bg=DARK["text_bg"], fg=DARK["text_fg"], insertbackground=DARK["fg"], selectbackground="#24476b",
-                    highlightthickness=1, highlightbackground=DARK["trough"], highlightcolor=DARK["border"],
-                    relief="flat") if DK else dict(relief="solid", bd=1)
-        ent = tk.Text(fr, height=4, wrap="word", font=(base_font, 10), **tcol)
-        ent.pack(fill="x", pady=(px(3), 0))
-        tk.Label(fr, text="LO QUE SE VA A ENVIAR", bg=PBG, fg="#9fb3c8" if DK else PFG, font=(base_font, 9, "bold"),
-                 anchor="w").pack(fill="x")
-        pf = tk.Frame(fr, bg=PBG)
-        pf.pack(fill="both", expand=True, pady=(px(3), px(8)))
-        prev = tk.Text(pf, height=13, width=72, wrap="word", font=("Consolas" if IS_WINDOWS else "TkFixedFont", 9),
-                       **tcol)
+        win.minsize(px(560), px(420))
+        k = op_ventana(win, "", REPORTE_NAV, lambda: close_(), 0)
+        PRB.update(win=win, k=k, st=tk.StringVar(value=""), nivel=None)
+        tcol = dict(bg=OP_CAMPO, fg=DARK["text_fg"], insertbackground=DARK["fg"], selectbackground="#24476b",
+                    highlightthickness=1, highlightbackground=DARK["border"], highlightcolor=DARK["neon"],
+                    relief="flat", padx=px(8), pady=px(6)) if DK else dict(relief="solid", bd=1, padx=px(8), pady=px(6))
+        k.op_grupo("reporte", "¿Qué pasó? ¿Qué estabas haciendo?")
+        caja_ = tk.Frame(k.adv_canvas, bg=OP_CARA)
+        ent = tk.Text(caja_, height=4, wrap="word", font=(base_font, 10), **tcol)
+        ent.pack(fill="x")
+        cnt = tk.Label(caja_, text="", bg=OP_CARA, fg=PMUT, font=(base_font, 8), anchor="e")
+        cnt.pack(fill="x", pady=(px(3), 0))
+        k.op_avance("reporte", caja_)
+        k.op_grupo("reporte", "Lo que se va a enviar")
+        pf = tk.Frame(k.adv_canvas, bg=OP_CARA)
+        prev = tk.Text(pf, height=11, width=40, wrap="word", font=("Consolas" if IS_WINDOWS else "TkFixedFont", 9), **tcol)
         psb = ttk.Scrollbar(pf, orient="vertical", command=prev.yview)
         prev.configure(yscrollcommand=psb.set)
-        prev.pack(side="left", fill="both", expand=True)
         psb.pack(side="right", fill="y")
-        st = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w", wraplength=WRAP)
-        st.pack(fill="x", pady=(0, px(8)))
+        prev.pack(side="left", fill="both", expand=True)
+        k.op_avance("reporte", pf)
+        k.op_nota("reporte", "Es exactamente esto: no lleva tu nombre de usuario, el nombre de tu PC, direcciones IP ni mails.")
+
+        def decir(texto, nivel):
+            PRB["nivel"] = nivel
+            PRB["st"].set(texto)
 
         def body():
-            return build_problem_report(ent.get("1.0", "end"), info, PRB["log"])
+            return build_problem_report(ent.get("1.0", "end"), PRB["info"], PRB["log"])
 
         def refresh(*_a):
             PRB["after"] = None
@@ -21157,11 +21190,11 @@ def build_ui():
                 root.clipboard_clear()
                 root.clipboard_append(body())
                 if msg:
-                    st.configure(text="Copiado. Pegalo (Ctrl+V) en un mail a %s." % REPORT_EMAIL, fg=LVL_COL["ok"])
+                    decir("Copiado. Pegalo (Ctrl+V) en un mail a %s." % REPORT_EMAIL, "ok")
                 return True
             except Exception:
                 log_event("WARN", "No se pudo copiar el reporte", sys.exc_info())
-                st.configure(text="No se pudo copiar.", fg=LVL_COL["warn"])
+                decir("No se pudo copiar.", "warn")
                 return False
 
         def github_():
@@ -21173,13 +21206,13 @@ def build_ui():
                 webbrowser.open(url)
             except Exception:
                 log_event("WARN", "No se pudo abrir el navegador para el reporte", sys.exc_info())
-                st.configure(text="No se pudo abrir el navegador. Usá 'Copiar' y mandalo a %s." % REPORT_EMAIL,
-                             fg=LVL_COL["warn"])
+                decir("No se pudo abrir el navegador. Usá 'Copiar' y mandalo a %s." % REPORT_EMAIL,
+                             "warn")
                 return
-            st.configure(text="Se abrió GitHub en tu navegador: revisá y tocá 'Create' para mandarlo (necesitás una "
+            decir("Se abrió GitHub en tu navegador: revisá y tocá 'Create' para mandarlo (necesitás una "
                               "cuenta de GitHub, es gratis). " +
                               ("Como era largo se recortó: el reporte completo quedó copiado, pegalo abajo con Ctrl+V."
-                               if cut else "El reporte también quedó copiado, por si hace falta."), fg=LVL_COL["ok"])
+                               if cut else "El reporte también quedó copiado, por si hace falta."), "ok")
 
         def mail_send(kind):
             copy_(msg=False)
@@ -21197,16 +21230,16 @@ def build_ui():
                     webbrowser.open(url)
             except Exception:
                 log_event("WARN", "No se pudo abrir el mail para el reporte", sys.exc_info())
-                st.configure(text="No se pudo abrir. El reporte quedó copiado: escribí a %s y pegalo con Ctrl+V."
-                             % REPORT_EMAIL, fg=LVL_COL["warn"])
+                decir("No se pudo abrir. El reporte quedó copiado: escribí a %s y pegalo con Ctrl+V."
+                             % REPORT_EMAIL, "warn")
                 return
             where = {"gmail": "Gmail", "outlook": "Outlook"}.get(kind)
-            st.configure(text=(("Se abrió %s en tu navegador con el mail ya escrito: revisá y tocá Enviar. Si te pide "
+            decir((("Se abrió %s en tu navegador con el mail ya escrito: revisá y tocá Enviar. Si te pide "
                                 "iniciar sesión, entrá con tu cuenta y volvé a tocar el botón. " % where) if where else
                                "Se abrió tu programa de mail con el reporte: tocá Enviar. Si Windows te preguntó con qué "
                                "abrirlo o no apareció el mail escrito, mejor usá la opción de Gmail u Outlook. ") +
                          ("Era largo: va recortado, pegá el completo con Ctrl+V (ya quedó copiado)." if cut else
-                          "El reporte también quedó copiado, por si hace falta."), fg=LVL_COL["ok"])
+                          "El reporte también quedó copiado, por si hace falta."), "ok")
 
         def mail_():
             m_ = tk.Menu(win, tearoff=0)
@@ -21224,13 +21257,8 @@ def build_ui():
                 m_.grab_release()
 
         def close_():
-            PRB["win"] = None
-            try:
-                win.destroy()
-            except Exception:
-                pass
-        cnt = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 8), anchor="e")
-        cnt.pack(fill="x", after=ent, pady=(0, px(8)))
+            win.withdraw()
+            k.op_limpiar()
 
         def ent_check(_e=None):
             """Tope de seguridad del texto largo: si se pasa (por ejemplo, al pegar), se corta con un aviso."""
@@ -21247,35 +21275,33 @@ def build_ui():
                 log_event("WARN", "No se pudo revisar el largo del texto", sys.exc_info())
         ent.bind("<KeyRelease>", lambda e_: (ent_check(), later(e_)))
         ent.bind("<<Paste>>", lambda e_: ent.after_idle(ent_check), add="+")
-        ent_check()
-        bts = tk.Frame(fr, bg=PBG)
-        bts.pack(fill="x")
-        ttk.Button(bts, text="Cerrar", command=close_).pack(side="right")
-        ttk.Button(bts, text="Copiar", command=copy_, image=I("file-text", 16, gap=6), compound="left").pack(
-            side="right", padx=(0, px(8)))
-        ttk.Button(bts, text="Abrir en GitHub", command=github_, image=I("bug", 16, gap=6), compound="left").pack(
-            side="right", padx=(0, px(8)))
-        mail_btn = ttk.Button(bts, text="Mandar por mail  ▾", command=mail_, image=I("mail", 16, gap=6),
-                              compound="left", style="Steam.TButton" if DK else "TButton")
-        mail_btn.pack(side="right", padx=(0, px(8)))
+        fila_ = k.op_caja(k.op_boton("Mandar por mail  ▾", mail_, "mail", "Steam.TButton"), k.op_boton("Abrir en GitHub", github_, "bug"),
+                          k.op_boton("Copiar", copy_, "file-text"))
+        k.op_fila("reporte", "Mandarlo", PRB["st"], fila_, nivel=lambda: PRB["nivel"])
+        mail_btn = k.OP["filas"]["reporte"][-1]["w"].winfo_children()[0]
         win.protocol("WM_DELETE_WINDOW", close_)
         win.bind("<Escape>", lambda e: close_())
-        refresh()
-        win.update_idletasks()
-        try:
-            x_ = root.winfo_rootx() + max(0, (root.winfo_width() - win.winfo_reqwidth()) // 2)
-            y_ = root.winfo_rooty() + px(40)
-            win.geometry("+%d+%d" % (max(0, x_), max(0, y_)))
-        except Exception:
-            pass
 
-        def show_():
-            win.deiconify()
-            ent.focus_set()
-        if DK and IS_WINDOWS:
-            show_dark(win, show_)
-        else:
-            show_()
+        def vaciar():
+            """Cada vez que se abre: en blanco y con los datos de ahora."""
+            PRB["log"], PRB["info"] = error_log_tail(), report_info()
+            ent.delete("1.0", "end")
+            decir("Con Gmail, Outlook o el programa de mail que uses. También como aviso en GitHub.", None)
+            ent_check()
+            refresh()
+        PRB["vaciar"], PRB["ent"] = vaciar, ent
+        root._rep = k                                     # para las pruebas automáticas
+
+    def report_open():
+        if PRB["win"] is None:
+            report_armar()
+        nueva = PRB["win"].state() == "withdrawn"
+        if nueva:
+            PRB["vaciar"]()
+        PRB["k"].op_abrir(px(760), lambda w_, h_: (root.winfo_rootx() + (root.winfo_width() - w_) // 2,
+                                                   root.winfo_rooty() + px(30)), scr(root))
+        if nueva:
+            PRB["ent"].focus_set()
     root._report_open = report_open
 
     def details_show(on=None):
@@ -21944,12 +21970,13 @@ def build_ui():
 
     def op_ventana(win, titulo, secciones, cerrar, ancho=230):
         """Una ventana con lista de secciones a la izquierda y, a la derecha, tarjetas con una fila por opción (Opciones
-        avanzadas y PC Manager). Todo dibujado en un lienzo, como la ventana principal; los campos y botones van encima.
+        avanzadas, PC Manager y las ventanas chicas, que van con ancho=0: sin lista). Todo dibujado en un lienzo, como la ventana principal; los campos y botones van encima.
         Solo existe la sección elegida, y al cerrar se sueltan las imágenes. Devuelve las funciones para armarla."""
         OP = {"sel": None, "filas": {}, "imgs": {}, "vivas": [], "job": None, "barra": False, "x_hov": False,
               "hits": [], "nav": [], "nav_hov": None, "tope": 0}
         adv_nav = tk.Canvas(win, bg=OP_NAV, width=px(ancho), highlightthickness=0, bd=0)
-        adv_nav.pack(side="left", fill="y")
+        if ancho:
+            adv_nav.pack(side="left", fill="y")
         adv_canvas = tk.Canvas(win, highlightthickness=0, bd=0, bg=OP_BG)
         adv_vsb = ttk.Scrollbar(win, orient="vertical", command=adv_canvas.yview)
 
@@ -21992,8 +22019,8 @@ def build_ui():
                     v_.trace_add("write", lambda *a: op_refrescar())
             return f
 
-        def op_avance(sec, barra, si):
-            """Barra de avance a todo el ancho de la tarjeta (solo mientras trabaja)."""
+        def op_avance(sec, barra, si=None):
+            """Algo a todo el ancho de la tarjeta: una barra de avance (solo mientras trabaja) o un cuadro de texto."""
             OP["filas"].setdefault(sec, []).append({"tipo": "avance", "w": barra, "si": si})
 
         def op_caja(*ctls):
@@ -22080,9 +22107,9 @@ def build_ui():
             cv = adv_canvas
             cv.delete("op")
             OP["hits"], OP["vivas"] = [], []
-            if sec is None or win.state() == "withdrawn":
+            if sec is None or (win.state() == "withdrawn" and not OP.get("medir")):
                 return
-            W, H = cv.winfo_width(), cv.winfo_height()
+            W, H = OP.get("medir") or cv.winfo_width(), cv.winfo_height()
             if W < px(120):
                 return
             _k, nombre, _ic, expl = next(x for x in secciones if x and x[0] == sec)
@@ -22103,6 +22130,7 @@ def build_ui():
                 y_ini, lineas = y, []
                 for i_, f in enumerate(filas):
                     if f["tipo"] == "avance":
+                        y += 0 if i_ else hueco
                         cv.create_window(x0 + pad, y, anchor="nw", window=f["w"], width=x1 - x0 - 2 * pad, tags=("op",))
                         y += f["w"].winfo_reqheight() + hueco
                         continue
@@ -22116,6 +22144,7 @@ def build_ui():
                     if est:
                         cw = F_DESCB.measure(est[0]) + px(24)
                     dt_ = f["dato"]() if f["dato"] else ""
+                    dt_, dn_ = dt_ if isinstance(dt_, tuple) else (dt_, None)
                     dw_ = F_TITLE.measure(dt_) + (px(14) if cw else 0) if dt_ else 0
                     cc_, cw = cw, cw + dw_
                     tw = x1 - x0 - 2 * pad - (cw + px(24) if cw else 0)
@@ -22157,7 +22186,8 @@ def build_ui():
                         cv.create_text(cx_ + (cw - px(4)) // 2, yc, text=est[0], font=F_DESCB, fill=cl_, tags=("op",))
                     if dt_:
                         cv.create_text(x1 - pad - (cc_ + px(14) if cc_ and not abajo else 0), (yt + yb) // 2 if abajo else yc,
-                                       anchor="e", text=dt_, font=F_TITLE, fill=CARD_FG, tags=("op",))
+                                       anchor="e", text=dt_, font=F_TITLE, tags=("op",),
+                                       fill=LVL_COL_MAIN.get(dn_, UI_MUT) if dn_ else CARD_FG)
                     OP["vivas"].append((f, a_, b_, op_txt(f["t"]), d_, col))
                     y = yb + hueco
                 w_c, h_c = x1 - x0, y - y_ini
@@ -22192,6 +22222,9 @@ def build_ui():
                     y = tarjeta(vis[i:j], y) + px(16)
                     i = j
             OP["firma"] = [id(f) for f in vis]
+            if OP.get("medir"):                               # solo se quería saber el alto
+                OP["alto"] = y
+                return
             need = y > H + 2
             cv.configure(scrollregion=(0, 0, W, max(y, H)))
             OP["alto"] = y
@@ -22232,6 +22265,11 @@ def build_ui():
                 return
             W, t_ = cv.winfo_width(), int(cv.canvasy(0))
             bw, bh, r_ = px(46), px(34), px(5)
+            OP["tira_on"] = t_ > 0
+            if t_ > 0:
+                cv, t_ = franja(OP, adv_canvas, 0, bh, next((x[1] for x in secciones if x and x[0] == OP["sel"]), "")), 0
+            elif OP.get("tira") is not None:
+                OP["tira"].place_forget()
             if OP["x_hov"]:
                 cv.create_rectangle(W - bw, t_, W, t_ + bh, width=0, fill="#c42b1c", tags=("opx",))
             cx, cy = W - bw // 2, t_ + bh // 2
@@ -22301,7 +22339,7 @@ def build_ui():
                 return
             adv_canvas.focus_set()                            # tocar afuera de un campo lo da por terminado
             y_ = adv_canvas.canvasy(e.y)
-            for (a_, b_, c_, d_), fn in OP["hits"]:
+            for (a_, b_, c_, d_), fn in OP["hits"] if not (OP.get("tira_on") and e.y < px(34)) else ():
                 if a_ <= e.x < c_ and b_ <= y_ < d_:
                     fn()
                     return
@@ -22336,6 +22374,9 @@ def build_ui():
         def op_limpiar():
             adv_canvas.delete("op", "luz", "opx")             # cerrada no guarda dibujos en memoria
             adv_nav.delete("all")
+            adv_canvas.yview_moveto(0)
+            if OP.get("tira") is not None:
+                OP["tira"].place_forget()
             OP["imgs"].clear()
             OP["vivas"], OP["hits"], OP["tope"] = [], [], 0
 
@@ -22350,11 +22391,56 @@ def build_ui():
                     op_barra_dib()
         win.bind("<Map>", op_al_mostrar, add="+")
 
+        def op_alto(wd):
+            """Cuánto ocupa la sección con ese ancho."""
+            win.update_idletasks()                            # que los cuadros de adentro ya sepan su tamaño
+            OP["medir"] = wd
+            try:
+                op_draw()
+            finally:
+                OP["medir"] = None
+            return OP["alto"] + px(8)
+
+        def op_abrir(wd, donde, area, al_ver=None):
+            """Ventana chica: se muestra del alto justo (si no entra en la pantalla, se baja con la rueda). donde(ancho,
+            alto) -> esquina; area: (izquierda, arriba, derecha, abajo) de la pantalla."""
+            l_, t_, r_, b_ = area
+            OP["sel"] = OP["sel"] or secciones[0][0]
+            if win.state() == "withdrawn":
+                wd = min(wd, r_ - l_ - px(20))
+                ht = min(op_alto(wd), b_ - t_ - px(50), px(840))
+                x_, y_ = donde(wd, ht)
+                win.geometry("%dx%d+%d+%d" % (wd, ht, max(l_, min(x_, r_ - wd)), max(t_, min(y_, b_ - ht - px(40)))))
+
+                def ver():
+                    win.deiconify()
+                    if al_ver:
+                        al_ver()
+                if DK and IS_WINDOWS:
+                    show_dark(win, ver)
+                else:
+                    ver()
+                win.update_idletasks()
+                op_draw()
+            win.lift()
+            win.focus_set()
+
+        def op_ajustar(area):
+            """Apareció o se fue algo: la ventana toma el alto justo, sin salirse de la pantalla."""
+            if win.state() == "withdrawn":
+                return
+            _l, t_, _r, b_ = area
+            ht = min(op_alto(adv_canvas.winfo_width()), b_ - t_ - px(50), px(840))
+            if abs(ht - win.winfo_height()) > 2:
+                win.geometry("%dx%d+%d+%d" % (win.winfo_width(), ht, win.winfo_x(), max(t_, min(win.winfo_y(), b_ - ht - px(10)))))
+                win.update_idletasks()
+            op_draw()
+
         OP_VENTANAS[win] = (adv_canvas, adv_vsb)
         return types.SimpleNamespace(**{k_: v_ for k_, v_ in locals().items() if k_.startswith(("op_", "OP", "adv_"))})
 
     def adv_wheel(e):
-        """Rueda del mouse en cualquier parte de Opciones o PC Manager (menos en listas y casillas numéricas)."""
+        """Rueda del mouse en cualquier parte de Opciones, PC Manager y las chicas (menos en listas y casillas numéricas)."""
         try:
             w_ = e.widget
             adv_canvas, adv_vsb = OP_VENTANAS.get(w_.winfo_toplevel()) or (None, None)
@@ -22873,83 +22959,9 @@ def build_ui():
     PCM = {"win": None, "k": None}
     LVL_COL = ({"ok": "#39ff88", "warn": "#ffb000", "bad": "#ff5c5c", "na": DARK["muted"]} if DK else
                {"ok": "#1f9d55", "warn": "#b36b00", "bad": "#c0392b", "na": "#666666"})
-    PBG = DARK["bg"] if DK else root.cget("bg")
-    PSURF = DARK["surf"] if DK else "#ffffff"
-    PFG = DARK["fg"] if DK else "#1d1d1b"
     PMUT = DARK["muted"] if DK else "#5f5e5a"
 
-    def barra_ventana(win, titulo, icono, al_cerrar, minimizar=True, antes=None):
-        """Barra de arriba propia para una ventana secundaria (como la principal): ícono y nombre a la izquierda,
-        minimizar y cerrar a la derecha; se arrastra desde acá. Si Windows no deja sacar su barra (o se eligió la de
-        Windows en Opciones), no se pone nada y queda la normal."""
-        if not ((IS_WINDOWS and not ST.get("barra_windows", False)) or os.environ.get("DIAGPC_BARRA_PRUEBA")):
-            return None
-        h = tk.Frame(win, bg=PBG)
-        if antes is not None:
-            h.pack(side="top", fill="x", before=antes)
-        else:
-            h.pack(side="top", fill="x")
-        izq = tk.Label(h, text=titulo, bg=PBG, fg=PFG, font=(base_font, 11, "bold"), anchor="w",
-                       image=I(icono, 18, gap=8), compound="left", padx=px(14), pady=px(8))
-        izq.pack(side="left", fill="x", expand=True)
-        BW_, H_ = px(46), px(36)
-        cv = tk.Canvas(h, bg=PBG, width=BW_ * (2 if minimizar else 1), height=H_, highlightthickness=0, bd=0)
-        cv.pack(side="right", anchor="n")
-        B = {"hover": None, "press": None}
-        ks = ("min", "x") if minimizar else ("x",)
-
-        def dib():
-            cv.delete("all")
-            lw = max(1, px(1))
-            for i_, k_ in enumerate(ks):
-                x0 = i_ * BW_
-                if B["hover"] == k_:
-                    cv.create_rectangle(x0, 0, x0 + BW_, H_, width=0,
-                                        fill="#c42b1c" if k_ == "x" else ("#2a3f5a" if DK else "#d6dce5"))
-                cx, cy, r_ = x0 + BW_ // 2, H_ // 2, px(5)
-                if k_ == "min":
-                    cv.create_line(cx - r_, cy, cx + r_ + 1, cy, fill=PFG, width=lw)
-                else:
-                    c_ = "#ffffff" if B["hover"] == "x" else PFG
-                    cv.create_line(cx - r_, cy - r_, cx + r_ + 1, cy + r_ + 1, fill=c_, width=lw)
-                    cv.create_line(cx - r_, cy + r_, cx + r_ + 1, cy - r_ - 1, fill=c_, width=lw)
-
-        def zona(x):
-            i_ = int(x // BW_)
-            return ks[i_] if 0 <= i_ < len(ks) else None
-
-        def mov(e):
-            z_ = zona(e.x) if 0 <= e.y < H_ else None
-            if z_ != B["hover"]:
-                B["hover"] = z_
-                dib()
-        cv.bind("<Motion>", mov)
-        cv.bind("<Leave>", lambda e: (B.update(hover=None), dib()))
-        cv.bind("<ButtonPress-1>", lambda e: B.update(press=zona(e.x)))
-
-        def suelta(e):
-            z_ = zona(e.x) if 0 <= e.y < H_ else None
-            if z_ and z_ == B.pop("press", None):
-                if z_ == "x":
-                    al_cerrar()
-                else:
-                    win.iconify()
-        cv.bind("<ButtonRelease-1>", suelta)
-        for w_ in (h, izq):
-            w_.bind("<ButtonPress-1>", lambda e: marco_mover(win))
-        dib()
-        h._estado = B
-
-        def al_mostrar(e):
-            if e.widget is not win or getattr(h, "_puesta", False):
-                return
-            h._puesta = True
-            if not marco_propio_instalar(win, principal=False) and not os.environ.get("DIAGPC_BARRA_PRUEBA"):
-                h.destroy()                          # quedó la barra de Windows: no se repite el título
-        win.bind("<Map>", al_mostrar, add="+")
-        return h
-
-    # ---- pestaña Limpieza
+    # ---- PC Manager: Limpieza
     CL = {"targets": clean_targets(), "scan": None, "vars": {}, "busy": False, "cancel": None, "auto": False}
     STP = {"entries": [], "msg": None, "nivel": None}
 
@@ -23214,10 +23226,10 @@ def build_ui():
         stp_load()
 
     # ---- Refrescar PC: ventana chica propia (se abre desde el panel de la bandeja, sin abrir el programa completo)
-    RF = {"win": None, "busy": False, "vars": {}, "rows": {}, "hung": [], "cancel": None, "w": {}, "step": ""}
+    RF = {"win": None, "k": None, "busy": False, "vars": {}, "est": {}, "hung": [], "cancel": None, "step": "", "nivel": None}
 
     # ---- "Ver la PC en el celular": guía visible (antes solo estaba en Opciones avanzadas → Panel para tablet)
-    PGUIA = {"win": None, "job": None, "dir": None, "qr": None}
+    PGUIA = {"win": None, "k": None, "job": None, "dir": None, "qr": None}
 
     def qr_photo(texto, mod):
         """Imagen del QR (negro sobre blanco, con su margen) para escanear con la cámara del celular."""
@@ -23232,234 +23244,142 @@ def build_ui():
                 fila.append(b"\x00\x00\x00\xff" if on_ else b"\xff\xff\xff\xff")
         return photo_rgba(n_, n_, b"".join(fila), zoom=mod)
 
-    def panel_guia():
-        if PGUIA["win"] is not None:
-            try:
-                PGUIA["win"].deiconify()
-                PGUIA["win"].lift()
-                PGUIA["win"].focus_force()
-                return
-            except Exception:
-                PGUIA["win"] = None
+    def guia_armar():
         win = tk.Toplevel(root)
         win.withdraw()
         win.title("Ver la PC en el celular — " + APP_TITLE)
-        win.configure(bg=PBG)
-        win.resizable(False, False)
+        win.configure(bg=OP_BG)
+        win.minsize(px(520), px(360))
+        k = PGUIA["k"] = op_ventana(win, "", GUIA_NAV, guia_cerrar, 0)
         PGUIA["win"] = win
-        WRAP = px(520)
-        barra_ = barra_ventana(win, "Ver la PC en el celular, la tablet o la TV", "device-mobile",
-                               lambda: guia_cerrar(), minimizar=False)
-        fr = tk.Frame(win, bg=PBG, padx=px(18), pady=px(6 if barra_ else 16))
-        fr.pack(fill="both", expand=True)
-        if barra_ is None:
-            tk.Label(fr, text="Ver la PC en el celular, la tablet o la TV", bg=PBG, fg=PFG,
-                     font=(base_font, 14, "bold"), anchor="w", image=I("device-mobile", 22, gap=10),
-                     compound="left").pack(fill="x")
-        tk.Label(fr, text="Una página con temperaturas, uso de CPU y GPU, VRAM y los FPS de tus juegos, en vivo. "
-                          "Anda en cualquier aparato con navegador conectado al mismo wifi o router de tu casa. "
-                          "No hay que instalar nada en el celular.", bg=PBG, fg=PMUT, font=(base_font, 9),
-                 justify="left", anchor="w", wraplength=WRAP).pack(fill="x", pady=(px(4), px(10)))
-        est = tk.Frame(fr, bg=PSURF, padx=px(12), pady=px(10))
-        est.pack(fill="x")
-        st_l = tk.Label(est, text="", bg=PSURF, fg=PFG, font=(base_font, 10, "bold"), anchor="w", justify="left",
-                        wraplength=WRAP - px(140))
-        st_l.pack(side="left", fill="x", expand=True)
-        b_on = ttk.Button(est, text="", command=lambda: guia_toggle(), style="Steam.TButton" if DK else "TButton")
-        b_on.pack(side="right")
-        mid = tk.Frame(fr, bg=PBG)
-        mid.pack(fill="x", pady=(px(12), 0))
-        qr_l = tk.Label(mid, bg=PBG, bd=0)
-        qr_l.pack(side="left", padx=(0, px(16)))
-        der = tk.Frame(mid, bg=PBG)
-        der.pack(side="left", fill="both", expand=True)
-        tk.Label(der, text="Escaneá el código con la cámara del celular, o escribí esto en el navegador:", bg=PBG,
-                 fg=PMUT, font=(base_font, 9), anchor="w", justify="left", wraplength=px(300)).pack(fill="x")
-        dir_l = tk.Label(der, text="", bg=PBG, fg=DARK["neon"] if DK else UI_ACCENT, font=(base_font, 15, "bold"),
-                         anchor="w", cursor="hand2")
-        dir_l.pack(fill="x", pady=(px(6), px(8)))
-        bts = tk.Frame(der, bg=PBG)
-        bts.pack(fill="x")
-        ttk.Button(bts, text="Copiar dirección", command=lambda: panel_copy()).pack(side="left", padx=(0, px(8)))
-        ttk.Button(bts, text="Probar en esta PC", command=lambda: panel_try()).pack(side="left")
-        pasos = ("1.  Conectá el celular, la tablet o la TV al mismo wifi (o router) que la PC.",
-                 "2.  Escaneá el código con la cámara, o abrí el navegador (Chrome, Safari, el de la TV) y escribí "
-                 "la dirección de arriba.",
-                 "3.  Tocá “Pantalla completa” (arriba a la derecha de la página) para sacar la barra del navegador.",
-                 "4.  En la TV: abrí su navegador y escribí la dirección. Si la TV no trae navegador, instalá uno "
-                 "desde su tienda de apps.",
-                 "Mientras nadie mira, el programa no gasta nada. Solo responde a aparatos de tu casa.")
-        pz = tk.Frame(fr, bg=PBG)
-        pz.pack(fill="x", pady=(px(14), 0))
-        for i_, t_ in enumerate(pasos):
-            tk.Label(pz, text=t_, bg=PBG, fg=PFG if i_ < 4 else PMUT, font=(base_font, 9 if i_ == 4 else 10),
-                     anchor="w", justify="left", wraplength=WRAP).pack(fill="x", pady=(px(3) if i_ < 4 else px(8), 0))
-        nota = tk.Label(fr, text="", bg=PBG, fg=PMUT, font=(base_font, 9), anchor="nw", justify="left",
-                        wraplength=WRAP, height=2)     # 2 renglones fijos: que la ventana no cambie de alto sola
-        nota.pack(fill="x", pady=(px(10), 0))
-        pie = tk.Frame(fr, bg=PBG)
-        pie.pack(fill="x", pady=(px(12), 0))
-        ttk.Button(pie, text="Cerrar", command=lambda: guia_cerrar()).pack(side="right")
-        ttk.Button(pie, text="Más opciones (puerto)", command=lambda: (guia_cerrar(), adv_show("panel"),
-                                                                      adv_toggle.invoke())
-                   ).pack(side="right", padx=(0, px(8)))
-        dir_l.bind("<Button-1>", lambda e: panel_copy())
-
-        def guia_toggle():
-            panel_var.set(not PANEL["srv"].activo)
-            on_panel_toggle()
-            guia_tick(reprogramar=False)
-
-        def guia_tick(reprogramar=True):
-            if PGUIA["win"] is None:
-                return
-            try:
-                panel_refresh()
-                on_ = PANEL["srv"].activo
-                dirs_ = PANEL["srv"].direcciones() if on_ else []
-                d_ = dirs_[0] if dirs_ else None
-                def pon(w_, **kw):                   # solo si cambió (cada cambio reacomoda la ventana)
-                    if any(str(w_.cget(k_)) != str(v_) for k_, v_ in kw.items()):
-                        w_.configure(**kw)
-                if on_:
-                    pon(st_l, text="Encendido: listo para ver desde otro aparato.", fg=LVL_COL["ok"])
-                    pon(b_on, text="Apagar")
-                else:
-                    pon(st_l, text="Apagado. Tocá Activar para empezar.", fg=PFG)
-                    pon(b_on, text="Activar")
-                if d_ != PGUIA["dir"]:
-                    PGUIA["dir"] = d_
-                    PGUIA["qr"] = qr_photo(d_, max(3, px(5))) if d_ else None
-                    if PGUIA["qr"]:
-                        qr_l.configure(image=PGUIA["qr"])
-                        qr_l.pack(side="left", padx=(0, px(16)), before=der)
-                    else:                                    # apagado: sin el lugar del QR
-                        qr_l.configure(image="")
-                        qr_l.pack_forget()
-                    dir_l.configure(text=d_ or ("—" if on_ else "(activalo primero)"))
-                pon(nota, text=panel_st_var.get() if on_ else "")
-            except Exception:
-                log_event("WARN", "Guía del panel: no se pudo actualizar", sys.exc_info())
-            if reprogramar and PGUIA["win"] is not None:
-                PGUIA["job"] = win.after(2000, guia_tick)     # solo mientras esta ventana está abierta
-
-        def guia_cerrar():
-            w_ = PGUIA["win"]
-            PGUIA.update(win=None, dir=None, qr=None)
-            if PGUIA["job"]:
-                try:
-                    w_.after_cancel(PGUIA["job"])
-                except Exception:
-                    pass
-                PGUIA["job"] = None
-            if w_ is not None:
-                w_.destroy()
+        on_ = lambda: PANEL["srv"].activo
+        k.op_llave("guia", "Ver la PC en otro aparato", panel_st_var, panel_var, lambda: (on_panel_toggle(), guia_tick(False)))
+        PGUIA["qr_l"] = tk.Label(k.adv_canvas, bg=OP_CARA, bd=0)
+        k.op_fila("guia", panel_addr_var, "Escaneá el código con la cámara del celular, o escribí esta dirección en el navegador.",
+                  lambda p_: PGUIA["qr_l"], si=on_)
+        k.op_fila("guia", "Probarla", "Copiala para mandártela, o abrila acá para ver cómo queda.", k.op_caja(
+            k.op_boton("Copiar", lambda: panel_copy()), k.op_boton("Abrir en esta PC", lambda: panel_try())), si=on_)
+        k.op_grupo("guia", "Cómo conectarlo")
+        k.op_fila("guia", "1. El mismo wifi", "El celular, la tablet o la TV tienen que estar en el mismo wifi o router que la PC.")
+        k.op_fila("guia", "2. Abrir la dirección", "Con el código, o escribiéndola en Chrome, Safari o el navegador de la TV. Si la TV "
+                  "no trae navegador, instalá uno desde su tienda de apps.")
+        k.op_fila("guia", "3. Pantalla completa", "Está arriba a la derecha de la página: saca la barra del navegador.")
+        k.op_fila("guia", "¿No conecta?", "Podés cambiar el puerto, y ahí se explica qué revisar.", k.op_boton(
+            "Más opciones", lambda: (guia_cerrar(), adv_show("panel"), open_adv())))
+        k.op_nota("guia", "Mientras nadie mira, el programa no gasta nada. Solo responde a aparatos de tu casa.")
         win.protocol("WM_DELETE_WINDOW", guia_cerrar)
         win.bind("<Escape>", lambda e: guia_cerrar())
+        root._guia = k                                    # para las pruebas automáticas
         root._guia_cerrar = guia_cerrar
-        PGUIA["dir"] = 0                          # (distinto de None: la primera vez se pone el texto y el lugar del QR)
-        guia_tick()
-        win.update_idletasks()
-        W_, H_ = win.winfo_reqwidth(), win.winfo_reqheight()
-        try:
-            x_ = root.winfo_rootx() + max(0, (root.winfo_width() - W_) // 2)
-            y_ = root.winfo_rooty() + max(0, (root.winfo_height() - H_) // 3)
-            win.geometry("+%d+%d" % (x_, y_))
-        except Exception:
-            pass
-        if DK and IS_WINDOWS:
-            show_dark(win, win.deiconify)
-        else:
-            win.deiconify()
-        win.lift()
-    root._panel_guia = panel_guia
 
-    def rf_open():
-        if RF["win"] is not None:
-            try:
-                RF["win"].deiconify()
-                RF["win"].lift()
-                RF["win"].focus_force()
+    def guia_tick(reprogramar=True):
+        """Estado, dirección y QR al día: solo mientras la ventana está abierta."""
+        try:
+            if PGUIA["win"].state() == "withdrawn":
                 return
-            except Exception:
-                RF["win"] = None
+            guia_datos()
+        except Exception:
+            log_event("WARN", "Guía del panel: no se pudo actualizar", sys.exc_info())
+        if reprogramar:
+            PGUIA["job"] = PGUIA["win"].after(2000, guia_tick)
+
+    def guia_datos():
+        panel_refresh()
+        dirs_ = PANEL["srv"].direcciones() if PANEL["srv"].activo else []
+        d_ = dirs_[0] if dirs_ else None
+        if d_ != PGUIA["dir"]:
+            PGUIA["dir"] = d_
+            PGUIA["qr"] = qr_photo(d_, max(3, px(5))) if d_ else None
+            PGUIA["qr_l"].configure(image=PGUIA["qr"] or "")
+            PGUIA["k"].op_ajustar(scr(root))
+
+    def guia_cerrar():
+        if PGUIA["job"]:
+            PGUIA["win"].after_cancel(PGUIA["job"])
+        PGUIA["win"].withdraw()
+        PGUIA["qr_l"].configure(image="")
+        PGUIA.update(job=None, dir=None, qr=None)
+        PGUIA["k"].op_limpiar()
+
+    def panel_guia():
+        if PGUIA["win"] is None:
+            guia_armar()
+        nueva = PGUIA["win"].state() == "withdrawn"
+        if nueva:
+            guia_datos()
+        PGUIA["k"].op_abrir(px(680), lambda w_, h_: (root.winfo_rootx() + (root.winfo_width() - w_) // 2,
+                                                     root.winfo_rooty() + max(0, (root.winfo_height() - h_) // 3)), scr(root))
+        if nueva:
+            guia_tick()
+    root._panel_guia = panel_guia
+    root._rf_open = lambda: rf_open()
+
+    def rf_armar():
         win = tk.Toplevel(root)
         win.withdraw()
         win.title("Refrescar PC — " + APP_TITLE)
-        win.configure(bg=PBG)
-        win.resizable(False, False)
+        win.configure(bg=OP_BG)
+        win.minsize(px(520), px(360))
         try:
             win.attributes("-topmost", True)
         except Exception:
             pass
+        k = RF["k"] = op_ventana(win, "", (("rf", "Refrescar PC", "refresh", REFRESH_NOTE),), rf_close, 0)
         RF["win"] = win
-        barra_ = barra_ventana(win, "Refrescar PC", "refresh", rf_close, minimizar=False)
-        fr = tk.Frame(win, bg=PBG, padx=px(16), pady=px(6 if barra_ else 14))
-        fr.pack(fill="both", expand=True)
-        WRAP = px(470)
-        if barra_ is None:
-            tk.Label(fr, text="Refrescar PC", bg=PBG, fg=PFG, font=(base_font, 14, "bold"), anchor="w",
-                     image=I("refresh", 22, gap=10), compound="left").pack(fill="x")
-        tk.Label(fr, text=REFRESH_NOTE, bg=PBG, fg=PMUT, font=(base_font, 9), justify="left", anchor="w",
-                 wraplength=WRAP).pack(fill="x", pady=(px(2), px(8)))
+        RF["tit"], RF["msg"] = tk.StringVar(value=""), tk.StringVar(value="")
+        nv_ = lambda: RF["nivel"]
+        k.op_fila("rf", RF["tit"], RF["msg"], k.op_boton("Refrescar", rf_start, "refresh", "Verde.TButton"),
+                  si=lambda: not RF["busy"], nivel=nv_)
+        k.op_fila("rf", RF["tit"], RF["msg"], si=lambda: RF["busy"], nivel=nv_)
+        RF["pb"] = ttk.Progressbar(k.adv_canvas, mode="determinate", maximum=1000,
+                                   style="Op.Horizontal.TProgressbar" if DK else "Horizontal.TProgressbar")
+        k.op_avance("rf", RF["pb"], lambda: RF["busy"])
+        k.op_grupo("rf", "Recomendado")
         adm_ = is_admin()
-        for k, name, desc, dflt, need_adm in REFRESH_STEPS:
-            row = tk.Frame(fr, bg=PBG)
-            row.pack(fill="x", pady=(px(4), 0))
-            v = tk.BooleanVar(value=dflt and (adm_ or not need_adm))
-            RF["vars"][k] = v
-            cb = tk.Checkbutton(row, text=name, variable=v, bg=PBG, fg=PFG, selectcolor=PSURF, activebackground=PBG,
-                                activeforeground=PFG, font=(base_font, 10, "bold"), anchor="w", bd=0, highlightthickness=0)
-            cb.pack(side="left")
-            stl = tk.Label(row, text="", bg=PBG, fg=PMUT, font=(base_font, 9), anchor="e")
-            stl.pack(side="right")
-            dl = tk.Label(fr, text=desc + ("  (necesita administrador)" if need_adm and not adm_ else ""), bg=PBG,
-                          fg=PMUT, font=(base_font, 9), justify="left", anchor="w", wraplength=WRAP - px(24))
-            dl.pack(fill="x", padx=(px(24), 0))
+
+        def desc(key, base):
+            if key == "hung" and RF["hung"]:
+                return "Se van a cerrar: %s. Lo que no hayas guardado en esos programas se pierde." % ", ".join(
+                    sorted({(p.get("T") or p.get("N") or "?")[:40] for p in RF["hung"]}))
+            det = (RF["est"].get(key) or ("", None, ""))[2]
+            return base + ((" (%s)" % det) if det else "")
+        for key, name, base, dflt, need_adm in REFRESH_STEPS:
+            if key == "audio":                            # desde acá, lo que corta algo por unos segundos
+                k.op_grupo("rf", "Solo si algo anda mal")
+            v = RF["vars"][key] = tk.BooleanVar(value=dflt and (adm_ or not need_adm))
             if need_adm and not adm_:
-                cb.configure(state="disabled")
-            RF["rows"][k] = (cb, stl, dl)
-        RF["rows"]["hung"][1].configure(text="buscando…")
-        foot = tk.Frame(fr, bg=PBG)
-        foot.pack(fill="x", pady=(px(14), 0))
-        st = tk.Label(foot, text="", bg=PBG, fg=PMUT, font=(base_font, 9), anchor="w", justify="left", wraplength=WRAP)
-        st.pack(fill="x")
-        pb = ttk.Progressbar(foot, mode="determinate", maximum=1000)
-        pb.pack(fill="x", pady=(px(4), px(8)))
-        bts = tk.Frame(foot, bg=PBG)
-        bts.pack(fill="x")
-        b_close = ttk.Button(bts, text="Cerrar", command=rf_close)
-        b_close.pack(side="right")
-        b_go = ttk.Button(bts, text="Refrescar", command=rf_start, image=I("refresh", 16, gap=6), compound="left",
-                          style="Verde.TButton" if DK else "TButton")
-        b_go.pack(side="right", padx=(0, px(8)))
-        RF["w"] = {"st": st, "pb": pb, "go": b_go, "close": b_close}
+                k.op_fila("rf", name, base, estado=lambda: ("Pide administrador", "na"))
+            else:
+                k.op_llave("rf", name, lambda key=key, base=base: desc(key, base), v,
+                           dato=lambda key=key: (RF["est"].get(key) or ("",))[:2] if RF["est"].get(key) else "")
         win.protocol("WM_DELETE_WINDOW", rf_close)
         win.bind("<Escape>", lambda e: rf_close())
-        win.update_idletasks()
-        W_, H_ = win.winfo_reqwidth(), win.winfo_reqheight()
-        l_, t_, r_, b_ = work_area(win)
-        win.geometry("+%d+%d" % (max(l_, r_ - W_ - px(360)), max(t_, b_ - H_ - px(40))))   # al lado del panel
-        def show_():
-            win.deiconify()
-            win_no_taskbar(win, root)            # tampoco la ventanita de Refrescar PC (todavía invisible)
-        if DK and IS_WINDOWS:
-            show_dark(win, show_)
-        else:
-            show_()
-        win.lift()
-        rf_scan_hung()
+        root._rf = k                                      # para las pruebas automáticas
+
+    def rf_decir(tit, msg, nivel=None):
+        RF["nivel"] = nivel
+        RF["tit"].set(tit)
+        RF["msg"].set(msg)
+        RF["k"].op_draw()
+
+    def rf_open():
+        if RF["win"] is None:
+            rf_armar()
+        if RF["win"].state() == "withdrawn" and not RF["busy"]:       # cada vez que se abre arranca de cero
+            adm_ = is_admin()
+            RF["est"], RF["hung"] = {"hung": ("buscando…", "na", "")}, []
+            for key, _n, _d, dflt, need_adm in REFRESH_STEPS:
+                RF["vars"][key].set(dflt and (adm_ or not need_adm))
+            rf_decir("Listo para empezar", "Elegí abajo qué hacer; lo recomendado ya está prendido.")
+            rf_scan_hung()
+        area = work_area(RF["win"])
+        RF["k"].op_abrir(px(760), lambda w_, h_: (area[2] - w_ - px(360), area[3] - h_ - px(40)), area,   # al lado del panel
+                         lambda: win_no_taskbar(RF["win"], root))      # sin botón en la barra de tareas
 
     def rf_close():
-        if RF["busy"]:
-            RF["w"]["st"].configure(text="Esperá a que termine (o seguí usando la PC: te aviso al terminar).",
-                                    fg=LVL_COL["warn"])
-            RF["win"].withdraw()           # sigue trabajando; el aviso llega por la bandeja
-            return
-        w_ = RF["win"]
-        RF["win"] = None
-        if w_ is not None:
-            w_.destroy()
+        """Si está trabajando sigue igual, y el aviso llega por la bandeja."""
+        RF["win"].withdraw()
+        RF["k"].op_limpiar()
 
     def rf_scan_hung():
         def work():
@@ -23475,29 +23395,22 @@ def build_ui():
     def rf_hung_done(lst):
         RF["scan"] = False
         RF["hung"] = lst
-        if RF["win"] is None:
-            return
-        cb, stl, dl = RF["rows"]["hung"]
-        if lst:
-            names = ", ".join(sorted({(p.get("T") or p.get("N") or "?")[:40] for p in lst}))
-            stl.configure(text="%d colgado(s)" % len(lst), fg=LVL_COL["warn"])
-            dl.configure(text="Se van a cerrar: %s. Lo que no hayas guardado en esos programas se pierde." % names)
-        else:
-            stl.configure(text="ninguno ahora", fg=PMUT)
+        if RF["win"] is not None:
+            RF["est"]["hung"] = ("%d colgado%s" % (len(lst), "" if len(lst) == 1 else "s"), "warn", "") if lst else (
+                "ninguno ahora", "na", "")
+            RF["k"].op_draw()
 
     def rf_start():
         if RF["busy"]:
             return
         keys = [k for k, v in RF["vars"].items() if v.get()]
         if not keys:
-            RF["w"]["st"].configure(text="Marcá al menos una opción.", fg=LVL_COL["warn"])
+            rf_decir("Listo para empezar", "Prendé al menos una opción.", "warn")
             return
         RF["busy"] = True
-        RF["w"]["go"].configure(state="disabled")
-        anim_pbar(RF["w"]["pb"], 0, 0)
-        for k in RF["rows"]:
-            if k in keys:
-                RF["rows"][k][1].configure(text="en espera", fg=PMUT)
+        anim_pbar(RF["pb"], 0, 0)
+        RF["est"] = {k: ("en espera", "na", "") for k in keys}
+        rf_decir("Refrescando la PC…", "Podés cerrar esta ventana: te aviso al terminar.")
         ev = threading.Event()
         RF["cancel"] = ev
         pids = [p["I"] for p in RF["hung"]]
@@ -23542,24 +23455,17 @@ def build_ui():
         hero_sub_update()
 
     RF_MARK = {"ok": ("listo", "ok"), "skip": ("omitido", "na"), "error": ("falló", "bad")}
-    RF_ICO = {"ok": "circle-check", "skip": "circle-minus", "error": "circle-x"}
 
     def rf_step(i, n, k, st, det):
         name = next((s[1] for s in REFRESH_STEPS if s[0] == k), k)
         RF["step"] = "Refrescando la PC: %s (%d de %d)" % (name, min(i + 1, n), n) if st == "run" else RF["step"]
         hero_sub_update()
-        if RF["win"] is None or k not in RF["rows"]:
+        if RF["win"] is None or RF.get("quick"):
             return
-        anim_pbar(RF["w"]["pb"], int(1000 * i / max(n, 1)))
-        stl = RF["rows"][k][1]
-        if st == "run":
-            stl.configure(text="haciendo…", fg=PFG)
-            RF["w"]["st"].configure(text=name + "…", fg=PMUT)
-        else:
-            t_, lvl = RF_MARK.get(st, ("", "na"))
-            col_ = LVL_COL[lvl] if lvl != "na" else PMUT
-            stl.configure(text=t_ + ((" · " + det) if det else ""), fg=col_, image=I(RF_ICO.get(st, "circle-minus"), 13,
-                                                                                    col_, gap=4), compound="left")
+        anim_pbar(RF["pb"], int(1000 * i / max(n, 1)))
+        t_, lvl = ("haciendo…", "na") if st == "run" else RF_MARK.get(st, ("", "na"))
+        RF["est"][k] = (t_, lvl, "" if st == "run" else (det or ""))
+        RF["k"].op_draw()
 
     def rf_done(r):
         RF["busy"] = False
@@ -23578,12 +23484,9 @@ def build_ui():
         hero_sub_update(done=True)
         if not (quick_ and FLY.get("win") is not None):
             tray_notify(msg)
-        if RF["win"] is not None:
-            anim_pbar(RF["w"]["pb"], 1000)
-            RF["w"]["st"].configure(text=msg + " Si algo sigue fallando, ahí sí conviene reiniciar.",
-                                    fg=LVL_COL["ok"] if r else LVL_COL["bad"])
-            RF["w"]["go"].configure(state="normal")
-            RF["w"]["close"].configure(text="Listo")
+        if RF["win"] is not None and not quick_:
+            rf_decir("Listo" if r else "No se pudo terminar", msg + " Si algo sigue fallando, ahí sí conviene reiniciar.",
+                     "bad" if not r else "warn" if err_n else "ok")
 
     def hero_sub_update(done=False):
         """Subtítulo del botón Refrescar PC del panel: qué hace, cómo va o cómo terminó."""
@@ -25517,7 +25420,7 @@ def build_ui():
             pct = 100.0 * ram["used_mb"] / ram["total_mb"]
             rt_ = fly_tile(cv, "RAM en uso", "%.0f %%" % pct, "%.1f de %.1f GB" % (ram["used_mb"] / 1024,
                                                                                   ram["total_mb"] / 1024),
-                           pct / 100, "bad" if pct >= 90 else ("warn" if pct >= 80 else "ok"), "stack-2")
+                           pct / 100, "bad" if pct >= 95 else ("warn" if pct >= 80 else "ok"), "stack-2")
             rt_._parts["total"] = ram["total_mb"]
             fly_ram_tile(rt_)
         else:
@@ -26621,7 +26524,7 @@ def build_ui():
         r_ = QF.get("ram_res")
         pct = r_[2] if r_ and r_[2] is not None else 100.0 * d_["used_mb"] / d_["total_mb"]
         t_.update(value="%.0f %%" % pct, frac=pct / 100.0, tip="%.1f de %.1f GB en uso.\nTocá para liberar." % (
-            d_["used_mb"] / 1024, d_["total_mb"] / 1024), col=qf_lvl("bad" if pct >= 90 else "warn") if pct >= 80 else "#66c0f4")
+            d_["used_mb"] / 1024, d_["total_mb"] / 1024), col=qf_lvl("bad" if pct >= 95 else "warn") if pct >= 80 else "#66c0f4")
         if t_["busy"]:
             t_["ac"] = "Liberando…"
         return t_

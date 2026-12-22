@@ -19,30 +19,22 @@ def a():
             continue
         assert "celular" in {h[2][0] for h in root._deck_dict["hits"] if h[1] == "pcb"}, p_      # 1.75.0
     card(d.BTN_PANEL).invoke(); root.after(600, b)
+def ventana(): return [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and "celular" in w.title()][0]
 def b():
   try:
-    win = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and "celular" in w.title()][0]
-    btn = [w for w in win.winfo_children()[0].winfo_children()[2].winfo_children() if w.winfo_class() == "TButton"][0]
-    assert btn.cget("text") == "Activar", btn.cget("text")
-    btn.invoke(); root.update()
-    root.after(800, lambda: c(win))
+    k = root._guia; f = next(x for x in k.OP["filas"]["guia"] if x.get("sw")); assert ventana().state() == "normal"
+    f["sw"](); root.update()
+    root.after(800, lambda: c(ventana()))
   except Exception:
     traceback.print_exc(); root.destroy()
 def c(win):
   try:
-    fr = win.winfo_children()[0]
-    qr_l = fr.winfo_children()[3].winfo_children()[0]
-    img = qr_l.cget("image"); assert img, "sin QR"
+    cv = root._guia.adv_canvas; tx = [cv.itemcget(i, "text") for i in cv.find_withtag("op") if cv.type(i) == "text"]
+    assert "http://192.168.5.234:8765" in tx or any(x.startswith("http://192.168.5.234:") for x in tx), tx
+    img = next(w for w in cv.winfo_children() if w.winfo_class() == "Label" and w.winfo_ismapped() and w.winfo_width() > 100).cget("image")
     out = os.path.join(t, "qr.png"); root.tk.call(img, "write", out, "-format", "png")
     r = subprocess.run(["python3", "-c", "import cv2,sys; im=cv2.imread(sys.argv[1]); print(cv2.QRCodeDetector().detectAndDecode(im)[0])", out], capture_output=True, text=True)
     assert r.stdout.strip().startswith("http://192.168.5.234:"), r.stdout + r.stderr
-    # 1.68.8: el aviso de abajo cambia de 1 a 2 renglones y la ventana no cambia de alto
-    win.update(); h0 = win.winfo_height()
-    for txt in ("corto", "un aviso bastante largo " * 8, "corto"):
-        notas = [w for w in fr.winfo_children() if w.winfo_class() == "Label" and str(w.cget("height")) == "2"]
-        assert notas, "sin nota de alto fijo"
-        notas[0].configure(text=txt); win.update()
-        assert win.winfo_height() == h0, (h0, win.winfo_height(), txt[:10])
     if CAP:
         win.update(); subprocess.run(["import", "-window", "root", CAP])
     root._guia_cerrar(); root.update()
