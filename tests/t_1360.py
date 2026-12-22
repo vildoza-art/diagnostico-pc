@@ -13,7 +13,7 @@ assert chk([{"name": "Intel(R) UHD Graphics 620", "date": D(2020, 1, 1), "versio
 assert chk([]) is None
 gl = m["game_label"]
 assert gl("SparkingZERO-Win64-Shipping.exe") == "DRAGON BALL: Sparking! ZERO" and gl("eFootball.exe") == "eFootball" and gl("gta5.exe") == "Grand Theft Auto V"
-assert gl("FortniteClient-Win64-Shipping.exe") == "Fortnite" and gl("Otro-Win64-Shipping.exe") == "Otro"
+assert gl("FortniteClient-Win64-Shipping.exe") == "Fortnite" and gl("OtroJuego-Win64-Shipping.exe") == "OtroJuego"
 s = lambda g, gm, low, nt, play=1200: ("x", {"game": g, "game_mode": gm, "low1_fps": low, "notable_episodes": nt, "play_duration": play})
 c = m["gm_compare"]("e", [s("e", True, 56, 1), s("e", False, 49, 5), s("e", False, 51, 3), s("o", True, 1, 99)])
 assert c["with"]["n"] == 1 and c["without"]["n"] == 2 and abs(c["without"]["trabas10"] - 2.0) < 1e-9
