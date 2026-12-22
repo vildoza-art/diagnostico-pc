@@ -43,7 +43,7 @@ def b():
     tx = textos(); assert "Todavía no probaste la red" in tx and "Tu PC" in tx and "ACCIONES" not in tx, tx
     cap("_nada.png"); tocar("pcb", "Probar la red")
 def c():
-    tx = textos(); assert "Probando la red…" in tx, tx
+    tx = textos(); assert any(x.startswith("Probando la red…") for x in tx), tx
     dk = deck(); R["p0"] = [dk.coords(i) for i in root._red["dots"]]; assert root._red["anim"]
     cap("_probando.png")
 def c2():

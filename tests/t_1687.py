@@ -19,6 +19,6 @@ runs = {"crashbandicootnsanetrilogy.exe": ahora - 7200, "efootball.exe": ahora -
         "bf6.exe": ahora - 60}
 r = d.juegos_recientes(medidos=["bf6.exe"], steam=steam, conocidos=k, runs=runs, ahora=ahora)
 nombres = [x["name"] for x in r]
-assert nombres == ["BF6", "eFootball™", "Crash"], nombres          # viejo (>30 días) y Overwatch (40 días) no; eFootball una vez
+assert nombres == ["Battlefield 6", "eFootball™", "Crash"], nombres          # viejo (>30 días) y Overwatch (40 días) no; eFootball una vez
 assert r[1]["src"] == "Steam" and r[2]["src"] == "Windows"
 print("OK t_1687")

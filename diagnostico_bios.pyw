@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.76.0 Sin la barra de carga al medir: la tarjeta dice "Midiendo el juego, 12:03" con los botones Terminar y Cancelar, y
+         en Red y Chequeo el avance se ve en el mismo dibujo (con su porcentaje y Cancelar). Juegos: ya no queda vacío
+         abajo (cómo te anduvo cada juego y horas en Steam), y un juego medido antes muestra esa medición en vez de decir
+         que no se midió nunca.
   1.75.0 Inicio mejorado, con el mismo orden: Medir un juego lleva de fondo la imagen del último juego y abajo su resultado;
          Jugado últimamente muestra la imagen, los FPS y cómo anduvo cada uno; RAM, disco, internet y el chequeo son
          relojes con su acción. Costado nuevo: íconos limpios de un solo color y la sección elegida iluminada; el panel
@@ -650,7 +654,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.75.0"
+VERSION = "1.76.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -10257,7 +10261,14 @@ def ensure_game_icon(game, exe, sdir):
     return None
 
 
+NOMBRES_JUEGO = {"bf6.exe": "Battlefield 6", "fortniteclient-win64-shipping.exe": "Fortnite", "cs2.exe": "Counter-Strike 2",
+                 "valorant-win64-shipping.exe": "VALORANT", "sparkingzero-win64-shipping.exe": "DRAGON BALL: Sparking! ZERO",
+                 "rdr2.exe": "Red Dead Redemption 2", "gta5.exe": "Grand Theft Auto V", "r5apex.exe": "Apex Legends"}
+
+
 def game_label(game):
+    if (game or "").lower() in NOMBRES_JUEGO:
+        return NOMBRES_JUEGO[game.lower()]
     g = re.sub(r"\.exe$", "", game or "juego", flags=re.I)
     g = re.sub(r"[-_](Win64|Win32|WinGDK|WinGRTS)?[-_]?Shipping$|[-_](Win64|x64|DX11|DX12|D3D12)$", "", g, flags=re.I)
     return g.upper() if len(g) <= 4 else g
@@ -15132,6 +15143,15 @@ def tapa_rgba(w, h, art=None, icono=None, r=10, m=12, pie=0, ui=1.0):
     return out.width, out.height, out.tobytes()
 
 
+def columnas_juegos(n, ancho, sep, base, minimo, maximo):
+    """Cuántas tarjetas por fila para que la última no quede casi vacía, sin que ninguna sea más angosta que minimo ni
+    más ancha que maximo. A igualdad, lo más parecido a base. Lógica pura."""
+    if n <= base:
+        return base
+    ok = [c for c in range(1, n + 1) if minimo <= (ancho - sep * (c - 1)) // c <= maximo]
+    return min(ok, key=lambda c: (-n % c, abs(c - base))) if ok else base
+
+
 def anillo_rgba(lado, frac, col, fondo="#0f1822"):
     """Reloj redondo de Inicio, como los del panel de la bandeja: frac de 0 a 1. (w, h, RGBA) o None sin Pillow."""
     try:
@@ -17569,7 +17589,7 @@ def build_ui():
     F_DESC = tkfont.Font(root=root, family=base_font, size=9)
     F_DESCB = tkfont.Font(root=root, family=base_font, size=9, weight="bold")
     # progreso dentro de la tarjeta que lo lanzó (en vez de una barra abajo de la ventana)
-    PGC = {"card": None, "next": None, "done": None, "anim": None, "hide": None}
+    PGC = {"card": None, "next": None, "done": None, "hide": None}
     DK_FACE = (("#1a2737", "#16202d", "#2a3f5a") if DK else ("#f4f6f9", "#eceff3", "#c8cfd9"))
     DECK = {"imgs": {}, "use": {}, "gen": 0, "glow": [], "w": 0, "hover": None, "zone": None}
     GLOWS = ((("#66c0f4", 0.16), ("#2f6f9f", 0.38), ("#0d131a", 0.55)) if DK else
@@ -17774,6 +17794,15 @@ def build_ui():
         def _cancel_shown(s):
             return s._prog() == "run" and bool(PG.get("cancel"))
 
+        def _prog_txt(s):
+            """(título, detalle, dato, color) de la tarea: qué hace, y al lado el porcentaje o el reloj."""
+            if s._prog() == "done":
+                st_, msg_, det_ = PGC["done"]
+                return ({"ok": "✓ ", "cancel": "■ "}.get(st_, "✖ ") + (msg_ or ""), det_ or "", "",
+                        {"ok": LVL_COL_MAIN["ok"], "cancel": LVL_COL_MAIN["warn"]}.get(st_, LVL_COL_MAIN["bad"]))
+            t1, rt = prog_partes()
+            return ("En curso" if t1.rstrip(". ") == s._base_text else t1), live_var.get(), rt, s._color
+
         def _paint(s, hover=None):
             """Redibuja la tarjeta en su lugar (hover: None, 'main' o 'more')."""
             x0, y0, x1, y1 = s._box
@@ -17816,6 +17845,7 @@ def build_ui():
             cta_ = CARD_CTA.get(s._base_text) if (on and not s._prog() and s._text == s._base_text
                                                    and s._state == "normal") else None
             s._cta_box = None
+            olab_ = "Cancelar" if s._cancel_shown() else "Opciones"
             if "cta" not in it:
                 it["cta"] = deck.create_image(0, 0, anchor="center", tags=(s._tag,), state="hidden")
                 it["ctat"] = deck.create_text(0, 0, anchor="center", font=F_DESCB, fill="#ffffff", tags=(s._tag,),
@@ -17823,6 +17853,9 @@ def build_ui():
             hero_ = s._hero
             barra_ = s._barra
             grande_ = hero_ or barra_                 # botones grandes y "Opciones" en vez de la flechita
+            mide_ = grande_ and s._prog() == "run" and s._state == "normal" and s._text != s._base_text
+            if mide_:                                 # 1.76.0: midiendo, el botón es Terminar (y al lado Cancelar)
+                cta_ = (s._text, False)
             if hero_ or s._plano or barra_:           # 1.69.2 (diseño A): sin el cuadradito del ícono
                 pad = px(28) if hero_ else (px(22) if barra_ else px(20))
                 deck.itemconfigure(it["ibox"], state="hidden", image="")
@@ -17833,14 +17866,14 @@ def build_ui():
                 lab_, verde_ = cta_
                 cw_, ch_ = F_DESCB.measure(lab_) + px(34), px(32)
                 if grande_:
-                    lab_ = "▶  " + lab_
+                    lab_ = lab_ if mide_ else "▶  " + lab_
                     cw_, ch_ = F_HERO_B.measure(lab_) + px(60), px(48) if hero_ else px(44)
                 xr_ = x1 - pad - (s._more_w if s._more_shown() else 0)
                 if hero_:
                     xr_ = tx + cw_
                 elif barra_:                          # Empezar y Opciones juntos, a la derecha
-                    xr_ = x1 - pad - ((F_DESCB.measure("Opciones") + px(36) + px(10)) if s._more_shown() else 0)
-                g_ = STEAM_VERDE if verde_ else (STEAM_GRIS if s._plano else STEAM_AZUL)
+                    xr_ = x1 - pad - ((F_DESCB.measure(olab_) + px(36) + px(10)) if s._more_shown() or s._cancel_shown() else 0)
+                g_ = ("#58b4ea", "#2f7fb5") if mide_ else STEAM_VERDE if verde_ else (STEAM_GRIS if s._plano else STEAM_AZUL)
                 sobre_ = hover == "cta"
                 apre_ = sobre_ and DECK.get("press") is s
                 if apre_:                             # apretado: más oscuro y medio píxel abajo
@@ -17864,11 +17897,10 @@ def build_ui():
                                                   tags=(s._tag,), state="hidden")
                 s._opt_box = None
                 xh_ = xr_ + px(18)
-                if grande_ and s._more_shown():       # 1.69.3: las opciones de la medición, en un botón gris al lado
-                    olab_ = "Opciones"
+                if grande_ and (s._more_shown() or s._cancel_shown()):     # 1.69.3: las opciones de la medición, al lado
                     ow_, oh_ = F_DESCB.measure(olab_) + px(36), ch_
                     ox0_ = xr_ + px(10)
-                    so_ = hover == "more"
+                    so_ = hover in ("more", "cancel")
                     go_ = STEAM_GRIS if not so_ else (mix_color(STEAM_GRIS[0], "#ffffff", 0.14),
                                                        mix_color(STEAM_GRIS[1], "#ffffff", 0.10))
                     deck.coords(it["opt"], ox0_ + ow_ // 2, cym_)
@@ -17882,7 +17914,7 @@ def build_ui():
                 else:
                     deck.itemconfigure(it["opt"], state="hidden", image="")
                     deck.itemconfigure(it["optt"], state="hidden")
-                if hero_ and xh_ + F_DESC.measure("Detecta el juego solo") < x1 - pad:
+                if hero_ and not mide_ and xh_ + F_DESC.measure("Detecta el juego solo") < x1 - pad:
                     deck.coords(it["hint"], xh_, cym_)     # al lado: qué pasa al tocar Empezar
                     deck.itemconfigure(it["hint"], text="Detecta el juego solo", state="normal")
                 else:
@@ -17901,18 +17933,23 @@ def build_ui():
                     deck.itemconfigure(it["optt"], state="hidden")
                 s._opt_box = None
             ft_ = F_HERO if hero_ else (F_BARRA if barra_ else F_TITLE)
-            if barra_ and not s._prog():               # título y texto centrados en el alto de la barra
+            if barra_:                                 # título y texto centrados en el alto de la barra
                 ty_ = (y0 + y1) // 2 - (ft_.metrics("linespace") + px(4) + F_HERO_D.metrics("linespace")) // 2
             else:
                 ty_ = y0 + (pad if hero_ else (px(18) if barra_ else px(15)))
             deck.coords(it["t"], tx, ty_)
-            deck.itemconfigure(it["t"], text=s._text, width=tw, fill=CARD_FG if on else CARD_MUT, font=ft_)
+            tt_, dt_, cot_ = s._text, HERO_DESC if hero_ else (BARRA_DESC if barra_ else s._desc), CARD_FG if on else CARD_MUT
+            if grande_ and s._prog():
+                t1_, dt_, rt_, co_ = s._prog_txt()
+                tt_ = t1_ + (", " + rt_ if rt_ else "")
+                cot_ = co_ if s._prog() == "done" else CARD_FG
+            deck.itemconfigure(it["t"], text=tt_, width=tw, fill=cot_, font=ft_)
             tb = deck.bbox(it["t"]) or (0, 0, 0, y0 + px(36))
             deck.coords(it["d"], tx, tb[3] + (px(8) if hero_ else px(3)))
-            deck.itemconfigure(it["d"], text=HERO_DESC if hero_ else (BARRA_DESC if barra_ else s._desc),
+            deck.itemconfigure(it["d"], text=dt_,
                                width=min(tw, px(440)) if hero_ else tw,
                                fill="#d5e0ea" if (hero_ and DK) else CARD_MUT, font=F_HERO_D if grande_ else F_DESC,
-                               state="hidden" if s._prog() else "normal")
+                               state="hidden" if s._prog() and not grande_ else "normal")
             s._paint_prog(tx, tb[3] + px(3), tw, hover)
             if "mh" not in it:
                 it["mh"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,), state="hidden")
@@ -17932,7 +17969,7 @@ def build_ui():
                         ("mh", zw, zh, zc), lambda: photo_rgba(*card_rgba(zw, zh, px(10), 0, zc, zc, zc, bw=0.0))))
                 else:
                     deck.itemconfigure(it["mh"], state="hidden", image="")
-            elif s._cancel_shown():
+            elif s._cancel_shown() and not s._opt_box:
                 deck.itemconfigure(it["mh"], state="hidden", image="")
                 xs = x1 - px(44)
                 deck.coords(it["sep"], xs, y0 + px(12), xs, y1 - px(12))
@@ -17946,70 +17983,27 @@ def build_ui():
                 deck.itemconfigure(it["mh"], state="hidden", image="")
 
         def _paint_prog(s, tx, ty, tw, hover=None):
-            """Estado de la tarea dentro de la tarjeta: qué hace, el detalle y una barra fina con brillo."""
+            """Estado de la tarea dentro de la tarjeta: qué hace, el detalle y a la derecha el porcentaje o el reloj
+            (1.76.0: sin barra). Las tarjetas grandes lo dicen en su título."""
             it = s._items
-            mode = s._prog()
-            names = ("pt", "pd", "pr", "tr0", "tr1", "tr2", "f0", "f1", "f2", "g0", "g1", "g2")
-            if not mode:
-                for n_ in names:
+            if not s._prog() or s._hero or s._barra:
+                for n_ in ("pt", "pd", "pr"):
                     if n_ in it:
                         deck.itemconfigure(it[n_], state="hidden")
-                        if deck.type(it[n_]) == "image":
-                            deck.itemconfigure(it[n_], image="")      # sin imágenes viejas colgadas
                 return
             if "pt" not in it:
                 it["pt"] = deck.create_text(0, 0, anchor="nw", font=F_DESCB, tags=(s._tag,))
                 it["pd"] = deck.create_text(0, 0, anchor="nw", font=F_DESC, tags=(s._tag,))
-                it["pr"] = deck.create_text(0, 0, anchor="e", font=F_DESCB, tags=(s._tag,))
-                for n_ in ("tr", "f", "g"):
-                    it[n_ + "1"] = deck.create_rectangle(0, 0, 0, 0, width=0, tags=(s._tag,))
-                    it[n_ + "0"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,))
-                    it[n_ + "2"] = deck.create_image(0, 0, anchor="nw", tags=(s._tag,))
-            x0, y0, x1, y1 = s._box
-            if mode == "done":
-                st_, msg_, det_ = PGC["done"]
-                col = {"ok": LVL_COL_MAIN["ok"], "cancel": LVL_COL_MAIN["warn"]}.get(st_, LVL_COL_MAIN["bad"])
-                t1 = {"ok": "✓ ", "cancel": "■ "}.get(st_, "✖ ") + (msg_ or "")
-                t2 = det_ or ""
-                frac = 1.0 if st_ == "ok" else 0.0
-                rt = ""
-            else:
-                col = s._color
-                t1, t2 = prog_title.get(), live_var.get()
-                frac = (PGC.get("pct", 0.0) / 100.0) if PG["det"] else None
-                rt = ""
-                if t1.split(" — ")[0].rstrip(". ") == s._base_text:
-                    t1 = "En curso" + ((" — " + t1.split(" — ", 1)[1]) if " — " in t1 else "")
-                if " — " in t1:                            # "Prueba de estabilidad — 01:00 de 05:00": el reloj va
-                    t1, rt = t1.split(" — ", 1)            # al lado de la barra, siempre a la vista
-                elif frac is not None:
-                    rt = "%d %%" % round(frac * 100)
+                it["pr"] = deck.create_text(0, 0, anchor="e", font=F_BARRA, tags=(s._tag,))
+            t1, t2, rt, col = s._prog_txt()
+            if rt:
+                deck.coords(it["pr"], tx + tw, (s._box[1] + s._box[3]) // 2)
+                tw -= F_BARRA.measure(rt) + px(14)
+            deck.itemconfigure(it["pr"], text=rt, fill=CARD_FG, state="normal" if rt else "hidden")
             deck.coords(it["pt"], tx, ty)
             deck.itemconfigure(it["pt"], text=fit_txt(t1, F_DESCB, tw), fill=col, state="normal")
             deck.coords(it["pd"], tx, ty + F_DESC.metrics("linespace") + px(1))
             deck.itemconfigure(it["pd"], text=fit_txt(t2, F_DESC, tw), fill=CARD_MUT, state="normal")
-            bh = max(4, px(6))
-            by = y1 - (s._pie if s._hero else 0) - px(16) - bh
-            bx1 = tx + tw
-            if rt:
-                deck.coords(it["pr"], bx1, by + bh // 2)
-                deck.itemconfigure(it["pr"], text=rt, fill=CARD_FG, state="normal")
-                bx1 -= F_DESCB.measure(rt) + px(10)
-            else:
-                deck.itemconfigure(it["pr"], state="hidden")
-            s._bar = (tx, by, bx1, bh)
-            seg_set(it, "tr", tx, bx1, by, bh, mix_color(DK_FACE[0], CARD_FG, 0.12 if DK else 0.10))
-            if frac is None:
-                seg_hide(it, "f")
-                pc_anim_start()
-            else:
-                if frac > 0:
-                    seg_set(it, "f", tx, tx + max(bh, int((bx1 - tx) * min(1.0, frac))), by, bh, col)
-                else:
-                    seg_hide(it, "f")
-                seg_hide(it, "g")
-            if frac is None:
-                pc_anim_step()
 
         def _need_h(s, w_):
             """Alto que necesita la tarjeta con ese ancho (título y descripción pueden bajar de renglón)."""
@@ -18041,13 +18035,10 @@ def build_ui():
                 hh = px(15) + th + px(3) + dh + px(20)
             if s._barra:
                 hh = max(px(84), px(18) + F_BARRA.metrics("linespace") + px(4) + F_HERO_D.metrics("linespace") + px(18))
-                if s._prog():
-                    hh = max(hh, px(18) + F_BARRA.metrics("linespace") + px(3) + 2 * F_DESC.metrics("linespace") +
-                             px(12) + max(4, px(6)) + px(16))
             if s._hero:
                 hh = s._pie + max(px(230), pad + th + px(8) + dh + px(24) + px(48) + pad)
             if s._prog():
-                hh = max(hh, px(15) + th + px(3) + 2 * F_DESC.metrics("linespace") + px(12) + max(4, px(6)) + px(16))
+                hh = max(hh, px(15) + th + px(3) + 2 * F_DESC.metrics("linespace") + px(16))
             return hh
 
         def invoke(s):
@@ -18085,9 +18076,9 @@ def build_ui():
         for c_ in cards:
             x0, y0, x1, y1 = c_._box
             if x0 <= x < x1 and y0 <= y < y1:
-                if c_._cancel_shown() and x >= x1 - px(44):
-                    return c_, "cancel"
                 ob_ = getattr(c_, "_opt_box", None)
+                if c_._cancel_shown() and (ob_[0] <= x < ob_[2] and ob_[1] <= y < ob_[3] if ob_ else x >= x1 - px(44)):
+                    return c_, "cancel"
                 if ob_ and c_._more_shown() and ob_[0] <= x < ob_[2] and ob_[1] <= y < ob_[3]:
                     return c_, "more"
                 if c_._more_shown() and not (c_._hero or c_._barra) and x >= x1 - c_._more_w:
@@ -19534,8 +19525,10 @@ def build_ui():
         else:
             tit, txt_, lv_ = red_veredicto(r)
         yy = y
-        i_ = deck.create_text(px(2), yy, anchor="nw", text=tit, font=F_HERO, width=wl_, tags=("dyn",),
+        rt_ = prog_partes()[1] if corre and PG["running"] else ""
+        i_ = deck.create_text(px(2), yy, anchor="nw", text=tit + (" " + rt_ if rt_ else ""), font=F_HERO, width=wl_, tags=("dyn",),
                               fill=LVL_COL_MAIN[lv_] if lv_ in ("warn", "bad") else CARD_FG)
+        DECK["vivo"] = {"gen": DECK["gen"], "t": i_, "base": tit} if corre else None
         yy = deck.bbox(i_)[3] + px(6)
         i_ = deck.create_text(px(2), yy, anchor="nw", text=txt_, font=F_HERO_D, width=wl_ - px(4), fill=UI_MUT, tags=("dyn",))
         yy = deck.bbox(i_)[3] + px(10)
@@ -19555,9 +19548,15 @@ def build_ui():
         lab_ = "Probar de nuevo" if r else "Probar la red"
         bw_, bh_ = F_HERO_B.measure(lab_) + px(56), px(46)
         ow_ = F_DESCB.measure("Opciones") + px(36)
-        mipc_btn(px(2), yy, bw_, bh_, lab_, STEAM_VERDE, on=puede, font=F_HERO_B)
         ox_ = px(2) + bw_ + px(10)
-        mipc_btn(ox_, yy, ow_, bh_, "Opciones", STEAM_GRIS, on=puede)
+        if corre:                                         # 1.76.0: probando, solo queda Cancelar
+            if PG["running"] and PG.get("cancel"):
+                cw_ = F_DESCB.measure("Cancelar") + px(44)
+                mipc_btn(px(2), yy, cw_, bh_, "Cancelar", STEAM_GRIS)
+                hits.append(((px(2), yy, px(2) + cw_, yy + bh_), "pcb", ("Cancelar", lambda: on_cancel_click(), "Cancelar", STEAM_GRIS, False)))
+        else:
+            mipc_btn(px(2), yy, bw_, bh_, lab_, STEAM_VERDE, on=puede, font=F_HERO_B)
+            mipc_btn(ox_, yy, ow_, bh_, "Opciones", STEAM_GRIS, on=puede)
         if puede:
             hits.append(((px(2), yy, px(2) + bw_, yy + bh_), "pcb", (lab_, lambda: card_go(BTN_NET), lab_, STEAM_VERDE, True)))
             hits.append(((ox_, yy, ox_ + ow_, yy + bh_), "pcb", ("Opciones", lambda: net_c._more_fn(net_c._more),
@@ -19819,9 +19818,12 @@ def build_ui():
                 bts_.append((x_["acc"][1], lambda a_=x_["acc"][0]: chq_accion(a_)))
         if ult and not corre:
             bts_.append(("Ver el informe completo", chq_informe))
+        if corre and PG["running"] and PG.get("cancel"):
+            bts_.append(("Cancelar", lambda: on_cancel_click()))
         abajo_ = W < px(900)                              # sin lugar al costado: los botones van debajo del texto
         bw_ = [F_DESCB.measure(t_) + px(36) for t_, _f in bts_]
         wt_ = W - px(4) if abajo_ else W - sum(bw_) - px(10) * len(bw_) - px(36)
+        DECK["vivo"] = None
         i1_ = deck.create_text(px(2), y, anchor="nw", text=tit, font=F_BARRA, width=wt_, tags=("dyn",),
                                fill=LVL_COL_MAIN[lv_] if lv_ in ("warn", "bad") else CARD_FG)
         yt_ = deck.bbox(i1_)[3] + px(5)
@@ -20395,8 +20397,11 @@ def build_ui():
             cols_ = max(1, -(-(W + gap_) // (px(380) + gap_)))
             if cols_ > 1 and (W - gap_ * (cols_ - 1)) // cols_ < px(250):
                 cols_ -= 1
+            cols_ = columnas_juegos(len(rows), W, gap_, cols_, px(235), px(460))
             cw_ = (W - gap_ * (cols_ - 1)) // cols_
             cov_ = max(px(90), int(cw_ * 0.31))
+            if len(rows) <= cols_:                         # una sola fila en una ventana alta: imágenes más grandes
+                cov_ += max(0, min(px(120), root.winfo_height() - y - px(680)))
             ch_ = cov_ + px(150)
             for i_, r_ in enumerate(rows):
                 x_ = (i_ % cols_) * (cw_ + gap_)
@@ -20420,6 +20425,10 @@ def build_ui():
                 bx_, by_ = x_ + px(16), y_ + cov_ + px(12)
                 bw_ = cw_ - px(32)
                 cuando_ = r_.get("durtxt") or r_.get("meta1") or r_.get("meta") or ""
+                if r_.get("corre"):
+                    deck.create_image(x_ + cw_ - px(24), by_ + px(7), tags=("dyn",), image=deck_img(
+                        ("chqdot", px(9), "#8fe05a"), lambda: photo_rgba(*card_rgba(px(9), px(9), px(9) // 2, 0, "#8fe05a", "#8fe05a",
+                                                                                  "#8fe05a", bw=0.0))))
                 deck.create_text(bx_, by_, anchor="nw", text=fit_txt(cuando_, F_DESC, bw_), font=F_DESC,
                                  fill=UI_MUT, tags=("dyn",))
                 yb_ = y_ + ch_ - px(14)                     # renglón de abajo: resultado e informe
@@ -20442,6 +20451,8 @@ def build_ui():
                     ly_ = fy_ + F_HERO.metrics("linespace") + px(2)
                     dl_ = r_.get("dlow")
                     low_t = "1 %% bajo: %.0f" % (r_.get("low") or 0)
+                    if r_.get("medido"):
+                        low_t += " · medido el " + r_["medido"]
                     if dl_ is not None:
                         low_t += (" · parejo" if abs(dl_) < 3 else (" · mejoró %.0f" % dl_ if dl_ > 0 else
                                                                    " · empeoró %.0f" % -dl_))
@@ -20467,6 +20478,52 @@ def build_ui():
                                      font=F_DESCB, fill="#66c0f4", tags=("dyn",))
                     hits.append(((x_, y_, x_ + cw_, y_ + ch_), "row", (i_, r_["dir"])))
             return y + ((len(rows) + cols_ - 1) // cols_) * (ch_ + gap_) + px(4)
+
+        def juegos_abajo(rows, y):
+            """1.76.0: debajo de las tarjetas, dos comparaciones con lo que ya se sabe: cómo te anduvo cada juego y las
+            horas en Steam."""
+            med_ = sorted((r_ for r_ in rows if not r_.get("sin_medir")), key=lambda r_: -(r_.get("avg") or 0))[:6]
+            hrs_ = sorted((r_ for r_ in rows if (r_.get("mins") or 0) >= 60), key=lambda r_: -r_["mins"])[:6]
+            pan_ = []
+            if len(med_) >= 2:
+                pan_.append(("Cómo te anduvo cada juego", "FPS promedio; la marca verde es el 1 % bajo", [
+                    (r_["name"], r_["avg"], "%.0f FPS" % r_["avg"], r_["low"]) for r_ in med_]))
+            if len(hrs_) >= 2:
+                pan_.append(("A qué jugaste más", "Horas en total, según Steam", [
+                    (r_["name"], r_["mins"] / 60.0, "{:,.0f} h".format(r_["mins"] / 60.0).replace(",", "."), None) for r_ in hrs_]))
+            if not pan_:
+                return y
+            dos_ = len(pan_) == 2 and W >= px(760)
+            g_, p_, rh_ = px(16), px(20), px(38)
+            w_ = (W - g_) // 2 if dos_ else W
+            cab_ = p_ + F_TITLE.metrics("linespace") + F_DESC.metrics("linespace") + px(12)
+            fila_ = max(len(x_[2]) for x_ in pan_)
+            for n_, (tit_, sub_, datos_) in enumerate(pan_):
+                x_ = n_ * (w_ + g_) if dos_ else 0
+                h_ = cab_ + (fila_ if dos_ else len(datos_)) * rh_ + px(12)
+                deck.create_image(x_, y, anchor="nw", image=tile_img(w_, h_, PILL_LINE if DK else "#d5dae2"), tags=("dyn",))
+                txt_(x_ + p_, y + px(16), tit_, F_TITLE, CARD_FG)
+                txt_(x_ + p_, y + px(17) + F_TITLE.metrics("linespace"), sub_, F_DESC, UI_MUT)
+                ln_ = min(int(w_ * 0.36), max(F_ROWB.measure(a_[0]) for a_ in datos_) + px(14))
+                vn_ = max(F_ROWB.measure(a_[2]) for a_ in datos_) + px(12)
+                bx_, bw_, bh_ = x_ + p_ + ln_, w_ - 2 * p_ - ln_ - vn_, px(10)
+                tope_ = max(a_[1] for a_ in datos_) or 1
+                yy_ = y + cab_
+                for nm_, v_, t_, low_ in datos_:
+                    cy_ = yy_ + rh_ // 2
+                    txt_(x_ + p_, cy_, fit_txt(nm_, F_ROWB, ln_ - px(12)), F_ROWB, CARD_FG, "w")
+                    deck.create_image(bx_, cy_ - bh_ // 2, anchor="nw", tags=("dyn",), image=bar_img(bw_, bh_, "#0f1822" if DK else "#e3e7ee"))
+                    deck.create_image(bx_, cy_ - bh_ // 2, anchor="nw", tags=("dyn",), image=bar_img(
+                        max(bh_, int(bw_ * v_ / tope_)), bh_, "#66c0f4" if DK else UI_ACCENT))
+                    if low_:
+                        xl_ = bx_ + int(bw_ * low_ / tope_)
+                        deck.create_rectangle(xl_ - px(1), cy_ - px(9), xl_ + px(2), cy_ + px(9), width=0, fill="#8fe05a", tags=("dyn",))
+                    txt_(x_ + w_ - p_, cy_, t_, F_ROWB, CARD_FG, "e")
+                    yy_ += rh_
+                if dos_ and n_ == 0:
+                    continue
+                y += h_ + px(14)
+            return y
 
         def txt_(x_, y_, t_, f_, c_, a_="nw", **k_):
             return deck.create_text(x_, y_, anchor=a_, text=t_, font=f_, fill=c_, tags=("dyn",), **k_)
@@ -20506,7 +20563,8 @@ def build_ui():
                 fin_ = y + ch__
                 if ult_:                                      # la franja: lo último y cómo anduvo
                     cy_ = fin_ - c_._pie // 2
-                    m1_ = "Lo último, " + (ult_.get("fecha") or (ult_.get("meta1") or "").split(" · ")[0])
+                    m1_ = "Lo último, " + ("medido el " + ult_["medido"] if ult_.get("medido") else
+                                           ult_.get("fecha") or (ult_.get("meta1") or "").split(" · ")[0])
                     x_ = px(28)
                     lim_ = wl_ - px(20) - (F_DESCB.measure("Ver informe") + px(20) if ult_["has_rep"] else 0)
                     nm_ = fit_txt(ult_["name"], F_ROWB, max(px(110), int(wl_ * 0.30)))
@@ -20563,6 +20621,8 @@ def build_ui():
                 else:
                     a1_, a2_, co_ = "%.0f FPS" % r_["avg"], r_.get("word") or "", r_["grade_col"]
                     me_ = ", ".join(x_ for x_ in (r_.get("fecha"), r_.get("dur")) if x_)
+                    if r_.get("medido"):
+                        me_ = (r_.get("meta1") or "").split(" · ")[0].replace("el ", "") + ", medido el " + r_["medido"]
                 aw_ = max(F_ROWB.measure(a1_), F_DESC.measure(a2_))
                 xd_ = xr_ + wr_ - p_
                 txt_(xd_, ty_, a1_, F_ROWB, CARD_FG, "ne")
@@ -20699,7 +20759,7 @@ def build_ui():
         elif pg in ("pc", "red", "chequeo", "informes"):
             # 1.70.0: la PC por dentro. Las tarjetas de acción no se ven (sus botones están en la pantalla), salvo la
             # que está trabajando: muestra su progreso y la cruz para cancelar
-            corre_ = [c_ for c_ in vis_c if c_._prog()]
+            corre_ = [c_ for c_ in vis_c if c_._prog() and pg not in ("red", "chequeo")]     # ahí el dibujo lo muestra
             for c_ in vis_c:
                 if c_ not in corre_:
                     c_._box = (0, 0, 0, 0)
@@ -20735,7 +20795,7 @@ def build_ui():
         if pg != "juegos":
             pass
         elif rows:
-            y = juegos_grid(rows, y)
+            y = juegos_abajo(rows, juegos_grid(rows, y))
         else:
             ph = px(56)
             deck.create_image(0, y, anchor="nw", image=panel_img(W, ph), tags=("dyn",))
@@ -20846,52 +20906,25 @@ def build_ui():
             t_ = t_[:-1]
         return t_.rstrip() + "…"
 
-    def seg_set(it, n_, xa, xb, y_, h_, col):
-        """Barra redondeada: un rectángulo y dos puntas (imágenes chicas con borde suave), sin imagen por ancho."""
-        r_ = h_ // 2
-        xb = max(xb, xa + h_)
-        cap = deck_img(("cap", h_, col), lambda: photo_rgba(*card_rgba(h_, h_, r_, 0, col, col, col, bw=0.0)))
-        deck.coords(it[n_ + "0"], xa, y_)
-        deck.coords(it[n_ + "2"], xb - h_, y_)
-        deck.itemconfigure(it[n_ + "0"], image=cap, state="normal")
-        deck.itemconfigure(it[n_ + "2"], image=cap, state="normal")
-        deck.coords(it[n_ + "1"], xa + r_, y_, xb - r_, y_ + h_)
-        deck.itemconfigure(it[n_ + "1"], fill=col, state="normal" if xb - xa > h_ else "hidden")
+    def prog_partes():
+        """(qué está haciendo, porcentaje real o reloj) de la tarea en curso."""
+        t1 = prog_title.get()
+        if " — " in t1:                                # "Prueba de estabilidad — 01:00 de 05:00"
+            t1, rt = t1.split(" — ", 1)
+            if rt[:1].isdigit():
+                return t1, rt
+            t1 += ", " + rt                            # es la etapa ("ping sin carga"), no un número
+        return t1, ("%d %%" % round(PGC.get("pct", 0.0))) if PG["det"] and PG["running"] else ""
 
-    def seg_hide(it, n_):
-        for k_ in ("0", "1", "2"):
-            if n_ + k_ in it:
-                deck.itemconfigure(it[n_ + k_], state="hidden")
-                if k_ != "1":
-                    deck.itemconfigure(it[n_ + k_], image="")
-
-    def pc_anim_start():
-        if PGC["anim"] is None:
-            PGC["anim"] = root.after(40, pc_anim_tick)
-
-    def pc_anim_tick():
-        PGC["anim"] = None
-        c_ = PGC["card"]
-        if c_ is None or not PG["running"] or PG["det"] or PGC["done"]:
-            return
-        if root.state() == "iconic":
-            PGC["anim"] = root.after(500, pc_anim_tick)        # minimizada: casi nada
-            return
-        pc_anim_step()
-        PGC["anim"] = root.after(40, pc_anim_tick)
-
-    def pc_anim_step():
-        """Sin porcentaje: un tramo brillante que va y viene suave por la barra (solo mueve 3 objetos)."""
-        c_ = PGC["card"]
-        if c_ is None or not hasattr(c_, "_bar") or "g0" not in c_._items or c_._box[2] <= c_._box[0]:
-            return                                    # la tarjeta está en otra página: no se dibuja nada
-        xa, y_, xb, h_ = c_._bar
-        sw = max(h_ * 3, int((xb - xa) * 0.28))
-        u = (time.time() * 0.55) % 2.0
-        u = u if u < 1.0 else 2.0 - u
-        u = u * u * (3 - 2 * u)
-        x_ = xa + int((xb - xa - sw) * u)
-        seg_set(c_._items, "g", x_, x_ + sw, y_, h_, c_._color)
+    def prog_vivo():
+        """En Red y Chequeo el avance va en la misma pantalla: cambia solo esos textos (no se redibuja nada)."""
+        v_ = DECK.get("vivo")
+        if v_ and v_["gen"] == DECK["gen"] and PG["running"]:
+            try:
+                rt = prog_partes()[1]
+                deck.itemconfigure(v_["t"], text=v_["base"] + (" " + rt if rt else ""))
+            except tk.TclError:
+                pass
 
     def pc_pick(title):
         """Qué tarjeta muestra la tarea: la que tocaste; si no, la que corresponde por el nombre."""
@@ -20923,6 +20956,7 @@ def build_ui():
 
     def pc_text(*_a):
         c_ = PGC["card"]
+        prog_vivo()
         if c_ is not None and not PGC["done"]:
             c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
             if c_._box[2] <= c_._box[0] and PG["running"]:      # su tarjeta está en otra sección: se lee arriba
@@ -20966,6 +21000,8 @@ def build_ui():
         c_ = PGC["card"]
         if c_ is not None:
             c_._paint(DECK["zone"] if DECK["hover"] is c_ else None)
+            if NAV["page"] in ("red", "chequeo"):              # su botón Cancelar está en la pantalla
+                deck_render()
 
     def prog_set(pct=None, title=None, detail=None, det=None):
         if not PG["running"]:
@@ -20990,6 +21026,8 @@ def build_ui():
         PGC["done"] = (status, msg, detail)
         prog_title.set(msg)
         live_var.set(detail)
+        if NAV["page"] in ("red", "chequeo") and msg:
+            msg_var.set(msg)
         c_ = PGC["card"]
         if c_ is None:
             return
@@ -21094,7 +21132,7 @@ def build_ui():
         try:
             all_ = recent_sessions(40, scan=150)
             byg = sessions_by_game(all_)
-            ss = [(d, sm) for d, sm, n, prev in byg[:5]]
+            ss = [(d, sm) for d, sm, n, prev in byg[:10]]
             info = {d: (n, prev) for d, sm, n, prev in byg}
         except Exception:
             log_event("WARN", "No se pudieron leer las últimas partidas", sys.exc_info())
@@ -21161,6 +21199,8 @@ def build_ui():
                 nm_ = re.sub(r"[™®©]", "", a_.get("name") or "").strip() or game_label(a_.get("exe"))
                 if any(r_["name"].lower() == nm_.lower() and r_.get("sin_medir") for _t, r_ in t_rows):
                     continue
+                if medida:                                       # 1.76.0: su fila vieja se junta con esta
+                    t_rows = [x_ for x_ in t_rows if x_[1].get("game") != medida[1].get("game")]
                 hrs_ = (" · %s en total" % human_dur(a_["mins"] * 60)) if a_.get("mins") and not compact else ""
                 cuando_ = "jugando ahora" if a_.get("running") else "jugado " + ago_text(a_["last"])
                 t_rows.append((time.time() if a_.get("running") else a_["last"], {
@@ -21172,13 +21212,26 @@ def build_ui():
                     "meta": cuando_ + ("" if compact else " · %s%s" % (
                         "Steam" if a_["src"] == "Steam" else "fuera de Steam", hrs_)), "gm": False,
                     "fps_small": "", "fps_big": "", "grade_pill": "Sin medir", "grade_col": UI_MUT,
-                    "has_rep": False, "appid": a_.get("appid") if a_["src"] == "Steam" else None}))
+                    "has_rep": False, "appid": a_.get("appid") if a_["src"] == "Steam" else None, "mins": a_.get("mins"),
+                    "corre": bool(a_.get("running"))}))
+                if medida:
+                    d_, sm_ = medida
+                    col_, pal_ = session_grade(sm_)
+                    f_ = os.path.basename(d_)
+                    t_rows[-1][1].update({
+                        "dir": d_, "has_rep": os.path.isfile(os.path.join(d_, "informe.html")), "sin_medir": False, "game": sm_["game"],
+                        "avg": sm_.get("avg_fps") or 0, "low": sm_.get("low1_fps") or 0, "dlow": None, "word": pal_,
+                        "medido": "%d/%d" % (int(f_[6:8]), int(f_[4:6])) if f_[:8].isdigit() else "antes",
+                        "fps_big": "%.0f FPS" % (sm_.get("avg_fps") or 0), "grade_col": LVL_COL_MAIN[GRADE_KIND.get(col_, "warn")],
+                        "grade_pill": "%.0f FPS · %s" % (sm_.get("avg_fps") or 0, pal_),
+                        "corto": t_rows[-1][1]["corto"].replace(" · sin medir", ""),
+                        "icon_path": os.path.join(d_, "icono.png") if os.path.isfile(os.path.join(d_, "icono.png")) else None})
             t_rows.sort(key=lambda x_: -x_[0])
             for _t, r_ in t_rows:                    # 1.69.4: la imagen de Steam de cada juego (si Steam la tiene)
                 if not r_.get("sin_medir") and not r_.get("appid"):
                     for a_ in (STEAM_UI.get("rec") or []):
                         if a_["src"] == "Steam" and steam_matches_session(a_, r_.get("game")):
-                            r_["appid"] = a_.get("appid")
+                            r_["appid"], r_["mins"] = a_.get("appid"), a_.get("mins")
                             nm_ = re.sub(r"[™®©]", "", a_.get("name") or "").strip()
                             if nm_:
                                 r_["name"] = nm_             # el nombre de Steam se lee mejor que el del .exe
@@ -21187,7 +21240,7 @@ def build_ui():
                 if ap_ and ap_ not in ARTE:
                     ARTE[ap_] = steam_art(ap_)
                 r_["art"] = ARTE.get(ap_) if ap_ else None
-            rows = [r_ for _t, r_ in t_rows][:6]
+            rows = [r_ for _t, r_ in t_rows][:10]
         except Exception:
             log_event("WARN", "No se pudieron sumar los juegos sin medir", sys.exc_info())
         LAST["rows"] = rows
