@@ -24,7 +24,7 @@ F, v = run(si, MON(83, 1.265, 1996), exp=6000)
 assert F["Velocidad de la RAM"][0] == d.OK and "VSOC" in F and F["Infinity Fabric (FCLK)"][0] == d.OK and F["Temperatura del CPU"][0] == d.OK
 assert "Ryzen 9000" in F["Frecuencias (referencia)"][2] if "Frecuencias (referencia)" in F else True
 F2, _ = run(si, MON(83, 1.265, 1996))      # automático: el kit es 6400 y corre a 6000
-assert "RAM por debajo de lo esperado (6400 MT/s, según el número de parte del kit)" in F2
+assert "Velocidad de la RAM" in F2 and "6000 es la velocidad" in F2["Velocidad de la RAM"][2], F2.keys()      # 1.79.0: en AM5 no es un problema
 # 2) Intel 14700K + Corsair 6000 corriendo a 4800 (sin XMP), NVIDIA
 si = SI("Intel(R) Core(TM) i7-14700K", ["CMK32GX5M2B6000C36"] * 2, 4800, 34, gpu="NVIDIA GeForce RTX 4070")
 pi = d.platform_info(si); print("intel:", pi)

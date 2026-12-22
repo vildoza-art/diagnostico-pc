@@ -17,6 +17,12 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.79.0 Arriba a la derecha, en vez de los nombres del equipo (están en Mi PC), cosas que sirven y se tocan: si Windows está
+         listo para jugar o cuántos ajustes faltan, prender el modo juego y la dirección para ver la PC en el celular. Modo
+         juego suma dos revisiones: la programación de la GPU por hardware y si la PC está lista para los sombreadores ya
+         preparados de Microsoft. La dirección del celular ya no se confunde con una VPN o una máquina virtual. El chequeo no
+         avisa "sin sensores" cuando no hacían falta, ni marca como problema una DDR5 a 6000 en AM5. Lo jugado hace un rato
+         ya no dice "ayer" apenas pasan las 12 de la noche.
   1.78.0 Opciones avanzadas rehecha con el estilo nuevo: una opción por renglón, con su explicación corta y una llave para
          prender o apagar; la lista de la izquierda agrupada como los botones del costado; "Inicio y bandeja" aparte. El
          juego a medir se elige de una lista (los que ya mediste) o se escribe.
@@ -666,7 +672,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.78.0"
+VERSION = "1.79.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -4213,23 +4219,49 @@ def panel_ip_permitida(ip):
         return False
 
 
+def panel_ips_ordenar(ips, router=None):
+    """Primero la IP de la red de casa: la que está en la misma red que el router. Al final las que suelen ser de una
+    máquina virtual (terminan en .1) o de un cable sin red (169.254). Lógica pura."""
+    red = lambda ip: ip.rsplit(".", 1)[0]
+    def nota(ip):
+        return (0 if router and red(ip) == red(router) else 1, ip.startswith("169.254."), ip.endswith(".1"),
+                0 if ip.startswith("192.168.") else 1)
+    vistas = [ip for i, ip in enumerate(ips) if ip not in ips[:i] and panel_ip_permitida(ip) and not ip.startswith("127.")]
+    return sorted(vistas, key=nota)                         # sorted respeta el orden entre iguales
+
+
+def _router_actual():
+    """IP del router que usa Windows para llegar a internet, o None (instantáneo, no manda nada). Con una VPN prendida
+    devuelve el de la VPN: por eso solo se usa si está en una red de casa."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import ctypes
+        row = (ctypes.c_uint32 * 14)()
+        dst = struct.unpack("<I", socket.inet_aton("1.1.1.1"))[0]
+        if ctypes.windll.iphlpapi.GetBestRoute(ctypes.c_uint32(dst), ctypes.c_uint32(0), ctypes.byref(row)) or not row[3]:
+            return None
+        ip = socket.inet_ntoa(struct.pack("<I", row[3]))
+        return ip if ip.startswith("192.168.") else None
+    except Exception:
+        return None
+
+
 def panel_ips_locales():
-    """IPv4 privadas de esta PC (sin mandar nada a internet: el socket UDP solo elige la placa de red)."""
+    """IPv4 de esta PC en la red de casa, la mejor primero. Se leen en el momento: si cambia la red, cambia sola."""
     ips = []
     try:
         s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s_.connect(("192.168.0.1", 9))
+        s_.connect(("192.168.0.1", 9))                      # no manda nada: solo elige la placa de red
         ips.append(s_.getsockname()[0])
         s_.close()
     except OSError:
         pass
     try:
-        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
-            if ip not in ips:
-                ips.append(ip)
+        ips += socket.gethostbyname_ex(socket.gethostname())[2]
     except OSError:
         pass
-    return [ip for ip in ips if panel_ip_permitida(ip) and not ip.startswith("127.")]
+    return panel_ips_ordenar(ips, _router_actual())
 
 
 _PANEL_DIAS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
@@ -7612,10 +7644,11 @@ def net_summary(res):
 
     def plus(x):
         return ("+%.0f ms" % max(0.0, x["med"] - i["med"])) if x["med"] is not None else "sin respuesta"
-    parts = ["Ping %.0f ms (variación %.0f ms, %.0f %% perdido)" % (i["med"], i["jit"] or 0, i["loss"] or 0)]
+    parts = ["Ping %.0f ms (variación %.0f ms, %.0f %% perdido)" % (i["med"], i["jit"] or 0, net_loss_real(i))]
     md, mu = res["mbps"].get("down"), res["mbps"].get("up")
     nl = res.get("noload") or {}
-    lost = lambda x: (", %.0f %% perdido" % x["loss"]) if (x["loss"] or 0) >= 1 else ""
+    lost = lambda x: ((", %.0f %% perdido" % x["loss"]) if net_loss_real(x) >= 1 else
+                      ", 1 ping suelto perdido (no cuenta)" if net_lost(x) == 1 else "")
     for ph_, x_, mb_, verb in (("down", d, md, "descargando"), ("up", u, mu, "subiendo")):
         if ph_ in nl:
             parts.append("%s: no se pudo medir (el servidor de prueba no dejó %s: %s)" % (
@@ -10666,7 +10699,7 @@ def ago_text(ts, now=None):
         return "hace %d min" % max(1, d_ // 60)
     t_ = datetime.datetime.fromtimestamp(ts)
     n_ = datetime.datetime.fromtimestamp(now)
-    if t_.date() == n_.date():
+    if t_.date() == n_.date() or d_ < 6 * 3600:       # recién pasadas las 12 de la noche no es "ayer"
         return "hace %d h" % (d_ // 3600)
     if (n_.date() - t_.date()).days == 1:
         return "ayer"
@@ -10882,25 +10915,6 @@ def hw_details(sysinfo=None):
             rows.append(("Modelo", pn))
     out["ram"] = ("Memoria RAM", rows)
     return out
-
-
-def ram_now():
-    """(usada GB, total GB) en este momento, instantáneo; None si no se puede."""
-    try:
-        import ctypes
-
-        class MSX(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
-                (n_, ctypes.c_ulonglong) for n_ in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
-                                                    "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
-                                                    "ullAvailExtendedVirtual")]
-        m = MSX()
-        m.dwLength = ctypes.sizeof(m)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
-            return (m.ullTotalPhys - m.ullAvailPhys) / 2 ** 30, m.ullTotalPhys / 2 ** 30
-    except Exception:
-        pass
-    return None
 
 
 # ----------------------------------------------------------------------------------------------
@@ -11578,8 +11592,6 @@ def pcm_collect():
 ICON_MASKS = {
     "device-mobile": "eNpjYBgF1AXqJQtWYQULilQJ65bf9O8/TvBvnQwB7WZv/uMFr0zw205AO9AAvC7Y9J8gWIsv6CB+PwcOrsMIPYfBAhchYYAnEEvAKrIhHG2Efi2ISCGYU4hb/zyw7TBeF0x7J0wE7II5uPWvAsmvhnO1QkKBIEQLLrAaJL+KgP5R+VH5UflR+VH5UfmRLs/i6MhCgX6B8///nxcgX389iF9Pvv6FIP5C8vXHg/jx5OtnbPn4sYVxiMX/atzyhNpP4Pbbedzylwi034rBzb18/NIFuPWrQdqvl7C3/y9B2q8qeBrA6wm3n9fga3/LviKk/aU03g6AyWuK+g9AF6zF139ZI024B6RSOAd7+M0pUBntXVIbAAAFb1DZ",
     "home": "eNrt1z1Lw0AYB/C0dDN0ETdxFEGQfAVBUUvQqRVfBr+EYLCb4KxLvoC43GBx1KClU110FYROnVREKoUkDjnNmaTX5l6eXO2WZ7rL3e+fENp7iKblNbkybNsYg5sexp6pzDdc/Fv+1lhcOcD0cVS+OcbdFZ8gurvvqz1BdHd/c91VeYKEa5pKAMVVAoZ49oARnjUgxbMFMHiWACaHB3A4NIDLYQECDgkQcnmAhMsCpFwcAOCiABDnBwA5LyA+61oFmS+0GGei4cUnXVPmm/FOj2osdnJSBjIfJFttlsfJtZnjh/7fpX77aDq5jFnecFP+oIep+txPedcY6pMItWlv4ZE6pH0boXRfrVG+Eoz6YJXyNdaboXzxBafquQj3K2T4blVJ1T/IdBnuT8kvZDFeWfoO5ydwfxmObgZLTji/gHsUjtBgiZrnPveT8VWIL5BNVZavkKV5sV8gm9ZYfo4s3U6JvE7+SXiWebQ+kbXXK4S64aCLkornjTey5ZF9NO9gYG1zWss1jDd4TUq/h/A7ndtcSvUvme5ZJVF7Ku+dhy/M6XQcRFU8P9st5x+V/1o/0oU9Og==",
-    "gpu-2fan": "eNrtV01oVFcUPvdn3hiymJkoiBbdCW6kGodGajSZmQRxU7BWuhTTZt3ELlpIqxODO2FcipTQxpWguA2JQSsq1UWxpdUWodBFS5ImkxrFOO/de0/PfTPGybz7IBPBguTbve+d79xzzzvn3PsA1rGO/x+sSaxUC970epLVrQ2QSqczq0c6Q7KXa5K67/psuSnM3yumag4Y2ziOa8Dv71UdcD6JFeU3CeXjzGZGDgScQH8t6/v4HYmBs1tGGTV2ergY4szI8FdDQ8WRkWIdImRpwWjzZKNNffofDMhVk+jDQOsuEAwyCxTKkGiRhCTAwdKdhaeLP1462grJhIwhk7ITlcJCqC+TfhgkOZXQPrG8v18+pr3FkALyVp9f1hetXkDfIvqqallBLNntxZC5qF5Av7XQ988Xz04togrwIhNO0qkX0GtfX94V5uedEcQXRDtJ4dAn2KZp7eOgbQ0pqTAOlXUF3/dmI6TpAi+qb4HT5LsEkjPJJWMefET6q186yBtMRvUi+diYh+JVW3rwLernZYWNZBDshKge9lCgnwMtkj51/VSaMcGyWiPVViPp42cu/SfkuJ0Jzm03jnPOWOufqI2Jkjjm0lNuyxn6jPvQNtc+O5OmUBkHid+79GcQ51MrTSetPkriTZd+ANXSDpoGL0MF5v1q44+SeM2l76QyO85epYrzHb5BVBEywCGHnqenDU6FbVRFAopkQ5XfSPpmv0O/Ab6hAE5QHYalQpa7/g3M3VF62Ug+Sjjq12M7abFn5FoKIahWt/yMS3hss46SxyHp7J8BCsAf8KqRHv6LKveKgMEoyUVM/16kveGj0of5Q8W7ttPuZ6jSHSRz6mkaX7AGtfGq8XaGho2LjPZ/OL/I7acz1sonO6yUEvaAcJKR+fW1TFKCRAK2fvHDU7J+8VvpXRA2aU7SE13L+jY7f8/VjWZvd3ZvqnFeN5KHMVDYQ4Ew+YDOj/n+fCFnUejNd2az2f3dvdVnJ5kvHPmJzo/n22kvEobXdn4pvMltfnjqD8qrqkHHQdWDngJj9oYHMIfs34g1Cx23mlb1HsLB1F+7AHDYOjrXbPTPJjrs6VtzAG0Hw7zkPlhE47A2eDLXk6vHNliWhzVSg5x36jV2RC5QK65cLKwUKTaVY/QFqpl6OC9sYTG69bm6cOMvda+vn9OuEgh09+r0bZWY79WzGj3l/0DOjQywN3IPFzFg678obyX+A7ZrNpY=",
-    "gpu-3fan": "eNrtV81LVFEUP/e9N6NC4cxoKH24DNqWaAtL54MyA8FdrVLDP8AKCioc0WVk0EYQpIKWLXRhH2plRFGrAje2KEgrSh0/CHPee/eezps3jm8+3nWeQUH4Yz74zb2/c+8759xz7gDsYAf/HswjstWq4nk9jTnWBigPBILFIxAk2caapO6c+JHwhMU38fK0AcYqHuE2MFNnG1CUcUyaukeYOn6vYmRAhQ7Ut7O+jndJDAp7IUxh3uvpjXvAwJLgYqXCcn1gHg0y5RGdaHDeCCqD4BJt5apapmk+f2lZWanfp6Xhzku0BjRNjKb0CdL3gkaOTMdTtb8lXIWIpY9k9HHQaNa+tp6e9kOWTyH14cpVCOfqS+HggxXLr8arZkjFRcJ9eXoGnSsoKJCGiTgAirYFz9l/P5xHTCIuJ9AaGARol/EhiGXrr1T/4jpOtFVXNgyjSGJr1ZqUNx/O1ncPkfVrtn9bkiafeUw/yngLik29gYOfBT4DODk6eoJBP9IzGjJuiJsGbuo5TutCnGZRy79hpXpJCMppKZ9OOvQC6bW8Bx6K9XUxBmwKza04GeLZ+kRoYxzGrflynqOfNYVRxyKp/bFds8gFl3Ix53x+E+/PC7wDLDYyElPgnO0vCSfifH4dL4+hzlvs+NR84+bCB2FIOF8464yfjhdrSZ/sqwEIdHyhVLh0VM67c/KnD26jLnB16umclaev/XBLxt9CU+75YYM0QIGwsvxliGkg45UQzT2/fjjzyS6Mq3Ef9QRFyvPPv6bA7taBycnhjv2plgIynnf+rfqlZrqh3dokPK9+XddKVFXzl/h89FbTcOd+tTGjD1n194bX+n3KKkQx2hPT3tHZWuyKRMNFIxJte0/9Y62GnKJB7/b6l4nPrYrOlPKPlFtmGtwNphPEDCGOpBqwArVf6TDaM7jbatx0WuA0z+hKXwAU2Du84HX3P5/UZwJKZkLHU34Jt65axSQPAi+EY1kuPODIh0yHA9AWC+o51uddoLKuXMxOELUy4aKPUs44UfDCtlEMC+jDju26X+r+XL/AC6WAwZuK04eSLvGKFaMn/x9zSfkgsL9yD1ddwHb+ovyX+A22GnMu",   # íconos Tabler Icons (licencia MIT, (c) Paweł Kuna): máscara de 64x64, zlib + base64
     "mail": ("eNrtlj9OwzAUxo2aIQqUvT0Bfw7QLKTtCQBV4SSo4gi0cAF2GEiRChJqBSp7Ya6SpeUAIFF20prYarCd2M2zWDLk2/zyfu99dpzo"
         "IVSoUC5Urbsg1asSeKP1tsRALV+PkvjmHdZSzxJw4wlralji+TOsrTaHb3/r8/My409o5HkH9p52RzTdZZEBWf80oC+6EZL8RxZ4"
         "pwXDjgmhzQ7F8YyFJqs9+bVsvOavkics1o8PJdNC3DxSn0U9dqxTB9Q8kifl8eLKUjY/D7GaD8IMC3/NFzMZ77HnMgus+dTxpLyQ"
@@ -12063,26 +12075,6 @@ def icon_png(name, size, color, pad=0):
             o = (y * w + x) * 4
             px_[o:o + 4] = bytes((r, g, b, a[y * size + x]))
     return _png_rgba(w, size, bytes(px_))
-
-
-def gpu_icon(name):
-    """Ícono de la placa de video según el modelo: integrada (chip), gama media (2 ventiladores) o alta (3).
-    Es una aproximación por el número de modelo: la mayoría de las placas de esa gama traen esos ventiladores."""
-    t = (name or "").upper()
-    if re.search(r"\b(UHD|IRIS|VEGA|RADEON\(TM\) GRAPHICS|RADEON GRAPHICS|780M|760M|680M|660M)\b", t) or \
-            t.strip() in ("RADEON", "AMD RADEON"):
-        return "cpu"
-    m = re.search(r"\b(?:RTX|GTX)\s*(\d{2})(\d{2})", t)
-    if m:
-        return "gpu-3fan" if int(m.group(2)) >= 70 else "gpu-2fan"
-    m = re.search(r"\bRX\s*(\d)(\d)(\d)(\d)", t)
-    if m:                                         # RX 7800 → gama 8; RX 9070 (RDNA 4) → gama 7
-        tier = int(m.group(2)) or int(m.group(3))
-        return "gpu-3fan" if tier >= 7 else "gpu-2fan"
-    m = re.search(r"\bARC\s*[AB](\d)(\d)0", t)
-    if m:
-        return "gpu-2fan"
-    return "gpu-2fan"
 
 
 def icon(name, size, color, pad=0):
@@ -14297,6 +14289,76 @@ def game_settings_check():
     return out
 
 
+# Sombreadores ya preparados (Advanced Shader Delivery): lo que pide Microsoft, octubre de 2026
+ASD_BUILD, ASD_SERVICIOS = 26100, (37, 113, 11003, 0)
+ASD_DRIVER = {"amd": (26, 6, 1), "nvidia": (621, 1), "intel": (32, 0, 101, 9150)}
+
+
+def _ver(t):
+    return tuple(int(x) for x in re.findall(r"\d+", str(t or "")))
+
+
+def asd_estado(build, gpus, servicios):
+    """¿La PC está lista para bajar juegos con los sombreadores ya preparados? gpus: gpu_drivers(); servicios: versión de
+    Gaming Services o None. (listo, [lo que falta]) o None si la placa no lo admite. Lógica pura."""
+    marca = v = None
+    for g in gpus:
+        n_ = g.get("name") or ""
+        if re.search(r"\bRX (5|6|7|9)\d{3}", n_):
+            marca, v = "amd", _ver(g.get("sw"))
+        elif re.search(r"\bRTX\b", n_):
+            marca, v = "nvidia", _ver(driver_friendly(n_, g.get("version") or ""))
+        elif re.search(r"Arc.*\bB5[78]0", n_):
+            marca, v = "intel", _ver(g.get("version"))
+        if marca:
+            break
+    if not marca:
+        return None
+    falta = []
+    if (build or 0) < ASD_BUILD:
+        falta.append("Windows 11 24H2 o más nuevo")
+    if not v or v < ASD_DRIVER[marca]:
+        falta.append({"amd": "el driver Adrenalin 26.6.1 o más nuevo", "nvidia": "el driver 621.01 o más nuevo",
+                      "intel": "el driver 32.0.101.9150 o más nuevo"}[marca])
+    if not servicios:
+        falta.append("la app Xbox (con Gaming Services)")
+    elif _ver(servicios) < ASD_SERVICIOS:
+        falta.append("actualizar Gaming Services en Microsoft Store")
+    return not falta, falta
+
+
+def gaming_services_version():
+    """Versión instalada de Gaming Services (registro, instantáneo) o None."""
+    if not IS_WINDOWS:
+        return None
+    import winreg
+    mejor = None
+    for raiz, ruta in ((winreg.HKEY_CURRENT_USER, r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
+                        r"\AppModel\Repository\Packages"),
+                       (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications")):
+        try:
+            with winreg.OpenKey(raiz, ruta) as k:
+                for i in range(winreg.QueryInfoKey(k)[0]):
+                    m_ = re.match(r"Microsoft\.GamingServices_([\d.]+)_", winreg.EnumKey(k, i))
+                    if m_ and (mejor is None or _ver(m_.group(1)) > _ver(mejor)):
+                        mejor = m_.group(1)
+        except OSError:
+            continue
+    return mejor
+
+
+def hags_state():
+    """Programación de la GPU por hardware: True prendida, False apagada, None si Windows no lo dice."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers") as k:
+            return {2: True, 1: False}.get(winreg.QueryValueEx(k, "HwSchMode")[0])
+    except OSError:
+        return None
+
+
 def hvci_state():
     """Integridad de memoria (aislamiento del núcleo): True prendida, False apagada, None no se sabe."""
     if not IS_WINDOWS:
@@ -16151,7 +16213,10 @@ def analyze(sysinfo, events, mon, ctx):
                    if re.search(r"cpu|ryzen|threadripper|athlon|epyc|core\(tm\)|core i\d|core ultra|xeon|intel", k[0], re.I)}
     if not cpu_sensors and (not ctx.get("sensors_ok") or mon is not None):   # hubo lecturas del CPU: no avisar
         hm_err = ctx.get("hm_error") or ""
-        if hm_err and ctx.get("source") in (None, "", "LibreHardwareMonitor"):
+        if ctx.get("sensors_later") and mon is None and not hm_err:     # se abren recién al medir: no es una falla
+            F.append((INFO, "Temperaturas", "Este chequeo mira los errores de Windows y los discos; no abre los sensores.",
+                      "Para ver temperaturas y consumos, medí un juego: quedan en ese informe."))
+        elif hm_err and ctx.get("source") in (None, "", "LibreHardwareMonitor"):
             F.append((WARN, "Sin lecturas de sensores del CPU",
                       "No se pudo cargar LibreHardwareMonitor: %s" % hm_err[:300],
                       "Lo más simple es usar el instalador del programa (trae su propio Python con todo lo necesario). "
@@ -16160,7 +16225,8 @@ def analyze(sysinfo, events, mon, ctx):
         else:
             F.append((WARN, "Sin lecturas de sensores del CPU",
                   "No se obtuvieron temperaturas/consumos del procesador.",
-                  "Abrí el programa como administrador (botón 'Abrir como administrador') y, si sigue igual, instalá el "
+                  ("Instalá el " if ctx.get("admin") else
+                   "Abrí el programa como administrador (botón 'Abrir como administrador') y, si sigue igual, instalá el ") +
                   "driver PawnIO desde una consola de administrador con: winget install PawnIO. También podés usar "
                   "HWiNFO como fuente (con 'Shared Memory Support' activado). Mientras tanto, "
                   "el informe solo se basa en los datos de Windows."))
@@ -16203,6 +16269,10 @@ def analyze(sysinfo, events, mon, ctx):
         elif min(known) > exp:
             F.append((INFO, "Velocidad de la RAM", "Configurada a %d MT/s, por encima del objetivo (%d, %s)." % (
                 min(known), exp, exp_src), "Si querés validar %d, bajala en el BIOS y repetí." % exp))
+        elif pi["socket"] == "AM5" and min(known) >= 6000 and not ctx.get("expected_mts"):
+            F.append((OK, "Velocidad de la RAM", "Configurada a %d MT/s. Tu kit llega a %d, pero 6000 es la velocidad con la que "
+                      "un Ryzen de AM5 trabaja más cómodo (memoria y controlador a la par)." % (min(known), exp),
+                      "Subirla a %d puede dar un poco más, a cambio de más voltaje y menos margen de estabilidad." % exp))
         else:
             if pi["laptop"]:
                 act = "En notebooks la velocidad la fija el fabricante y casi nunca se puede cambiar: es informativo."
@@ -17297,161 +17367,11 @@ def build_ui():
     root.rowconfigure(6, weight=1)
 
 
-    def title_block(parent, bg_, big, small):
-        """'Diagnóstico' en blanco y, debajo y chiquito en celeste, 'PC' y 'JUEGOS' con su ícono, desde la 'n'."""
-        import tkinter.font as tkfont
-        box = tk.Frame(parent, bg=bg_)
-        tk.Label(box, text="Diagnóstico", bg=bg_, fg="#ffffff", font=(base_font, big, "bold"), bd=0, padx=0,
-                 pady=0).pack(anchor="w")
-        cyan = DARK["neon"] if DK else "#9fe3ff"
-        sf = (base_font, small, "bold")
-        try:
-            gap = tkfont.Font(root=root, family=base_font, size=big, weight="bold").measure("Diag")
-        except Exception:
-            gap = px(20)
-        sub = tk.Frame(box, bg=bg_)
-        sub.pack(anchor="w", padx=(max(px(6), gap), 0))
-        isz = px(13 if big > 12 else 11)
-        for i_, (t_, ic_) in enumerate((("PC", "device-desktop"), ("JUEGOS", "device-gamepad-2"))):
-            tk.Label(sub, text=t_, image=icon(ic_, isz, cyan, pad=px(3)), compound="left", bg=bg_, fg=cyan, font=sf,
-                     bd=0, padx=0, pady=0).pack(side="left", padx=(px(10) if i_ else 0, 0))
-        return box
-
-    head = ttk.Frame(root, style="Head.TFrame", padding=(px(14), px(10)))
-    # (la cabecera ahora se dibuja en el lienzo de arriba; este marco queda armado pero sin mostrarse)
-    head.columnconfigure(1, weight=1)
     hb_ = DARK["head"] if DK else UI_ACCENT
-    logo_img = LOGO.get("i96" if UI_SCALE >= 1.5 else "i48")
-    if logo_img:
-        tk.Label(head, image=logo_img, bg=hb_, bd=0).grid(row=0, column=0, rowspan=3, sticky="nw", padx=(px(0), px(12)))
-    tfr = title_block(head, hb_, 17, 8)
-    tfr.grid(row=0, column=1, sticky="w")
-    tk.Label(head, text="RENDIMIENTO  ·  ESTABILIDAD  ·  SENSORES", bg=hb_, fg="#5fb8c8" if DK else UI_ACCENT_SUB,
-             font=(base_font, 8, "bold"), bd=0).grid(row=1, column=1, sticky="w", pady=(px(4), 0))
-    ver_lbl = tk.Label(head, text="v" + VERSION, bg=hb_, fg=DARK["muted"] if DK else UI_ACCENT_SUB, font=(base_font, 9),
-                       padx=px(8), pady=px(1), highlightthickness=1, cursor="hand2",
-                       highlightbackground=DARK["border"] if DK else "#5a7fb3")
-    ver_lbl.grid(row=0, column=2, sticky="ne")
     VER_FG = DARK["muted"] if DK else UI_ACCENT_SUB
-    # la versión, arriba a la derecha, es también el botón (discreto) de buscar actualizaciones
-    ver_lbl.bind("<Button-1>", lambda e: upd_corner_click())
-    ver_lbl.bind("<Enter>", lambda e: ver_lbl.configure(fg="#ffffff") if not upd_available() else None)
-    ver_lbl.bind("<Leave>", lambda e: upd_refresh_ui())
-    bfr_all = tk.Frame(head, bg=hb_)
-    bfr_all.grid(row=2, column=1, columnspan=2, sticky="w", pady=(px(6), px(0)))
-    bfr = tk.Frame(bfr_all, bg=hb_)
-    bfr.grid(row=0, column=0, sticky="w")
-    # chips sobrios: todos del mismo tono (el color queda solo para lo que pide atención)
     CHIP_BG = mix_color(hb_, "#ffffff", 0.05 if DK else 0.13)
     CHIP_LINE = DARK["border"] if DK else mix_color(hb_, "#ffffff", 0.30)
     CHIP_FG = "#c9d1d9" if DK else "#ffffff"
-    CHIP_IC = DARK["muted"] if DK else "#d6e6fa"
-
-    def hw_icon(t_):
-        if t_.endswith("RAM"):
-            return "stack-2"
-        if re.search(r"\b(RX|RTX|GTX|GT|Arc|Radeon|GeForce|Iris|UHD|Vega)\b", t_, re.I):
-            return gpu_icon(t_)
-        return "cpu"
-    HW_BADGES = hw_badges()
-    HW_CHIPS = [tk.Label(bfr, text=t_, bg=CHIP_BG, fg=CHIP_FG, font=(base_font, 9, "bold"), padx=px(8), pady=px(1),
-                         compound="left", highlightthickness=1, highlightbackground=CHIP_LINE) for t_, c_ in HW_BADGES]
-    HW_COL = [c_ for t_, c_ in HW_BADGES]
-    for l_ in HW_CHIPS:
-        l_.pack(side="left", padx=(px(0), px(6)))     # los íconos se ponen apenas existe I() (más abajo)
-    # Tarjeta al pasar el mouse por un chip de hardware: se arma recién al apoyar el mouse (nada corre de fondo) y el
-    # detalle fijo se lee una sola vez; la RAM en uso se lee en el momento (es instantáneo).
-    HWT = {"win": None, "after": None, "det": None, "det_si": None}
-
-    def hw_kind(t_):
-        if t_.endswith("RAM"):
-            return "ram"
-        return "gpu" if re.search(r"\b(RX|RTX|GTX|GT|Arc|Radeon|GeForce|Iris|UHD|Vega)\b", t_, re.I) else "cpu"
-
-    def hw_tip_hide(e=None):
-        if HWT["after"]:
-            try:
-                root.after_cancel(HWT["after"])
-            except Exception:
-                pass
-            HWT["after"] = None
-        if HWT["win"] is not None:
-            try:
-                HWT["win"].destroy()
-            except Exception:
-                pass
-            HWT["win"] = None
-
-    def hw_tip_show(lbl, col):
-        HWT["after"] = None
-        if not lbl.winfo_exists():
-            return
-        if HWT["det"] is None or (HWT["det_si"] is None and S.get("sysinfo")):
-            HWT["det"], HWT["det_si"] = hw_details(S.get("sysinfo")), S.get("sysinfo")
-        kind = hw_kind(lbl.cget("text"))
-        title, rows = (HWT["det"] or {}).get(kind) or (lbl.cget("text"), [])
-        rows = list(rows)
-        if kind == "ram":
-            rn = ram_now()
-            if rn:
-                rows.insert(0, ("En uso ahora", "%.1f de %.1f GB (%.0f %%)" % (rn[0], rn[1], 100.0 * rn[0] / rn[1])))
-            if not S.get("sysinfo"):
-                rows.append(("Velocidad y módulos", "aparecen después del primer diagnóstico"))
-        bg_ = DARK["surf"] if DK else "#ffffff"
-        fg_ = DARK["fg"] if DK else "#1d1d1b"
-        mut = DARK["muted"] if DK else "#5f5e5a"
-        w_ = tk.Toplevel(root)
-        w_.withdraw()
-        w_.overrideredirect(True)
-        try:
-            w_.attributes("-topmost", True)
-        except Exception:
-            pass
-        w_.configure(bg=col)
-        box = tk.Frame(w_, bg=bg_, padx=px(12), pady=px(9))
-        box.pack(fill="both", expand=True, padx=px(2), pady=px(2))
-        tk.Label(box, text=title, bg=bg_, fg=fg_, font=(base_font, 10, "bold"), justify="left",
-                 image=I(hw_icon(lbl.cget("text")), 15, col if col != "#2d3e55" else (DARK["neon"] if DK else UI_ACCENT),
-                         gap=6), compound="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, px(5)))
-        for i_, (k_, v_) in enumerate(rows):
-            tk.Label(box, text=k_, bg=bg_, fg=mut, font=(base_font, 9)).grid(row=2 + i_, column=0, sticky="w",
-                                                                              padx=(0, px(14)))
-            tk.Label(box, text=v_, bg=bg_, fg=fg_, font=(base_font, 9, "bold")).grid(row=2 + i_, column=1, sticky="w")
-        w_.update_idletasks()
-        x_ = lbl.winfo_rootx()
-        y_ = lbl.winfo_rooty() + lbl.winfo_height() + px(6)
-        l_s, _t, r_s, _b = scr(lbl)
-        x_ = max(l_s, min(x_, r_s - w_.winfo_reqwidth() - px(8)))
-        w_.geometry("+%d+%d" % (x_, y_))
-        w_.deiconify()
-        HWT["win"] = w_
-
-    def hw_chip_enter(lbl, col):
-        hw_tip_hide()
-        lbl.configure(bg=col, highlightbackground=col, fg="#ffffff",
-                      image=I(hw_icon(lbl.cget("text")), 13, "#ffffff", gap=5))
-        HWT["after"] = root.after(250, lambda: hw_tip_show(lbl, col))
-
-    def hw_chip_leave(lbl):
-        hw_tip_hide()
-        lbl.configure(bg=CHIP_BG, highlightbackground=CHIP_LINE, fg=CHIP_FG,
-                      image=I(hw_icon(lbl.cget("text")), 13, CHIP_IC, gap=5))
-
-    for l_, c_ in zip(HW_CHIPS, HW_COL):
-        hc_ = c_ if c_ != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")      # RAM: azul (no tiene marca)
-        l_.bind("<Enter>", lambda e, l=l_, c=hc_: hw_chip_enter(l, c))
-        l_.bind("<Leave>", lambda e, l=l_: hw_chip_leave(l))
-    # chips de estado (sensores, administrador, modo juego): reemplazan la línea de texto de antes
-    chips_fr = tk.Frame(bfr_all, bg=hb_)
-    chips_fr.grid(row=0, column=1, sticky="w", padx=(px(6), px(0)))
-
-    def chips_reflow(width):
-        """Los chips van al lado de los de hardware si entran; si no, en una segunda línea."""
-        need = bfr.winfo_reqwidth() + chips_fr.winfo_reqwidth() + px(110)
-        if width >= need:
-            chips_fr.grid_configure(row=0, column=1, padx=(px(6), px(0)), pady=0)
-        else:
-            chips_fr.grid_configure(row=1, column=0, padx=0, pady=(px(5), 0))
     # (fondo, texto, borde, ícono): bien = sobrio con el ícono verde; aviso = ámbar entero (pide atención)
     CHIP = ({"ok": (CHIP_BG, CHIP_FG, CHIP_LINE, "#39d98a"), "warn": ("#33270a", "#ffb000", "#ffb000", "#ffb000"),
              "info": (CHIP_BG, CHIP_FG, CHIP_LINE, "#c79bff")} if DK else
@@ -17683,9 +17603,6 @@ def build_ui():
             im = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
             TILES[key] = im
         return im
-
-    for l_ in HW_CHIPS:
-        l_.configure(image=I(hw_icon(l_.cget("text")), 13, CHIP_IC, gap=5))
 
     def btn_text(bt, text, **kw):
         """Cambia el texto de un botón principal junto con su ícono."""
@@ -18211,10 +18128,9 @@ def build_ui():
                 return kind, data, (x0, y0, x1, y1)
         return None, None, None
 
-    HOVT = {"job": None}
 
     def deck_motion2(e):
-        """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse (y detalle en los de hardware)."""
+        """Chips de la cabecera y filas de últimas partidas: color al pasar el mouse."""
         kind, data, box = deck_hit2(deck.canvasx(e.x), deck.canvasy(e.y)) if e is not None else (None, None, None)
         key = data[0] if kind == "chip" else ((kind, data[0]) if kind in ("row", "tile", "foot", "nav", "pcb", "pcp", "pct", "chq", "inf", "lnk") else None)
         if key == HEAD["hover"]:
@@ -18227,13 +18143,6 @@ def build_ui():
         if kind == "nav" or was_nav:
             NAV["hover"] = data[0] if kind == "nav" else None
             side_draw()
-        if HOVT["job"]:
-            root.after_cancel(HOVT["job"])
-            HOVT["job"] = None
-        hw_tip_hide()
-        if kind == "chip" and data[6] == "hw":
-            col_ = data[7] if data[7] != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")
-            HOVT["job"] = root.after(250, lambda: hw_tip_show(HoverAnchor(box, data[0]), col_))
         hover_draw()
         return kind is not None
 
@@ -18603,36 +18512,6 @@ def build_ui():
         FOOT["items"] = items
         foot_draw()
 
-    class HoverAnchor:
-        """Lo que necesita la tarjetita de detalle (o un menú) para ubicarse debajo de algo dibujado en el lienzo."""
-
-        def __init__(s, box, text=""):
-            s.box, s.text = box, text
-
-        def winfo_rootx(s):
-            return deck.winfo_rootx() + s.box[0]
-
-        def winfo_rooty(s):
-            return deck.winfo_rooty() + s.box[1] - int(deck.canvasy(0))
-
-        def winfo_width(s):
-            return s.box[2] - s.box[0]
-
-        def winfo_height(s):
-            return s.box[3] - s.box[1]
-
-        def winfo_screenwidth(s):
-            return deck.winfo_screenwidth()
-
-        def winfo_screenheight(s):
-            return deck.winfo_screenheight()
-
-        def winfo_exists(s):
-            return deck.winfo_exists()
-
-        def cget(s, key):
-            return s.text if key == "text" else ""
-
     class VerProxy:
         """La versión (arriba a la derecha) es también el botón de actualizar: guarda texto y color y redibuja."""
 
@@ -18651,8 +18530,6 @@ def build_ui():
     def chip_list():
         """[(texto, ícono, color del ícono, relleno, borde, color del texto, tipo, dato)] de la cabecera."""
         out = []
-        for t_, c_ in HW_BADGES:
-            out.append((t_, hw_icon(t_), UI_MUT, PILL_FILL, PILL_LINE, CARD_FG, "hw", c_))
         for t_, k_, ic_, cmd_ in HEAD["status"]:
             bg_, fg_, ln_, icc_ = CHIP[k_]
             if k_ != "warn":
@@ -18669,24 +18546,21 @@ def build_ui():
     def draw_chip(x, y, ch, hover=False, tag="dyn"):
         t_, ic_, icc_, fill, line, fg_, kind, data = ch
         h_ = px(28)
-        isz = (px(17) if ic_.startswith("gpu-") else px(13)) if ic_ else 0
+        isz = px(13) if ic_ else 0
         w_ = px(12) + (isz + px(6) if ic_ else 0) + F_CHIP.measure(t_) + px(12)
-        if hover and kind == "hw":
-            col_ = data if data != "#2d3e55" else ("#1f6feb" if DK else "#2d5fa8")
-            fill, line, fg_, icc_ = col_, mix_color(col_, "#ffffff", 0.35), "#ffffff", "#ffffff"
-        elif hover:
+        if hover:
             line = mix_color(line, CARD_FG, 0.35)
         deck.create_image(x, y, anchor="nw", image=pill_img(w_, h_, fill, line), tags=(tag,))
         tx = x + px(12)
         if ic_:
-            deck.create_image(tx + isz // 2, y + h_ // 2, image=I(ic_, 17 if ic_.startswith("gpu-") else 13, icc_),
+            deck.create_image(tx + isz // 2, y + h_ // 2, image=I(ic_, 13, icc_),
                               tags=(tag,))
             tx += isz + px(6)
         deck.create_text(tx, y + h_ // 2, anchor="w", text=t_, font=F_CHIP, fill=fg_, tags=(tag,))
         return w_, h_
 
     def chip_w(ch):
-        isz = (px(17) if ch[1].startswith("gpu-") else px(13)) if ch[1] else 0
+        isz = px(13) if ch[1] else 0
         return px(12) + (isz + px(6) if ch[1] else 0) + F_CHIP.measure(ch[0]) + px(12)
 
     def tiles_data():
@@ -18732,6 +18606,8 @@ def build_ui():
         if not force and now_ - HEAD["tiles_t"] < 3:
             return
         HEAD["tiles_t"] = now_
+        if S.get("arrancado"):
+            set_status()                                  # los chips de arriba (la dirección cambia si cambia la red)
         HEAD["tiles"] = tiles_data()
         deck_render()
 
@@ -20298,6 +20174,7 @@ def build_ui():
 
     root._inf = INF
     root._S = S                                       # (para las pruebas automáticas)
+    root._deck_refrescar = tiles_refresh
     root._last_refresh = lambda: refresh_last()
     root._red_test = lambda r_: (ST.update(red_ult=r_), side_draw())
     root._chq_test = lambda r_: (ST.update(chq_ult=r_), side_draw())
@@ -22837,7 +22714,8 @@ def build_ui():
     campo_bind(pn_fila["w"].winfo_children()[0], panel_port_var, "puerto", pn_fila)
     op_nota("panel", "Tiene que estar en el mismo wifi o router. Las temperaturas y los FPS salen de HWiNFO si está abierto; si "
                      "no, el programa los lee solo mientras alguien mira y deja de hacerlo a los 15 segundos. Responde "
-                     "únicamente a aparatos de tu casa.")
+                     "únicamente a aparatos de tu casa. La dirección la da tu router: si un día deja de abrir, mirá acá si "
+                     "cambió. Para que quede siempre igual, reservale esa IP a la PC en el router.")
 
     def panel_port():
         try:
@@ -22928,6 +22806,7 @@ def build_ui():
         else:
             panel_stop()
             say("Panel para tablet apagado.")
+        set_status()
         ST["panel_on"] = bool(panel_var.get())
         save_settings(current_settings())
 
@@ -22983,6 +22862,7 @@ def build_ui():
     OP_GM_FIJAS = list(OP["filas"]["gm"])
     gm_fix_btn = op_boton("Corregir", lambda: gm_settings_fix_ui(), "bolt")(adv_canvas)
     gm_undo_btn = op_boton("Deshacer", lambda: gm_settings_undo_ui(), "arrow-back-up")(adv_canvas)
+    gm_gpu_btn = op_boton("Abrir", lambda: open_target("ms-settings:display-advancedgraphics"))(adv_canvas)
     gm_nucleo_btn = op_boton("Abrir", lambda: open_target("windowsdefender://coreisolation"))(adv_canvas)
     op_fila("hud", "Cuándo se muestra", "Fijo, en la misma pantalla que el juego, puede sumar un poco de demora; si pasa, te avisa.",
             op_combo(hud_var, HUD_MODES, 30))
@@ -24248,21 +24128,30 @@ def build_ui():
             parts.append(_where_log())
         parts.append("Carpeta: %s" % (DATA_ROOT or "no disponible"))
         status_var.set(" | ".join(parts))
-        items = []
-        if S["sensors_ok"] and S["reader"]:
-            items.append(("Sensores: %s" % S["reader"].name, "ok", "circle-check", None))
-        elif S.get("hw_proc") and not S.get("hw_open"):
-            items.append(("HWiNFO sin memoria compartida", "warn", "alert-triangle", sensors_help))
-        elif S.get("pawnio") is False:
-            items.append(("Instalar driver de sensores", "warn", "download", pawnio_offer))
-        elif S.get("lhm_pending"):
-            items.append(("Sensores al medir", "info", "clock", sensors_help))
-        else:
-            items.append(("Sin temperatura del CPU", "warn", "alert-triangle", sensors_help))
-        items.append(("Administrador", "ok", "circle-check", None) if is_admin() else
-                     ("Sin administrador", "warn", "alert-triangle", None))
-        if GM["on"]:
-            items.append(("Modo juego", "info", "rocket", None))
+        items = []                                 # 1.79.0: primero lo que pide atención; después, lo que se puede tocar
+        if not (S["sensors_ok"] and S["reader"]):
+            if S.get("hw_proc") and not S.get("hw_open"):
+                items.append(("HWiNFO sin memoria compartida", "warn", "alert-triangle", sensors_help))
+            elif S.get("pawnio") is False:
+                items.append(("Instalar driver de sensores", "warn", "download", pawnio_offer))
+            elif not S.get("lhm_pending"):
+                items.append(("Sin temperatura del CPU", "warn", "alert-triangle", sensors_help))
+        if not is_admin():
+            items.append(("Sin administrador", "warn", "alert-triangle", None))
+        try:
+            aj_ = game_settings_check()
+        except Exception:
+            aj_ = []
+        if aj_:
+            n_ = sum(1 for x in aj_ if not x[2])
+            ver_ = lambda: (adv_show("gm"), open_adv())
+            items.append(("%d ajuste%s para mejorar" % (n_, "" if n_ == 1 else "s"), "warn", "bolt", ver_) if n_ else
+                         ("Windows listo para jugar", "ok", "circle-check", ver_))
+        items.append(("Modo juego: %s" % ("un momento…" if GM["busy"] else "prendido" if GM["on"] else "apagado"),
+                      "ok" if GM["on"] else "info", "rocket", lambda: gm_toggle()))
+        if PANEL["srv"].activo:
+            dirs_ = PANEL["srv"].direcciones()
+            items.append((dirs_[0].split("//")[-1] if dirs_ else "Celular: sin red", "info", "device-mobile", panel_guia))
         if LOG_IS_ALTERNATE or LOG_PATH is None:
             items.append(("Registro de errores en otra carpeta", "warn", "file-text", lambda: details_show(True)))
         set_chips(items)
@@ -24575,7 +24464,7 @@ def build_ui():
                "source": S["reader"].name if S["reader"] else None,
                "ram_test_marked": (S["mark"] is not None) or (S["ram_summary"] is not None),
                "expected_mts": expected, "ram_test": S["ram_summary"], "fps": S["fps"], "prev_session": S["prev_session"],
-               "hm_error": (S.get("deps") or {}).get("hm_error", "")}
+               "hm_error": (S.get("deps") or {}).get("hm_error", ""), "sensors_later": bool(S.get("lhm_pending"))}
         if cc and cc.get("on"):
             ctx.update(cc_on=True, cc_dir=cc.get("dir", ""), co_values=parse_co_values(cc.get("co")))
             try:
@@ -25152,7 +25041,6 @@ def build_ui():
             lbl_status.configure(wraplength=max(px(200), w_ - px(30)))
             last_desc.configure(wraplength=max(px(200), w_ - px(40)))
             alerts_wrap(w_)
-            chips_reflow(w_)
             if (w_ < px(820)) != LAST.get("compact"):
                 refresh_last()
             reflow(w_ - px(24))
@@ -27924,6 +27812,7 @@ def build_ui():
         GM["busy"] = True
         GM["auto"] = auto if on else False
         gm_row_update()
+        set_status()
         measuring = S["pm"] is not None
 
         def work():
@@ -28020,11 +27909,27 @@ def build_ui():
             op_fila("gm", "Corregir los que faltan" if falta_ else "No hay nada para corregir",
                     "Se aplican al abrir el próximo juego.", lambda p_: gm_fix_btn, lista=filas)
             op_fila("gm", "Deshacer mis cambios", "Deja los ajustes de Windows como estaban.", lambda p_: gm_undo_btn, lista=filas)
+            hg_ = hags_state()
+            ad_ = asd_estado(sys.getwindowsversion().build if IS_WINDOWS else 0, gpu_drivers(), gaming_services_version())
+            if hg_ is not None or ad_:
+                filas.append({"tipo": "grupo", "t": "Placa de video y Windows 11", "si": None})
+            if hg_ is not None:
+                op_fila("gm", "Programación de la GPU por hardware: %s" % ("prendida" if hg_ else "apagada"),
+                        "La placa ordena sola su trabajo. En algunos juegos baja un poco la demora; en otros no cambia nada. "
+                        "Conviene prendida; se cambia en Windows y pide reiniciar.", lambda p_: gm_gpu_btn, lista=filas)
+            if ad_:
+                op_fila("gm", "Sombreadores ya preparados", (
+                    "Tu PC cumple con lo que pide Microsoft. " if ad_[0] else "Para usarlo falta: %s. " % "; ".join(ad_[1])) +
+                    "El juego se baja con los sombreadores hechos: la primera partida carga más rápido y con menos trabas. No hay "
+                    "que activar nada, pero solo sirve en juegos compatibles bajados de la app Xbox o Microsoft Store. Para "
+                    "Steam y Epic está anunciado, todavía sin fecha (diciembre de 2026).",
+                    estado=lambda: ("Lista", "ok") if ad_[0] else ("Falta algo", "na"), lista=filas)
             filas.append({"tipo": "nota", "si": None, "t": (
                 "El modo juego pausa Windows Update, la Optimización de distribución y la búsqueda de Windows, libera la RAM de "
                 "programas de fondo y saca el plan de energía de ahorro. No sube los FPS: busca menos tirones. Medí una "
                 "partida con y otra sin él para comparar.")})
             OP["filas"]["gm"] = filas
+            set_status()                                  # el chip de arriba cuenta los que faltan
             if OP["sel"] == "gm":
                 op_draw()
         except Exception:
@@ -28086,6 +27991,7 @@ def build_ui():
 
     say(HELP_TEXT)
     say(_where_log())
+    S["arrancado"] = True
     set_status()
     reflow()
     S["poll_id"] = None
