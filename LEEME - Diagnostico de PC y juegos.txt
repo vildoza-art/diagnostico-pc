@@ -67,9 +67,7 @@ como administrador al marcarla. Crea la tarea programada 'DiagnosticoPC' (se ve 
 después de iniciar sesión el programa arranca directo en la bandeja, ya como administrador y sin el aviso de Windows.
 Con esta opción activa, la X solo oculta la ventana; para cerrarlo del todo: Salir en el panel de la bandeja.
 Desmarcar la opción borra la tarea. Si movés el .pyw de carpeta, desmarcala y volvé a marcarla.
-PC Manager (botón "⚙ PC Manager" o clic derecho en el ícono de la bandeja), con 3 pestañas:
-  - Estado de la PC: hace cuánto no reiniciás, RAM, espacio libre, programas de inicio y qué usa más memoria
-    (si tocás Actualizar un rato después, te dice cuál fue sumando). Solo mira.
+PC Manager (botón "⚙ PC Manager" o clic derecho en el ícono de la bandeja), con 2 secciones:
   - Limpieza: temporales, descargas de Windows Update, caché de Optimización de distribución, informes de errores
     y la papelera (esta última desmarcada). Primero mide cuánto libera y pregunta antes de borrar. No toca la caché
     de sombreadores de los juegos, los volcados de pantallazos azules, Prefetch, el registro ni los navegadores.

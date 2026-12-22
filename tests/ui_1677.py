@@ -14,14 +14,12 @@ def a():
 def b():
   try:
     w = [x for x in root.winfo_children() if x.winfo_class() == "Toplevel" and "PC Manager" in x.title()][0]
-    h = w.winfo_children()[0]
-    assert h.winfo_class() == "Frame" and h.winfo_ismapped()
-    lab, cv = h.winfo_children()[0], h.winfo_children()[1]
-    lab.event_generate("<ButtonPress-1>", x=40, y=10); root.update()
+    nv, cv = root._pcm.adv_nav, root._pcm.adv_canvas              # 1.80.0: todo dibujado; se arrastra desde arriba
+    nv.event_generate("<Button-1>", x=40, y=10); root.update()
     assert MOV and MOV[-1] is w
-    W = int(cv.cget("width"))
+    W = cv.winfo_width()
     cv.event_generate("<Motion>", x=W - 5, y=10); root.update()
-    assert any(cv.itemcget(i, "fill") == "#c42b1c" for i in cv.find_all() if cv.type(i) == "rectangle")
+    assert any(cv.itemcget(i, "fill") == "#c42b1c" for i in cv.find_withtag("opx") if cv.type(i) == "rectangle")
     cv.event_generate("<ButtonPress-1>", x=W - 5, y=10); cv.event_generate("<ButtonRelease-1>", x=W - 5, y=10); root.update()
     assert w.state() == "withdrawn", w.state()
     # Opciones: también con barra propia (solo cerrar)
