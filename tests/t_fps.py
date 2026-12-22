@@ -60,7 +60,7 @@ txt, verdict = d.build_report({"ram": [{"ConfiguredClockSpeed": 6000, "Capacity"
 sec = txt[txt.index("FPS (PresentMon)"):txt.index("PENDIENTE")]
 print(sec)
 assert "Caídas (peores primero" in sec and "causa: CPU" in sec and "causa: GPU al límite" in sec and re.search(r"Trabas: \d+ \(\d+ que se notan, >= 50 ms\) con 3 cuadros lentos", sec) is not None
-assert "[INFO] FPS en bf6.exe" in txt and "[INFO] Quién limita los cuadros" in txt and "[INFO] Caídas de FPS — 2 caída(s)" in txt
+assert "[INFO] FPS en Battlefield 6" in txt and "[INFO] Quién limita los cuadros" in txt and "[INFO] Caídas de FPS — 2 caída(s)" in txt
 print("veredicto:", verdict)
 
 # --- 2) casos límite
@@ -88,7 +88,7 @@ p7 = os.path.join(tmp, "solo.csv")
 with open(p7, "w", newline="") as f:
     w = csv.writer(f); w.writerow(["Application","CPUStartQPCTime","MsBetweenPresents"])
     for i in range(500): w.writerow(["chrome.exe", "%.3f" % (qpc0 + i*10), "10"])
-assert d.parse_presentmon_csv(p7, qpc0, wall0)[2] == "chrome.exe"; print("solo apps no-juego: OK")
+r7 = d.parse_presentmon_csv(p7, qpc0, wall0); assert r7[0] == [] and r7[2] is None and "ningún juego" in r7[3]; print("solo apps no-juego: OK")
 
 # --- 3) descarga simulada
 d.tools_dirs = lambda: [os.path.join(tmp, "herr")]

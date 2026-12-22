@@ -17,6 +17,12 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.77.0 Medir un juego, revisado con partidas reales. Informe nuevo: arriba lo dice en pocas palabras, con los colores del
+         programa y lo técnico plegado abajo. Si en una caída el procesador y la placa estaban los dos al límite, lo dice
+         (antes culpaba a uno solo). Las trabas que coinciden con un cambio de escena se marcan como normales. Si la
+         medición no puede empezar o no sirve, avisa por qué en vez de mostrar "listo". Al terminar de medir, Informes
+         quedaba en "Leyendo tus informes…". Mi PC: los tres botones de arriba, en el estilo del resto. Si no había un juego abierto, no
+         mide otro programa. Los gráficos cortan la línea cuando no hubo datos. Cancelar enseguida no deja archivos.
   1.76.0 Sin la barra de carga al medir: la tarjeta dice "Midiendo el juego, 12:03" con los botones Terminar y Cancelar, y
          en Red y Chequeo el avance se ve en el mismo dibujo (con su porcentaje y Cancelar). Juegos: ya no queda vacío
          abajo (cómo te anduvo cada juego y horas en Steam), y un juego medido antes muestra esa medición en vez de decir
@@ -654,7 +660,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.76.0"
+VERSION = "1.77.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -8139,6 +8145,8 @@ class PresentMonCapture:
             time.sleep(2.0)
             if self.proc.poll() is None or try_args is args:
                 break
+            if "access denied" in self.log_tail().lower():
+                break                                  # falta permiso: probar sin la opción no cambia nada
             self._close_log()                          # versión vieja de PresentMon sin esa opción: sin ella
             log_event("WARN", "PresentMon no aceptó --set_circular_buffer_size; se mide con el búfer de fábrica",
                       context=self.log_tail())
@@ -8696,9 +8704,13 @@ def parse_presentmon_csv(path, qpc0_ms, wall0, wall1=None, game=None, anchor_end
     if game:
         cands = [a for a in per_app if a.lower() == game.lower()]
     else:
-        cands = [a for a in per_app if a.lower() not in NOT_GAMES]
+        cands = []
     if not cands:
-        cands = list(per_app)
+        cands = [a for a in per_app if a.lower() not in NOT_GAMES and inf_es_juego(a)]
+    if not cands:                      # nunca se mide otro programa como si fuera un juego
+        otros = sorted(per_app, key=lambda a: -per_app[a])[:3]
+        return [], per_app, None, ("No se encontró ningún juego abierto. Lo único que dibujaba era: %s. Tocá Medir un juego, "
+                                   "abrí el juego y jugá unos minutos." % ", ".join(game_label(a) for a in otros))
     gname = max(cands, key=lambda a: per_app[a])
     rows = [r for r in rows_by_app[gname]]
     notes = []
@@ -9079,6 +9091,7 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
         out.append({"start": e["start"], "end": e["end"], "min_fps": min(e["fps"]),
                     "avg_fps": sum(e["fps"]) / len(e["fps"]), "cause": dom,
                     "cause_pct": (100.0 * kc[dom] / tot) if tot else None,
+                    "parte": {k: 100.0 * v / max(1, sum(c.values())) for k, v in c.items()},
                     "gpu_load": sens_avg(e["start"], e["end"], "gpu_load"),
                     "cpu_max": sens_avg(e["start"], e["end"], "cpu_max"),
                     "cpu_temp": sens_avg(e["start"], e["end"], "cpu_temp")})
@@ -9185,6 +9198,12 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
         short = e["end"] - e["start"] <= 1 and any(k in spike_secs for k in range(e["start"], e["end"] + 2))
         if short or (missing > 0 and lost >= 0.5 * missing):
             e["cause"], e["cause_pct"] = "tiron", None
+        elif e["cause"] in ("cpu", "gpu"):
+            # 1.77.0: los dos a la par. Si en esa caída una buena parte de los cuadros la frenó cada uno (y el sensor no
+            # muestra la placa descansando), culpar a uno solo sería engañoso.
+            p_ = e["parte"]
+            if min(p_.get("cpu", 0), p_.get("gpu", 0)) >= 25 and (e["gpu_load"] is None or e["gpu_load"] >= 88):
+                e["cause"], e["cause_pct"] = "ambos", None
     ev_c = {}
     for e in out:
         ev_c[e["cause"]] = ev_c.get(e["cause"], 0) + 1
@@ -9288,7 +9307,7 @@ def spike_summary(fp):
     return "; ".join(parts), main
 
 
-CAUSE_TXT = {"gpu": "GPU al límite", "cpu": "CPU (no prepara los cuadros a tiempo)",
+CAUSE_TXT = {"ambos": "CPU y GPU al límite a la vez", "gpu": "GPU al límite", "cpu": "CPU (no prepara los cuadros a tiempo)",
              "tope": "tope de FPS del juego (el juego se limita a sí mismo)",
              "tiron": "un tirón (un cuadro trabado bajó ese segundo)",
              "nogpu": "no es la GPU (probablemente CPU o tope de FPS)",
@@ -9840,7 +9859,7 @@ def sysplay_findings(fp):
             n_slow = (sp.get("ctx_count") or {}).get("disco", 0)
             slow = sp["lat_p95"] >= DISK_SLOW_MS or n_slow > 0
             F.append((WARN if slow else OK, "Disco del juego (%s)" % where,
-                      "Leyó %.0f MB/s en promedio (pico %.0f MB/s). Cada lectura tardó %.1f ms en promedio y hasta %.0f ms en "
+                      "Leyó %.0f MB/s en promedio (pico %.0f MB/s). Cada lectura tardó %.1f ms en promedio y hasta %.1f ms en "
                       "el peor segundo; ocupado hasta %.0f %%.%s" % (
                           sp.get("read_avg", 0), sp.get("read_max", 0), sp["lat_avg"], sp.get("lat_max") or 0,
                           sp.get("busy_max") or 0,
@@ -10003,6 +10022,90 @@ def game_disk_media(letter, sysinfo):
     return m if m in ("SSD", "HDD") else None
 
 
+ESCENA_S = 5.0            # una traba a menos de esto de una pausa del servidor = cambio de escena
+
+
+def marcar_escenas(fp):
+    """Trabas que se notan justo cuando el servidor también mandó mucho menos datos: reaparición, cambio de ronda o de
+    mapa. Ahí el juego carga y es normal que se frene. Deja fp["escenas"] = cuántas. Lógica pura."""
+    ts = [g[0] for p in ((fp or {}).get("matchnet") or {}).get("peers") or [] for g in p.get("gap_at") or []
+          if (p.get("rate") or 0) >= 25]                 # solo la conexión de la partida (no voz ni datos sueltos)
+    n = 0
+    for e in (fp or {}).get("spike_episodes") or []:
+        e["escena"] = bool(ts) and e.get("ctx") not in ("disco", "ram", "vram") and any(
+            e["start"] - ESCENA_S <= t <= e["end"] + ESCENA_S for t in ts)
+        if e["escena"]:
+            e["ctx_txt"] = "cambio de escena o reaparición: el servidor también mandó menos datos (normal)"
+            n += bool(e.get("notable"))
+    if fp:
+        fp["escenas"] = n
+    return n
+
+
+def _coma(x, dec=0):
+    return (("%." + str(dec) + "f") % x).replace(".", ",")
+
+
+def resumen_claro(fp):
+    """Lo importante de la partida en frases cortas: (título, nivel ok/warn/bad, [frases]). Lógica pura."""
+    col, _w = session_grade(fp)
+    niv = {"#1f9d55": "ok", "#d03b3b": "bad"}.get(col, "warn")
+    tit = {"ok": "Anduvo muy bien", "warn": "Anduvo bien, con caídas", "bad": "Anduvo flojo"}[niv]
+    nt_ = (fp.get("notable_episodes") or 0) - (fp.get("escenas") or 0)
+    if niv == "ok" and (spikes_significant(fp) or nt_ / max(1.0, (fp.get("play_duration") or 60) / 60.0) >= 1):
+        niv, tit = "warn", "Buenos FPS, pero con trabas"
+    F = []
+    t = "Promedio de %.0f FPS; en los peores momentos bajó a %.0f." % (fp["avg_fps"], fp["low1_fps"])
+    if fp.get("target_is_cap"):
+        t += " El juego está limitado a %d, así que nunca va a pasar de ahí." % fp["target"]
+    F.append(t)
+    sh = fp.get("share") or {}
+    cpu = sh.get("cpu", 0) + sh.get("nogpu", 0)
+    if sh.get("tope", 0) >= 50:
+        F.append("A tu PC le sobra potencia para este juego: casi todo el tiempo lo frenó el límite de FPS.")
+    elif min(cpu, sh.get("gpu", 0)) >= 25:
+        F.append("El procesador y la placa de video trabajan parejos: ninguno está de más.")
+    elif sh.get("gpu", 0) >= 50:
+        F.append("Lo que más lo frena es la placa de video: para más FPS, bajá los gráficos.")
+    elif cpu >= 50:
+        F.append("Lo que más lo frena es el procesador: bajar los gráficos casi no ayuda.")
+    ev = [e for e in fp.get("events") or [] if e["cause"] != "tiron"]
+    if ev:
+        e = max(ev, key=lambda x: x["end"] - x["start"])
+        d = e["end"] - e["start"] + 1
+        F.append("%s de FPS; la más larga duró %d segundo%s (a las %s) y bajó a %d." % (
+            "Hubo 1 caída" if len(ev) == 1 else "Hubo %d caídas" % len(ev), d, "" if d == 1 else "s", _hms(e["start"])[:5], e["min_fps"]))
+    else:
+        F.append("No hubo caídas de FPS para preocuparse.")
+    nn = fp.get("notable_episodes") or 0
+    if nn:
+        w = max((e for e in fp.get("spike_episodes") or [] if e.get("notable")), key=lambda x: x["worst"])
+        t = "%s; la peor congeló la imagen %s segundos (a las %s)." % (
+            "Hubo 1 traba que se nota" if nn == 1 else "Hubo %d trabas que se notan" % nn, _coma(w["worst"] / 1000.0, 2), _hms(w["worst_t"])[:5])
+        if fp.get("escenas"):
+            t += " %s con un cambio de escena o una reaparición: ahí es normal que se frene." % (
+                "%s %d coincide%s" % ("De esas," if fp["escenas"] < nn else "Las", fp["escenas"], "" if fp["escenas"] == 1 else "n"))
+        F.append(t.replace("Las 1 coincide", "Coincide"))
+    else:
+        F.append("No hubo trabas que se noten.")
+    np = fp.get("netplay") or {}
+    gw, ine = np.get("gw_st") or {}, np.get("inet_st") or {}
+    if ine.get("med") is not None:
+        if (gw.get("loss_pct") or 0) >= 1 or np.get("bad_lan"):
+            F.append("La red de tu casa tuvo cortes: probá con cable o cambiá el cable o el puerto del router.")
+        elif np.get("bad"):
+            n = len(np["bad"])
+            F.append("Tu red de casa anduvo bien. Internet, con %.0f ms, tuvo %s con saltos o pérdidas." % (
+                ine["med"], "1 momento" if n == 1 else "%d momentos" % n))
+        else:
+            F.append("La conexión anduvo bien: %.0f ms y sin saltos." % ine["med"])
+    tc = [v[2] for v in (fp.get("sens_sec") or {}).values() if v and v[2] is not None]
+    if tc:
+        F.append("El procesador llegó a %.0f °C: %s" % (max(tc), "está bien." if max(tc) < 85 else (
+            "es alto, revisá la refrigeración." if max(tc) >= 92 else "un poco alto, pero dentro de lo normal.")))
+    return tit, niv, F
+
+
 def fps_recommendations(fp, sysinfo=None):
     """Recomendaciones según lo medido. Reglas simples y explícitas: orientan, no reemplazan probar."""
     R = []
@@ -10027,6 +10130,10 @@ def fps_recommendations(fp, sysinfo=None):
     vend = gpu_vendor(sysinfo)
     vrr = VRR_TXT.get(vend, "FreeSync / G-SYNC (VRR)")
     ups = UPSCALE_TXT.get(vend, "escalado (FSR, DLSS o XeSS según tu placa) en calidad")
+    if sum(1 for e in ev if e["cause"] == "ambos") >= max(3, 0.4 * len(ev)):
+        R.append("En las caídas más largas el procesador y la placa de video estaban los dos al límite: bajá un poco los "
+                 "gráficos (sombras, efectos) y también lo que carga el procesador (destrucción, distancia de objetos). Tocar "
+                 "una sola de las dos cosas casi no se va a notar.")
     if ev and ev_cpu >= max(1, 0.6 * len(ev)) and cpu_pattern:
         if gpu_mostly:
             R.append("Las caídas fueron mayormente del procesador, aunque el resto del tiempo limita la GPU: para esas "
@@ -10170,7 +10277,10 @@ def fps_recommendations(fp, sysinfo=None):
             R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
     if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not fixes_ and not (
             rate_after >= 1.0 and spike_summary(fp)[1] == "juego"):
-        if "nada" not in cc:
+        if (fp.get("escenas") or 0) >= 0.5 * max(1, fp.get("notable_episodes") or 0):
+            R.append("Casi todas las trabas que se notan coinciden con un cambio de escena o una reaparición: el juego carga y "
+                     "no hay nada que corregir en tu PC.")
+        elif "nada" not in cc:
             R.append("Las trabas que se notan pasaron mientras el juego cargaba datos y el disco respondió bien, con RAM de "
                      "sobra: no es el SSD ni la RAM; es el juego cargando (mapa, personajes, efectos) y suele pasar al "
                      "entrar a una partida o cambiar de zona.")
@@ -15422,15 +15532,13 @@ def compare_lines(fp, prev):
 
 HTML_TEMPLATE = r"""<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Informe de juego</title>
+<title>__TITLE__: informe de la partida</title>
 <style>
-:root{color-scheme:light;--page:#f9f9f7;--surface:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--muted:#898781;--grid:#e1e0d9;
---axis:#c3c2b7;--s1:#2a78d6;--s2:#eb6834;--warn:#fab219;--crit:#d03b3b;--good-text:#006300;--ring:rgba(11,11,11,.10)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--page:#0d0d0d;--surface:#1a1a19;--ink:#f0efec;
---ink2:#c3c2b7;--muted:#898781;--grid:#2c2c2a;--axis:#383835;--s1:#3987e5;--s2:#d95926;--good-text:#0ca30c;--ring:rgba(255,255,255,.10)}}
-:root[data-theme="dark"]{color-scheme:dark;--page:#0d0d0d;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--muted:#898781;
---grid:#2c2c2a;--axis:#383835;--s1:#3987e5;--s2:#d95926;--good-text:#0ca30c;--ring:rgba(255,255,255,.10)}
-*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+:root{color-scheme:dark;--page:#171d25;--surface:#1f2c3a;--ink:#f0f4f8;--ink2:#c0cfdc;--muted:#8a9bac;--grid:#2d3f52;--axis:#3c5167;
+--s1:#66c0f4;--s2:#ff9a3c;--warn:#ffc82e;--crit:#ff6b6b;--good-text:#8fe05a;--ring:#2f4459}
+@media print{:root{color-scheme:light;--page:#fff;--surface:#fff;--ink:#0b0b0b;--ink2:#444;--muted:#777;--grid:#ddd;--axis:#bbb;--s1:#1d6fc4;
+--s2:#c9540f;--good-text:#006300;--ring:#ccc}body{background:#fff!important}}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#22364b 0,#1b2838 420px,#171d25 1100px) no-repeat var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1100px;margin:0 auto;padding:24px 16px 48px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px}
 .sub{color:var(--ink2);margin:0}.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:16px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:16px}
@@ -15446,11 +15554,13 @@ th{color:var(--ink2);font-weight:600}.wrap{overflow-x:auto}ul{margin:0;padding-l
 border-radius:999px;background:var(--surface);border:1px solid var(--ring);font-size:13px}.light small{color:var(--ink2)}
 .dot{width:12px;height:12px;border-radius:50%;background:var(--muted)}.light.g .dot{background:#1f9d55;box-shadow:0 0 6px #1f9d5588}
 .light.y .dot{background:var(--warn);box-shadow:0 0 6px #fab21988}.light.r .dot{background:var(--crit);box-shadow:0 0 6px #d03b3b88}
+.resumen{margin-top:16px;border-left:5px solid var(--warn);padding:18px 22px}.resumen h2{margin:0 0 8px;font-size:24px}.resumen li{margin:6px 0;font-size:16px}
+.resumen.ok{border-left-color:#8fe05a}.resumen.bad{border-left-color:var(--crit)}
 .sev{font-weight:600}.sev.CRÍTICO{color:var(--crit)}.note{color:var(--muted);font-size:13px}
 details summary{cursor:pointer;color:var(--ink2)}.badge{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--ring);font-size:12px;color:var(--ink2)}
 </style></head><body><main>
 <h1>__ICON____TITLE__</h1><p class="sub">__SUBTITLE__</p>
-__LIGHTS__<div class="tiles">__TILES__</div>
+__RESUMEN__<div class="tiles">__TILES__</div>
 <h2>Qué hacer</h2><div class="card"><ul>__RECS__</ul></div>
 <h2 id="c1h">FPS por segundo</h2><div class="card chart" id="c1"><div class="note">Línea punteada: objetivo de __TARGET__ FPS. Bandas amarillas: caídas detectadas. Bandas grises: fuera de la partida, no se cuentan (pasá el mouse para ver el detalle).</div><div class="tip"></div></div>
 <h2>Uso de CPU y GPU</h2><div class="card chart" id="c2"><div class="legend"><span><span class="key" style="background:var(--s1)"></span>Hilo del CPU más cargado</span><span><span class="key" style="background:var(--s2)"></span>GPU</span></div><div class="tip"></div></div>
@@ -15458,7 +15568,7 @@ __MEMORY__
 <h2>Caídas de FPS</h2><div class="card wrap">__EVENTS__</div>
 <h2>Trabas (tirones)</h2><div class="card wrap">__SPIKES__</div>
 __COMPARE__
-<h2>Sistema y estabilidad</h2><div class="card"><p><b>__VERDICT__</b></p><ul>__FINDINGS__</ul><p class="note">__SYSTEM__</p></div>
+<h2>Estado de la PC</h2>__LIGHTS__<div class="card" style="margin-top:12px"><details><summary>Ver todo lo que se revisó (técnico)</summary><p><b>__VERDICT__</b></p><ul>__FINDINGS__</ul><p class="note">__TEC__</p><p class="note">__SYSTEM__</p></details></div>
 <h2>Datos</h2><div class="card"><details><summary>__TABLE_TITLE__</summary><div class="wrap">__TABLE__</div></details></div>
 <p class="note">Generado por Diagnóstico de PC y juegos __VERSION__. La causa de cada caída se estima por cuadro (tiempo de CPU y de GPU medido por PresentMon); es una orientación, no una medición exacta.</p>
 </main>
@@ -15507,15 +15617,15 @@ function all(){const inOut=t=>(D.out||[]).some(b=>t>=b[0]&&t<=b[1]);const mx=Mat
 if(D.bin>1){const h=document.getElementById('c1h');if(h)h.textContent='FPS a lo largo de la partida';
  const n=document.querySelector('#c1 .note');if(n)n.textContent='La partida es larga: cada punto resume '+D.bin+' segundos. Línea: el promedio; sombreado: del mínimo al máximo de ese tramo (ahí se ven las caídas). '+n.textContent}
 all();let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(all,150)});
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',all);
 </script></body></html>"""
 
 
-CAUSE_NOTE = {"cpu": "CPU: el procesador no preparó los cuadros a tiempo (la placa de video esperaba).",
+CAUSE_NOTE = {"ambos": "Los dos: el procesador y la placa de video estaban al límite a la vez, ninguno esperaba al otro.",
+              "cpu": "CPU: el procesador no preparó los cuadros a tiempo (la placa de video esperaba).",
               "gpu": "GPU: la placa de video estuvo al límite (trabajó casi todo el tiempo de cada cuadro).",
               "tiron": "Tirón: un cuadro trabado bajó el promedio de ese segundo; el detalle está en Trabas.",
               "tope": "Tope de FPS: el juego se limitó a sí mismo."}
-CAUSE_SHORT = {"gpu": "GPU", "cpu": "CPU", "nogpu": "No es la GPU", "otro": "Otro", "tope": "Tope de FPS", "tiron": "Tirón", "?": "—"}
+CAUSE_SHORT = {"ambos": "Los dos al límite", "gpu": "GPU", "cpu": "CPU", "nogpu": "No es la GPU", "otro": "Otro", "tope": "Tope de FPS", "tiron": "Tirón", "?": "—"}
 # En un tirón el cuadro largo casi siempre se ve "del lado del CPU": el juego se trabó cargando datos o sombreadores,
 # no es que al procesador le falte potencia. Por eso los tirones usan su propio texto.
 SPIKE_TXT = {"gpu": "la GPU tardó en dibujar ese cuadro", "?": "sin datos"}
@@ -15584,7 +15694,7 @@ def lights_html(lights):
 
 def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
     E = _html.escape
-    game = fp.get("game") or "juego"
+    game = game_label(fp.get("game"))
     when = datetime.datetime.fromtimestamp(fp["per_sec"][0][0]).strftime("%d/%m/%Y %H:%M") if fp.get("per_sec") else ""
 
     def tile(lab, val, dl=""):
@@ -15606,6 +15716,8 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
     if sh:
         k = max(("gpu", "cpu", "nogpu", "otro", "tope"), key=lambda x: sh.get(x, 0))
         lim = CAUSE_SHORT[k]
+        if sh.get("tope", 0) < 50 and min(sh.get("cpu", 0) + sh.get("nogpu", 0), sh.get("gpu", 0)) >= 25:
+            lim = "Los dos"
     tiles = "".join([
         tile("FPS promedio" + (" (reales)" if fp.get("gen_frames") else ""), "%.0f" % fp["avg_fps"],
              E("Se ven ~%.0f con generación de cuadros" % fp["shown_fps"]) if fp.get("gen_frames") else delta("avg_fps")),
@@ -15679,9 +15791,10 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
     osm = out_summary(fp)
     if fp.get("display"):
         extra.insert(0, "Resolución: " + display_text(fp["display"]))
-    sub = "%s · %s · %s jugados · %d cuadros%s%s" % (game, when, fmt_dur(fp.get("play_duration", fp["duration"])),
-                                                   fp.get("frames_play", fp["frames"]), (" · " + osm) if osm else "",
-                                                   (" · " + " · ".join(extra)) if extra else "")
+    sub = "%s, %s de juego" % (when, human_dur(fp.get("play_duration", fp["duration"])))
+    tec = " · ".join(["%d cuadros medidos" % fp.get("frames_play", fp["frames"])] + ([osm] if osm else []) + extra)
+    rt_, rn_, rf_ = resumen_claro(fp)
+    resu = '<div class="card resumen %s"><h2>%s</h2><ul>%s</ul></div>' % (rn_, E(rt_), "".join("<li>%s</li>" % E(x) for x in rf_))
     sens = fp.get("sens_sec") or {}
     memsec = fp.get("mem_sec") or {}
     ps_full_for_table = []
@@ -15735,6 +15848,13 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
                      '<div class="card" style="margin-top:12px"><ul>%s</ul></div>') % (
             min(300, max(40, int((max((nst.get("p95") or 20) * 2, nst.get("max") or 0) + 19) // 20 * 20))),
             "".join("<li><b>%s</b> — %s%s</li>" % (E(t_), E(d_), (" <i>→ %s</i>" % E(a_)) if a_ else "") for _s, t_, d_, a_ in rows_))
+    if lo_ is None:                      # sin datos por más de 2 segundos (se cerró el juego): la línea se corta
+        con_ = []
+        for r in ps:
+            if con_ and r[0] - con_[-1][0] > 2:
+                con_.append([con_[-1][0] + 1] + [None] * (len(r) - 1))
+            con_.append(r)
+        ps = con_
     data = {"ps": ps, "bin": bin_, "target": fp["target"], "ev": [[e["start"], e["end"], e["min_fps"],
                                                       "mín %d FPS, %s" % (e["min_fps"], CAUSE_TXT.get(e["cause"], e["cause"]))] for e in ev],
             "out": [[a, b, OUT_REASON_TXT.get(r, r)] for a, b, r in (fp.get("out_ranges") or [])]}
@@ -15750,7 +15870,7 @@ def build_html_report(fp, verdict, findings, sysinfo, prev, recs):
     except Exception:
         log_event("WARN", "No se pudo poner el ícono del juego en el informe", sys.exc_info())
     out = out.replace("__ICON__", icon_html)
-    for k, v in (("__LIGHTS__", lights_html(status_lights(fp, findings))), ("__TITLE__", E("Informe de rendimiento — %s" % game)), ("__SUBTITLE__", E(sub)), ("__TILES__", tiles),
+    for k, v in (("__LIGHTS__", lights_html(status_lights(fp, findings))), ("__TITLE__", E(game)), ("__SUBTITLE__", E(sub)), ("__RESUMEN__", resu), ("__TEC__", E(tec)), ("__TILES__", tiles),
                  ("__RECS__", "".join("<li>%s</li>" % E(r) for r in recs)), ("__TARGET__", str(fp["target"])),
                  ("__EVENTS__", events), ("__SPIKES__", spikes), ("__MEMORY__", mem_html), ("__COMPARE__", cmp_html), ("__VERDICT__", E(verdict)),
                  ("__FINDINGS__", fnd), ("__SYSTEM__", E(" · ".join(x for x in sysl if x))), ("__TABLE__", table), ("__TABLE_TITLE__", table_title),
@@ -15768,7 +15888,7 @@ def fps_findings(fp):
                else "Probá 'Reanalizar última captura de FPS'; si sigue igual, pasame este informe y el error_log.txt.")
         F.append((WARN, "Medición de FPS", fp["error"], act))
         return F
-    F.append((INFO, "FPS en %s" % (fp.get("game") or "el juego"),
+    F.append((INFO, "FPS en %s" % (game_label(fp["game"]) if fp.get("game") else "el juego"),
               "Promedio %.0f, 1%% bajo %.0f, 0.1%% bajo %.0f. Por debajo de %d FPS%s el %.0f %% de los segundos jugados.%s" % (
                   fp["avg_fps"], fp["low1_fps"], fp["low01_fps"], fp["target"],
                   " (el tope del propio juego)" if fp.get("target_is_cap") else
@@ -17783,7 +17903,7 @@ def build_ui():
 
         def _more_shown(s):
             return (s._more is not None and s._state == "normal" and s._text == s._base_text
-                    and PGC["card"] is not s)
+                    and (PGC["card"] is not s or (s._prog() == "done" and (s._hero or s._barra))))
 
         def _prog(s):
             """'run' (tarea en curso), 'done' (terminó, se ve unos segundos) o None."""
@@ -17842,7 +17962,8 @@ def build_ui():
             tw = max(px(80), x1 - tx - pad - (s._more_w if s._more_shown() else 0) - cz_)
             # botón de la derecha, como en Steam (verde el principal, azul los demás); toda la tarjeta sigue siendo
             # el botón: esto solo deja claro qué hace. Mientras corre algo, no va.
-            cta_ = CARD_CTA.get(s._base_text) if (on and not s._prog() and s._text == s._base_text
+            cta_ = CARD_CTA.get(s._base_text) if (on and (not s._prog() or (     # ya terminó: se puede volver a medir
+                s._prog() == "done" and (s._hero or s._barra))) and s._text == s._base_text
                                                    and s._state == "normal") else None
             s._cta_box = None
             olab_ = "Cancelar" if s._cancel_shown() else "Opciones"
@@ -19115,26 +19236,25 @@ def build_ui():
             if tag == "dyn":
                 MPC["labs"][k_] = i_
 
-    # 1.71.0: las herramientas de Mi PC, grandes y con color, arriba de todo
-    MPC_HERR = ((BTN_REFRESH, "Refrescar PC", "Libera RAM y temporales", "#22c072", lambda: card_go(BTN_REFRESH)),
-                (BTN_PCM, "PC Manager", "Limpieza y programas de inicio", "#1fb6d6", lambda: open_pcm()),
-                (BTN_PANEL, "Ver la PC en el celular", "Temperaturas y FPS en vivo", "#7c74ff", lambda: panel_guia()))
+    # 1.71.0: las herramientas de Mi PC, grandes, arriba de todo
+    MPC_HERR = ((BTN_REFRESH, "Refrescar PC", "Libera RAM y temporales", lambda: card_go(BTN_REFRESH)),
+                (BTN_PCM, "PC Manager", "Limpieza y programas de inicio", lambda: open_pcm()),
+                (BTN_PANEL, "Ver la PC en el celular", "Temperaturas y FPS en vivo", lambda: panel_guia()))
 
     def mipc_herr(d_, tag="dyn", sobre=False):
-        """Un botón grande: ícono, nombre y para qué sirve, con el color de la herramienta. d_: (x, y, w, h, n, elegir)."""
+        """Un botón grande: ícono, nombre y para qué sirve. 1.77.0: como las tarjetas de Inicio y del panel (azul acero,
+        ícono de un solo color y borde celeste al pasar el mouse). d_: (x, y, w, h, n, elegir)."""
         x, y, w_, h_, n_, el_ = d_
-        clave, tit_, des_, col, _fn = MPC_HERR[n_]
-        base0, base1 = ("#1f2f41", "#17222f") if DK else ("#ffffff", "#f1f5fa")
-        c0 = mix_color(base0, col, 0.46 if sobre else 0.32)
-        c1 = mix_color(base1, col, 0.24 if sobre else 0.14)
-        bo_ = mix_color(base0, col, 1.0 if sobre else 0.62)
-        m_ = px(8) if sobre else 0
-        deck.create_image(x - m_, y - m_, anchor="nw", tags=(tag,), image=deck_img(
-            ("herr", w_, h_, c0, c1, bo_, m_), lambda: photo_rgba(*card_rgba(
-                w_, h_, px(10), m_, c0, c1, bo_, glow=col if m_ else None, glow_a=0.45, bw=max(1.0, px(1.2))))))
-        ic_ = BTN_ICON[clave]
+        clave, tit_, des_, _fn = MPC_HERR[n_]
+        az_ = "#66c0f4" if DK else UI_ACCENT
+        if DK:
+            c0, c1, bo_ = ("#2c4459", "#22364a", az_) if sobre else ("#24354a", "#1c2937", "#2f4860")
+        else:
+            c0, c1, bo_ = ("#ffffff", "#eef5fc", az_) if sobre else ("#ffffff", "#f1f5fa", "#d5dae2")
+        deck.create_image(x, y, anchor="nw", tags=(tag,), image=deck_img(
+            ("herr", w_, h_, c0, c1, bo_), lambda: photo_rgba(*card_rgba(w_, h_, px(R_CARD), 0, c0, c1, bo_, bw=max(1.0, px(1.2))))))
         deck.create_image(x + px(14) + px(22), y + h_ // 2, tags=(tag,),
-                          image=T(ic_, 44) if has_tile(ic_) else I(ic_, 24, "#ffffff"))
+                          image=I(BTN_ICON[clave], 30, "#ffffff" if (sobre and DK) else az_))
         tx_ = x + px(14) + px(44) + px(13)
         an_ = (el_[0] if el_ else x + w_) - tx_ - px(10)
         lh1, lh2 = F_BARRA.metrics("linespace"), F_DESC.metrics("linespace")
@@ -19166,7 +19286,7 @@ def build_ui():
                              ("Elegir", lambda: rf_open(), "Elegir", STEAM_GRIS, False)))
             d_ = (x_, y_, an_, h_, n_, el_)
             mipc_herr(d_)
-            hits.append(((x_, y_, x_ + an_, y_ + h_), "pct", (MPC_HERR[n_][1], d_, MPC_HERR[n_][4])))
+            hits.append(((x_, y_, x_ + an_, y_ + h_), "pct", (MPC_HERR[n_][1], d_, MPC_HERR[n_][3])))
         return fin_ + px(18)
 
     def mipc_draw(y, W, hits):
@@ -19975,6 +20095,8 @@ def build_ui():
         suave_ = mix_color(UI_MUT, CARD_FG, 0.45)
         lh_ = lambda f_: f_.metrics("linespace")
         if d_ is None:
+            if not INF["busy"]:                   # se llegó acá sin pasar por el menú
+                inf_refrescar()
             T_(px(2), y, "Leyendo tus informes…", F_BARRA, CARD_FG)
             return y + px(60)
         juegos_ = d_["juegos"]
@@ -20950,7 +21072,10 @@ def build_ui():
         old = PGC["card"]
         PGC["card"] = c_
         if c_ is not None and old is not c_ and c_._base_text not in NAV_CARDS.get(NAV["page"], ()):
-            NAV["page"] = nav_page_of(c_)         # empezó una tarea: se ve su sección (con su barra de progreso)
+            NAV["page"] = nav_page_of(c_)         # empezó una tarea: se ve su sección
+            if NAV["page"] == "informes":         # recién se midió: se muestra esa partida
+                INF.update(game=None, sel=None, cmp=None, elige=False)
+                inf_refrescar()
         if old is not c_ or c_ is not None:
             deck_render()                         # el alto de la tarjeta cambia: una sola vez al empezar/terminar
 
@@ -24057,6 +24182,7 @@ def build_ui():
             say("Hay otra tarea en curso; esperá a que termine.")
             return
         S["busy"] = True
+        S["falla"] = None
         ensure_poll()
         ev = threading.Event()
         S["bg_cancel"] = ev
@@ -24567,6 +24693,7 @@ def build_ui():
                             log_event("ERROR", "No se pudo analizar la conexión de la partida", sys.exc_info())
                     elif getattr(pm, "mn_why", ""):
                         S["fps"]["matchnet"] = {"error": pm.mn_why}
+                    marcar_escenas(S["fps"])
                     if not frames:
                         S["fps"]["error"] = note + " Registro de PresentMon: " + pm.log_tail()
                     else:
@@ -24591,6 +24718,8 @@ def build_ui():
                 except Exception as e:
                     log_event("ERROR", "No se pudo analizar el CSV de PresentMon", sys.exc_info(), context=pm.csv_path)
                     S["fps"] = {"error": "No se pudo leer la captura de cuadros (%s). Registro de PresentMon: %s" % (e, pm.log_tail())}
+                if (S["fps"] or {}).get("error"):
+                    S["falla"] = ("La medición no sirvió.", S["fps"]["error"].split(" Registro de PresentMon:")[0])
                 q.put(("game_done",))
             bg(finish, "Analizando la partida", done_msg="Partida analizada")
             return
@@ -24617,12 +24746,17 @@ def build_ui():
             if exe:
                 ensure_sensors(pref)
             if not exe:
-                q.put(("log", "No se pudo preparar la medición de FPS: %s" % err))
+                S["falla"] = ("No se pudo medir.", str(err))
                 return
             cap = PresentMonCapture(exe)
             if not cap.start():
                 h_ = presentmon_start_help(cap.error)
-                q.put(("log", cap.error + ((" → " + h_) if h_ else "")))
+                q.put(("log", cap.error))
+                S["falla"] = ("No se pudo medir.", h_ or cap.error)
+                try:
+                    shutil.rmtree(cap.out_dir)                 # quedó vacía: solo el registro, que ya está en error_log.txt
+                except OSError:
+                    pass
                 return
             try:
                 cap.disk_temp_start = disk_temps()        # una sola lectura al empezar (y otra al terminar)
@@ -24720,7 +24854,9 @@ def build_ui():
         if pm_ is None:
             return
         if confirm and not messagebox.askyesno(
-                APP_TITLE, "¿Cancelar la medición?\n\nLos datos grabados hasta ahora quedan guardados sin analizar.",
+                APP_TITLE, "¿Cancelar la medición?\n\n" + (
+                    "Recién empezaba: no se guarda nada." if time.time() - (pm_.wall0 or 0) < 60 else
+                    "Los datos grabados hasta ahora quedan guardados sin analizar."),
                 parent=root):
             btn_cancel.configure(state="normal")
             return
@@ -24732,8 +24868,15 @@ def build_ui():
                 S["auto_monitor"] = False
                 mon_.stop_event.set()
                 mon_.join(timeout=8)
+            dir_ = getattr(pm_, "out_dir", "")
+            if dir_ and os.path.basename(dir_).endswith("_captura") and pm_.wall1 and pm_.wall1 - (pm_.wall0 or 0) < 60:
+                try:
+                    shutil.rmtree(dir_)                # menos de un minuto: no sirve para analizar
+                    dir_ = ""
+                except OSError:
+                    log_event("WARN", "No se pudo borrar la medición cancelada", sys.exc_info(), context=dir_)
             P(op="handoff")
-            q.put(("game_cancelled", getattr(pm_, "out_dir", "")))
+            q.put(("game_cancelled", dir_))
         bg(stop_only, "Cancelando la medición")
 
     def on_reanalyze():
@@ -25201,8 +25344,8 @@ def build_ui():
                     btn_check.configure(state="normal")
                     btn_ram.configure(state="normal")
                     btn_mon.configure(text="Solo sensores (sin FPS)", state="normal")
-                    prog_done("cancel", "Medición cancelada", "Los datos quedaron sin analizar en: %s" % m[1])
-                    say("Medición cancelada. Los datos quedaron en %s; podés analizarlos con 'Reanalizar última captura de FPS'." % m[1])
+                    prog_done("cancel", "Medición cancelada", "Los datos quedaron sin analizar en: %s" % m[1] if m[1] else "")
+                    say("Medición cancelada." if not m[1] else "Medición cancelada. Los datos quedaron en %s; podés analizarlos con 'Reanalizar última captura de FPS'." % m[1])
                 elif kind == "game_done":
                     hud_close()
                     S["pm"] = None
@@ -25213,11 +25356,12 @@ def build_ui():
                     btn_check.configure(state="normal")
                     btn_ram.configure(state="normal")
                     btn_mon.configure(text="Solo sensores (sin FPS)", state="normal")
-                    say("Sesión de juego analizada. Generando el informe...")
                     refresh_last()
                     steam_refresh_async()
-                    S["report_after_idle"] = True
-                    S["open_html_after"] = True
+                    if not (S["fps"] or {}).get("error"):           # sin partida no hay informe que mostrar
+                        say("Sesión de juego analizada. Generando el informe...")
+                        S["report_after_idle"] = True
+                        S["open_html_after"] = True
                 elif kind == "ramtest_start":
                     S["mark"] = datetime.datetime.now()
                     S["ram_summary"] = None
@@ -25282,12 +25426,17 @@ def build_ui():
                             prog_done("ok", done_msg)                   # al abrir: no queda la barra llena a la vista
                             prog_fr.grid_remove()
                             msg_var.set("Listo para usar.")
+                        elif status == "ok" and S.get("falla"):         # terminó, pero no pudo hacer lo que se pidió
+                            prog_done("error", *S["falla"])
+                            say(" ".join(S["falla"]))
+                            tray_notify(" ".join(S["falla"])[:220])
                         elif status == "ok":
                             prog_done("ok", done_msg or (label + ": listo"))
                         elif status == "cancel":
                             prog_done("cancel", label + ": cancelado")
                         else:
                             prog_done("error", label + ": falló", "Detalle en error_log.txt.")
+                    S["falla"] = None
                     if status == "ok" and done_msg and label in ("Revisando la PC", "Armando el informe"):
                         v_ = S.get("verdict") if label == "Revisando la PC" else None
                         tray_notify(done_msg + ((": " + v_.split(".")[0].capitalize()) if v_ else "."))
