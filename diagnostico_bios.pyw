@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.84.0 El indicador en pantalla no aparecía mientras jugabas: PresentMon graba su archivo sin dejar que otro programa lo
+         lea, así que los tirones y las caídas recién se podían leer al terminar. Ahora los escribe en un archivo que abre
+         este programa y se leen en vivo. De paso, el indicador se calla en las cargas y al volver de otra ventana.
+         Panel mientras se mide: paso a paso (listo, abrí el juego, jugá 10 minutos, mirá el resultado).
   1.83.0 La medición cuenta solo lo que jugaste: el tiempo con otra ventana adelante del juego queda afuera (antes, si pasabas
          más tiempo en otra ventana que jugando, se contaba todo) y el resumen dice cuánto jugaste de lo medido. Ya no culpa
          de "dibujar encima" a un programa que abriste vos, no aconseja subir un tope que está justo debajo de los Hz de la
@@ -701,7 +705,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.83.0"
+VERSION = "1.84.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -7938,6 +7942,8 @@ class HudState:
         self.det = {}            # datos para el cartel (temperatura, memoria libre, etc.)
         self.ref = []            # FPS de los últimos minutos sin contar las cargas
         self.carga = None        # [desde, última vez] que se vio una pantalla de carga
+        self.quieto = 0.0        # hasta cuándo no se avisa (carga, o recién volviste al juego)
+        self.gl = []             # uso de la placa en la partida, para reconocer una carga
         self.frena = []          # quién frenó en los últimos 3 s: "cpu", "gpu" o None
 
     def cargando(self, fps, now):
@@ -7970,9 +7976,15 @@ class HudState:
         now = time.time() if now is None else now
         L = dict.fromkeys(HUD_ITEMS)
         s = sens or {}
-        if self.cargando(cuadros[0] if cuadros else None, now):
-            cuadros, spike_ms = None, 0.0
         cm, gl = s.get("cpu_max"), s.get("gpu_load")
+        # la placa casi quieta de golpe, en un juego que la usa: pantalla de carga con tope (el servidor también se calla)
+        quieta = gl is not None and len(self.gl) >= 10 and statistics.median(self.gl) >= 60 and gl < 40
+        if gl is not None and not quieta and cuadros:
+            self.gl = (self.gl + [gl])[-120:]
+        if self.cargando(cuadros[0] if cuadros else None, now) or quieta:
+            self.quieto = max(self.quieto, now + 4)
+        if now <= self.quieto:
+            cuadros, spike_ms = None, 0.0
         if cm is not None and gl is not None:
             self.cpu_run = self.cpu_run + 1 if (cm >= 90 and gl < 85) else 0
             L["CPU"] = 1 if self.cpu_run >= 3 else 0          # respaldo si todavía no hay cuadros del juego
@@ -8052,21 +8064,29 @@ class HudPolicy:
 
 
 class Vivo:
-    """Lo que pasó en la partida hasta ahora, para el panel: tirones y temperaturas máximas (lo que la medición ya leyó)."""
+    """Cuánto llevás jugado en la medición en curso, para el panel. Se llama una vez por segundo."""
 
     def __init__(self):
-        self.tir, self.ult, self.max, self.jug = 0, 0.0, {}, 0
+        self.jug, self.game = 0, None
 
-    def anotar(self, now, sens, spike_ms=0.0, jugando=True, carga=False):
-        self.jug += bool(jugando)                      # se llama una vez por segundo
-        if spike_ms and jugando and not carga:
-            if now - self.ult > 3:                 # a menos de 3 s es el mismo tirón (como en el informe)
-                self.tir += 1
-            self.ult = now
-        for k in ("cpu_temp", "gpu_temp"):
-            v = (sens or {}).get(k)
-            if v and v > self.max.get(k, 0):
-                self.max[k] = v
+    def anotar(self, jugando, game):
+        self.jug += bool(jugando)
+        if jugando:
+            self.game = game
+
+
+def vivo_pasos(juego, seg):
+    """[(estado, texto, detalle)] del panel mientras se mide. Estados: ok, ya (lo que toca ahora) y no. Lógica pura."""
+    if not juego:
+        return [("ok", "Todo listo para medir", ""), ("ya", "Abrí tu juego", "Empieza a contar solo cuando lo abrís"),
+                ("no", "Jugá unos 10 minutos", ""), ("no", "Volvé acá a ver el resultado", "")]
+    m_ = int(seg // 60)
+    t_ = "Jugaste %d minuto%s" % (m_, "" if m_ == 1 else "s") if m_ else "Recién empezás a jugar"
+    if seg >= 600:
+        return [("ok", "Todo listo para medir", ""), ("ok", juego + " abierto", ""), ("ok", t_, "Alcanza para un buen resultado"),
+                ("ya", "Mirá cómo anduvo", "")]
+    return [("ok", "Todo listo para medir", ""), ("ok", juego + " abierto", ""),
+            ("ya", t_, "Con 10 minutos el resultado es más confiable"), ("no", "Mirá cómo anduvo", "")]
 
 
 class FrameTail:
@@ -8076,7 +8096,7 @@ class FrameTail:
         self.path, self.pos, self.cols, self.buf = path, 0, None, b""
         self.recent = {}          # programa -> últimos tiempos de cuadro
         self.peso = {}            # programa -> cuadros recientes: el juego es el que más dibuja
-        self.game = None
+        self.game, self.fallo = None, False
         self.cuadros = None       # (fps, parte del cuadro que trabajó la placa) de la última lectura, solo del juego
 
     def poll(self):
@@ -8087,6 +8107,9 @@ class FrameTail:
                 f.seek(self.pos)
                 data = f.read(256 * 1024)
         except OSError:
+            if not self.fallo:
+                self.fallo = True
+                log_event("WARN", "No se pueden leer los cuadros mientras se mide", sys.exc_info())
             return 0.0
         self.pos += len(data)
         lines = (self.buf + data).split(b"\n")
@@ -8328,7 +8351,9 @@ class LiveHud:
             cambio = self._dibujar(peor[2], peor[0], L)
         else:
             antes = self.policy.causa, self.policy.until
-            vis = jugando and self.policy.visible(L, t, self.state.spike_ms)
+            if not jugando:
+                self.state.quieto = max(self.state.quieto, t + 4)     # al volver al juego, unos segundos para acomodarse
+            vis = jugando and t > self.state.quieto and self.policy.visible(L, t, self.state.spike_ms)
             cambio = False
             if vis and (self.policy.causa, self.policy.until) != antes:      # un aviso nuevo; después queda quieto
                 cambio = self._dibujar(self.policy.causa[0], self.policy.causa[1], L)
@@ -8418,7 +8443,9 @@ class PresentMonCapture:
         self.out_dir = out_dir
         self.csv_path = os.path.join(out_dir, "cuadros_%s.csv" % stamp)
         self.log_path = os.path.join(out_dir, "presentmon_%s.log" % stamp)
-        args = [self.exe, "--output_file", self.csv_path, "--qpc_time_ms", "--no_console_stats",
+        # Con --output_file, PresentMon abre el archivo en modo exclusivo (_wfopen_s) y nadie más puede leerlo mientras graba:
+        # el indicador en vivo se quedaba sin cuadros. Escribe en su salida, que va directo a un archivo que abrimos nosotros.
+        args = [self.exe, "--output_stdout", "--qpc_time_ms", "--no_console_stats",
                 "--session_name", PM_SESSION, "--stop_existing_session"]
         for x in PM_EXCLUDE:
             args += ["--exclude", x]
@@ -8430,8 +8457,9 @@ class PresentMonCapture:
         self._write_meta()
         for try_args in (big, args):
             self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")
-            self.proc = subprocess.Popen(try_args, stdin=subprocess.DEVNULL, stdout=self._log, stderr=subprocess.STDOUT,
-                                         cwd=out_dir, creationflags=CREATE_NO_WINDOW)
+            with open(self.csv_path, "wb") as csv_:             # el proceso se queda con su propia copia del archivo abierto
+                self.proc = subprocess.Popen(try_args, stdin=subprocess.DEVNULL, stdout=csv_, stderr=self._log,
+                                             cwd=out_dir, creationflags=CREATE_NO_WINDOW)
             time.sleep(2.0)
             if self.proc.poll() is None or try_args is args:
                 break
@@ -8981,6 +9009,13 @@ def parse_presentmon_csv(path, qpc0_ms, wall0, wall1=None, game=None, anchor_end
         if progress:
             progress(size, size)
     with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
+        ini_ = 0                                         # por si PresentMon escribió algún aviso antes de los títulos
+        for _i in range(6):
+            pos_, ln_ = f.tell(), f.readline()
+            if "Application" in ln_ or "ProcessName" in ln_:
+                ini_ = pos_
+                break
+        f.seek(ini_)
         rd = csv.DictReader(_lines(f))
         cols = [(c or "").replace("﻿", "").strip() for c in (rd.fieldnames or [])]
         rd.fieldnames = cols
@@ -10461,12 +10496,13 @@ def resumen_claro(fp):
             "Hubo 1 caída" if len(ev) == 1 else "Hubo %d caídas" % len(ev),
             " (en la tabla hay %d más, que %s)" % (n_t, "fue un tirón" if n_t == 1 else "fueron tirones") if n_t else "", d, "" if d == 1 else "s", _hms(e["start"])[:5], e["min_fps"]))
     else:
-        F.append("No hubo caídas de FPS para preocuparse.")
+        F.append("No hubo caídas de FPS para preocuparse%s." % (
+            " (la de la tabla fue un tirón)" if n_t == 1 else " (las %d de la tabla fueron tirones)" % n_t if n_t else ""))
     nn = fp.get("notable_episodes") or 0
     if nn:
         w = max((e for e in fp.get("spike_episodes") or [] if e.get("notable")), key=lambda x: x["worst"])
-        t = "%s; el peor congeló la imagen %s segundos (a las %s)." % (
-            "Hubo 1 tirón que se nota" if nn == 1 else "Hubo %d tirones que se notan" % nn, _coma(w["worst"] / 1000.0, 2), _hms(w["worst_t"])[:5])
+        t = "%s congeló la imagen %s segundos (a las %s)." % (
+            "Hubo 1 tirón que se nota:" if nn == 1 else "Hubo %d tirones que se notan; el peor" % nn, _coma(w["worst"] / 1000.0, 2), _hms(w["worst_t"])[:5])
         if fp.get("escenas"):
             t += " %s con un cambio de escena o una reaparición: ahí es normal que se frene." % (
                 "%s %d coincide%s" % ("De esos," if fp["escenas"] < nn else "Los", fp["escenas"], "" if fp["escenas"] == 1 else "n"))
@@ -10480,8 +10516,11 @@ def resumen_claro(fp):
             F.append("La red de tu casa tuvo cortes: probá con cable o cambiá el cable o el puerto del router.")
         elif np.get("bad"):
             n = len(np["bad"])
-            F.append("Tu red de casa anduvo bien. Internet, con %.0f ms, tuvo %s con saltos o pérdidas." % (
-                ine["med"], "1 momento" if n == 1 else "%d momentos" % n))
+            ini = next((k for k, _x in (fp.get("per_sec") or [])), None)
+            n0 = sum(1 for b in np["bad"] if ini is not None and b["start"] < ini + 120)
+            F.append("Tu red de casa anduvo bien. Internet, con %.0f ms, tuvo %s con saltos o pérdidas%s." % (
+                ine["med"], "1 momento" if n == 1 else "%d momentos" % n,
+                ", %d en los primeros 2 minutos" % n0 if n >= 4 and n0 >= 0.5 * n else ""))
         else:
             F.append("La conexión anduvo bien: %.0f ms y sin saltos." % ine["med"])
     tc = [v[2] for v in (fp.get("sens_sec") or {}).values() if v and v[2] is not None]
@@ -13104,7 +13143,7 @@ def qt_panel_clase():
     from PySide6.QtGui import QPainter, QColor, QLinearGradient, QRadialGradient, QPainterPath, QPen, QPixmap, \
         QFont, QGuiApplication
     from PySide6.QtWidgets import QApplication, QWidget, QLabel, QVBoxLayout, QHBoxLayout, \
-        QGraphicsDropShadowEffect
+        QGraphicsDropShadowEffect, QSizePolicy
 
     def col(c, a=255):
         q_ = QColor(c)
@@ -13304,69 +13343,70 @@ def qt_panel_clase():
             p.end()
 
     class Portada(Card):
-        """La imagen del juego arriba del panel, oscurecida abajo para que se lea el nombre. Mientras se mide, la partida:
-        todo en un solo dibujo, que se repite únicamente si cambió algo (una vez por segundo)."""
-        ALTO_VIVO, ALTO_FOTO = 228, 176                  # midiendo: la foto y, abajo, la onda
+        """La imagen del juego arriba del panel, oscurecida abajo para que se lea el nombre. Mientras se mide, los pasos:
+        un solo dibujo, que se repite únicamente si cambió algo (una vez por minuto)."""
+        ALTO_VIVO = 282
 
         def __init__(s, alto):
             super().__init__(radio=0, sombra=False)
-            s.alto, s.vivo, s.titulo, s.veces = alto, None, "", 0
+            s.alto, s.vivo, s.veces = alto, None, 0
             s.setFixedHeight(alto)
             s.pm = s.pm_k = None
 
-        def partida(s, v, titulo):
+        def partida(s, v):
             if v is None and s.vivo is None:
                 return
             if (v is None) != (s.vivo is None):
                 s.setFixedHeight(s.alto if v is None else s.ALTO_VIVO)
                 s.pm_k = None
-            if (v, titulo) != (s.vivo, s.titulo):
-                s.vivo, s.titulo = v, titulo
+            if v != s.vivo:
+                s.vivo = v
                 s.update()
 
         def pinta_partida(s, p):
-            import math as _m
             s.veces += 1
-            v, W, H = s.vivo, s.width(), s.ALTO_FOTO
+            W = s.width()
             p.setRenderHint(QPainter.Antialiasing)
 
-            def letra(tam, peso=QFont.Normal):
+            def txt(x, y, w, h, t, tam, peso, c):
                 f_ = QFont("Segoe UI Variable Text")
                 f_.setPointSizeF(tam)
                 f_.setWeight(peso)
                 p.setFont(f_)
-                return p.fontMetrics()
-
-            def txt(x, y, w, h, t, c="#ffffff", al=Qt.AlignLeft):
                 p.setPen(QColor(c))
-                p.drawText(QRectF(x, y, w, h), int(al | Qt.AlignVCenter), t)
-            seg = v["seg"]
-            rel = "%d:%02d" % (seg // 60, seg % 60) if seg < 3600 else "%d:%02d:%02d" % (seg // 3600, seg // 60 % 60, seg % 60)
-            m = letra(31 if seg < 3600 else 24, QFont.Bold)
-            an = m.horizontalAdvance(rel) + 4
-            txt(W - 18 - an, H - 58, an, 50, rel, "#ffffff", Qt.AlignRight)
-            m = letra(15, QFont.Bold)
-            lib = W - 18 - an - 30
-            txt(18, H - 58, lib, 28, m.elidedText(s.titulo, Qt.ElideRight, int(lib)))
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 92, 92, 68))
-            p.drawEllipse(QPointF(26, H - 18), 8, 8)
-            p.setBrush(QColor("#ff5c5c"))
-            p.drawEllipse(QPointF(26, H - 18), 4.5, 4.5)
-            letra(9.5, QFont.DemiBold)
-            txt(42, H - 28, lib, 20, v["est"], "#e6edf3")
-            # la onda corre un lugar por segundo: solo muestra que está grabando, no mide nada
-            n, y0 = 46, H + 29
-            paso = (W - 36 - 4) / float(n - 1)
-            g = QLinearGradient(0, y0 - 20, 0, y0 + 20)
-            g.setColorAt(0, QColor("#8fd6ff"))
-            g.setColorAt(1, QColor("#3a8fc9"))
-            p.setPen(Qt.NoPen)
-            p.setBrush(g)
-            for i in range(n):
-                j = i + seg
-                h_ = 6 + 25 * abs(_m.sin(j * 0.55) * _m.cos(j * 0.21)) + 7 * abs(_m.sin(j * 12.9898))
-                p.drawRoundedRect(QRectF(18 + i * paso, y0 - h_ / 2, 4, h_), 2, 2)
+                p.drawText(QRectF(x, y, w, h), int(Qt.AlignLeft | Qt.AlignVCenter),
+                           p.fontMetrics().elidedText(t, Qt.ElideRight, int(w)))
+            txt(20, 14, W - 80, 28, "Medir un juego", 14, QFont.Bold, "#ffffff")
+            x, y, ys = 32.0, 74.0, []
+            for e_, _t, d_ in s.vivo["pasos"]:
+                ys.append(y)
+                y += 62 if d_ else 52
+            for i, (e_, t_, d_) in enumerate(s.vivo["pasos"]):
+                y = ys[i]
+                if i + 1 < len(ys):                      # la línea hasta el paso que sigue
+                    p.setPen(QPen(QColor("#8fe05a" if e_ == "ok" else "#3b5268"), 2))
+                    p.drawLine(QPointF(x, y + 12), QPointF(x, ys[i + 1] - 12))
+                p.setPen(Qt.NoPen)
+                if e_ == "ya":
+                    p.setBrush(QColor(102, 192, 244, 46))
+                    p.drawEllipse(QPointF(x, y), 17, 17)
+                p.setPen(QPen(QColor({"ok": "#8fe05a", "ya": "#66c0f4"}.get(e_, "#3b5268")), 2))
+                p.setBrush(QColor("#8fe05a" if e_ == "ok" else "#182635"))
+                p.drawEllipse(QPointF(x, y), 11, 11)
+                if e_ == "ok":
+                    pen = QPen(QColor("#10202c"), 2)
+                    pen.setCapStyle(Qt.RoundCap)
+                    p.setPen(pen)
+                    p.drawLine(QPointF(x - 4.5, y + 0.5), QPointF(x - 1.2, y + 3.8))
+                    p.drawLine(QPointF(x - 1.2, y + 3.8), QPointF(x + 4.8, y - 3.4))
+                elif e_ == "ya":
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor("#66c0f4"))
+                    p.drawEllipse(QPointF(x, y), 5, 5)
+                txt(58, y - 13, W - 76, 26, t_, 11, QFont.Bold if e_ == "ya" else QFont.Medium,
+                    {"ok": "#d5dfe8", "ya": "#ffffff"}.get(e_, "#8296a8"))
+                if d_:
+                    txt(58, y + 9, W - 76, 20, d_, 9.5, QFont.Normal, "#a9bccd")
 
         @staticmethod
         def tono(icono):
@@ -13413,7 +13453,7 @@ def qt_panel_clase():
             if k == s.pm_k:
                 return
             s.pm_k, d = k, k[4]
-            w, h = int(s.width() * d), int((s.height() if s.vivo is None else s.ALTO_FOTO) * d)
+            w, h = int(s.width() * d), int(s.height() * d)
             im = QPixmap(w, h)
             im.fill(QColor("#22394f"))
             p = QPainter(im)
@@ -13428,10 +13468,6 @@ def qt_panel_clase():
             g.setColorAt(0.25, QColor(16, 24, 32, 0))
             g.setColorAt(0.72, QColor(20, 29, 40, 190))
             g.setColorAt(1, QColor(24, 35, 48, 250))
-            if s.vivo is not None:                       # midiendo, la foto se funde con el fondo del panel
-                g = QLinearGradient(0, 0, 0, h)
-                for x_, a_ in ((0.25, 0), (0.62, 120), (0.88, 225), (1, 255)):
-                    g.setColorAt(x_, QColor(26, 39, 54, a_))
             p.fillRect(0, 0, w, h, g)
             p.end()
             im.setDevicePixelRatio(d)
@@ -13439,13 +13475,13 @@ def qt_panel_clase():
             s.update()
 
         def paintEvent(s, e):
-            if s.pm is not None:
-                p = QPainter(s)
+            p = QPainter(s)
+            if s.vivo is not None:
+                s.pinta_partida(p)
+            elif s.pm is not None:
                 p.drawPixmap(0, 0, s.pm)
                 p.fillRect(s.rect(), QColor(255, 255, 255, int(12 * s.h)))
-                if s.vivo is not None:
-                    s.pinta_partida(p)
-                p.end()
+            p.end()
 
     class Panel(QWidget):
         def __init__(s, api):
@@ -13602,8 +13638,8 @@ def qt_panel_clase():
                     v.addWidget(l_)
                 b.setMinimumWidth(10)
                 fila.addWidget(b, 1)
-                s.btn[k] = {"card": b, "ic": il, "t": tl, "sub": sb, "icon": ic, "nom": t_}
-            s.btn["hero"]["card"].accion2 = lambda: s.last.vivo is None and s.act("hero_more", s.btn["hero"]["card"])
+                s.btn[k] = {"card": b, "ic": il, "t": tl, "sub": sb, "icon": ic}
+            s.btn["hero"]["card"].accion2 = lambda: s.act("hero_more", s.btn["hero"]["card"])
             # pie
             pie_ = Card(radio=0, sombra=False)
             pie_.pintar(("#171a21", "#171a21"))
@@ -13705,10 +13741,12 @@ def qt_panel_clase():
             s.ponpix(s.xi, s.linea("x", 15, "#ffffff"))
             # el juego
             L, vivo = m["last"], m.get("vivo")
-            s.last.partida(vivo, L["title"])
-            s.last.poner(L.get("art"), L.get("img"))
+            s.last.partida(vivo)
+            if vivo is None:
+                s.last.poner(L.get("art"), L.get("img"))
             rep_ = bool(L.get("rep"))
-            for w_ in (s.last_t, s.last_s, *(t_["card"] for t_ in s.tiles.values())):      # midiendo, no hacen falta
+            for w_ in (s.last_t, s.last_s, *(t_["card"] for t_ in s.tiles.values()),       # midiendo, no hacen falta
+                       *(s.btn[k_]["card"] for k_ in ("gm", "hero", "check", "pcm"))):
                 if w_.isHidden() != (vivo is not None):
                     w_.setHidden(vivo is not None)
             s.last_t.setText(s.last_t.fontMetrics().elidedText(L["title"], Qt.ElideRight, 245 if rep_ else 330))
@@ -13731,6 +13769,9 @@ def qt_panel_clase():
             b["card"].pintar(tuple(g["cols"]) if g["enabled"] else ("#2c333e", "#282f39"))
             s.color(b["t"], "#ffffff", 255 if g["enabled"] else 120)
             b["card"].accion = (lambda: s.act("game")) if g["enabled"] else None
+            solo_ = vivo is not None and not vivo["ver"] and g.get("mode") == "cancel"      # todavía no hay nada para ver
+            b["card"].setHidden(solo_)
+            b["zone"].setSizePolicy(QSizePolicy.Expanding if solo_ else QSizePolicy.Preferred, QSizePolicy.Fixed)
             b["zone"].setVisible(bool(g.get("mode")))
             b["zt"].setText("¿Seguro?" if g.get("armed") else ("Cancelar" if g.get("mode") == "cancel" else "Opciones"))
             s.color(b["zt"], "#ff8a8a" if g.get("armed") else "#ffffff", 255)
@@ -13758,12 +13799,8 @@ def qt_panel_clase():
                 s.color(s.msg, mg[1], 255)
             # botones rápidos
             for k in ("gm", "hero", "check", "pcm"):
-                b, d = s.btn[k], ((vivo or {}).get("btn") or {}).get(k) or m["rapidos"][k]
-                info_ = "icon" in d                        # midiendo: un dato, no un botón
-                b["t"].setText(d.get("t") or b["nom"])
-                b["card"].accion = None if info_ else (lambda k=k: s.act(k))
-                b["card"].setCursor(Qt.ArrowCursor if info_ else Qt.PointingHandCursor)
-                s.ponpix(b["ic"], s.linea(d.get("icon") or b["icon"], 28, "#ffffff" if d.get("on") else "#a9c4d8"))
+                b, d = s.btn[k], m["rapidos"][k]
+                s.ponpix(b["ic"], s.linea(b["icon"], 28, "#ffffff" if d.get("on") else "#a9c4d8"))
                 b["sub"].setText(d["sub"])
                 s.color(b["sub"], d.get("col") or "#ffffff", 255 if d.get("col") else 175)
                 b["card"].pintar(("#24506e", "#24506e") if d.get("on") else ("#22303f", "#22303f"), "#66c0f4" if d.get("on") else None)
@@ -24886,9 +24923,8 @@ def build_ui():
         S["game_clock_id"] = root.after(1000, game_clock)
 
     def hud_tick():
+        """Una vez por segundo mientras se mide: lee los cuadros nuevos y le pasa todo al indicador (si está prendido)."""
         h = S.get("hud")
-        if h is None:
-            return
         try:
             pm_, mon_ = S["pm"], S["monitor"]
             sens = mon_.series[-1][1] if (mon_ is not None and mon_.series) else None
@@ -24898,17 +24934,19 @@ def build_ui():
             t0 = time.perf_counter()
             if S.get("hud_tail") is None and getattr(pm_, "csv_path", None):
                 S["hud_tail"] = FrameTail(pm_.csv_path)
-            spike = S["hud_tail"].poll() if S.get("hud_tail") else 0.0
+            tl_ = S.get("hud_tail")
+            spike = tl_.poll() if tl_ else 0.0
             t1 = time.perf_counter()
-            tl_, fg_ = S.get("hud_tail"), getattr(pm_, "fg_exe", None)
+            fg_ = getattr(pm_, "fg_exe", None)
             # cambiaste de ventana: el juego baja los FPS a propósito, no es una caída
             atras_ = bool(tl_ and tl_.game and fg_ and fg_.lower() != tl_.game.lower())
-            jug_ = bool(tl_ and tl_.game) and not atras_          # en el escritorio o en otro programa no se avisa nada
+            jug_ = bool(tl_ and tl_.game and tl_.cuadros) and not atras_      # en el escritorio o en otro programa no se avisa
+            S.setdefault("vivo", Vivo()).anotar(jug_, tl_.game if tl_ else None)
+            if h is None:
+                return
             h.tick(sens, pm_.sys_rows[-1] if pm_.sys_rows else None, pm_.vram_total_mb,
                    net_.rows[-1] if (net_ and net_.rows) else None, 0.0 if atras_ else spike,
                    cuadros=None if atras_ else getattr(tl_, "cuadros", None), jugando=jug_)
-            ca_ = h.state.carga
-            S.setdefault("vivo", Vivo()).anotar(time.time(), sens, spike, jug_, ca_ is not None and time.time() - ca_[1] <= 3)
             if h.same_screen and not S.get("hud_warned"):
                 S["hud_warned"] = True
                 say("Aviso: el indicador fijo está en la misma pantalla que el juego. Windows puede pasar el juego a "
@@ -24916,6 +24954,7 @@ def build_ui():
                     "Opciones avanzadas.")
             t2 = time.perf_counter()
             S["hud_n"] = S.get("hud_n", 0) + 1
+            S["hud_leidos"] = S.get("hud_leidos", 0) + bool(tl_ and tl_.cuadros)
             if S["hud_n"] > 3:                   # los primeros segundos (crear ventana, primer archivo) no cuentan
                 S["hud_ms"] = max(S.get("hud_ms", 0.0), (t1 - t0) * 1000)
                 S["hud_ms2"] = max(S.get("hud_ms2", 0.0), (t2 - t1) * 1000)
@@ -24931,12 +24970,13 @@ def build_ui():
         S.pop("hud_tail", None)
         S.pop("hud_warned", None)
         if h is not None:
+            vis_ = len(h.vis_log)
             h.close()
             if S.get("hud_n"):
                 n_ = max(1, S["hud_n"] - 3)
-                log_event("INFO", "Indicador en pantalla: %d actualizaciones; promedio %.1f ms; %d tardaron más de 20 ms; "
+                log_event("INFO", "Indicador en pantalla: apareció %d veces; %d segundos con cuadros del juego; %d actualizaciones; promedio %.1f ms; %d tardaron más de 20 ms; "
                           "la más lenta %.1f ms leyendo cuadros y %.1f ms dibujando (es el programa de diagnóstico, no el "
-                          "juego)" % (S.pop("hud_n"), S.pop("hud_sum", 0.0) / n_, S.pop("hud_slow", 0),
+                          "juego)" % (vis_, S.pop("hud_leidos", 0), S.pop("hud_n"), S.pop("hud_sum", 0.0) / n_, S.pop("hud_slow", 0),
                                       S.pop("hud_ms", 0.0), S.pop("hud_ms2", 0.0)))
 
     def cancel_game(confirm=True):
@@ -27184,8 +27224,8 @@ def build_ui():
             "cancel" if (gt_ == "Terminar y ver" and PG.get("cancel")) else None)
         armed_ = mode_ == "cancel" and time.time() - FLY.get("cancel_arm", 0) <= 4
         mide_ = gt_ == "Terminar y ver"
-        return {"text": "Terminar y ver resultado" if mide_ else gt_, "enabled": ge_, "mode": mode_, "armed": armed_,
-                "cols": ("#58b4ea", "#2f7fb5") if mide_ else STEAM_VERDE}
+        return {"text": "Ver resultado" if mide_ else gt_, "enabled": ge_, "mode": mode_, "armed": armed_,
+                "cols": STEAM_VERDE}
 
     def qf_gm():
         if GM["busy"]:
@@ -27307,25 +27347,15 @@ def build_ui():
                 QF[k_] = (r_[0], r_[1], None)
 
     def qf_partida():
-        """La partida que se está midiendo, para el panel. None si no se mide."""
+        """Los pasos de la medición en curso, para el panel. None si no se mide."""
         if S["pm"] is None:
             return None
-        v_, seg_, hud_ = S.get("vivo") or Vivo(), int(max(0, time.time() - S.get("game_t0", time.time()))), S.get("hud") is not None
-        est_ = "Grabando"
-        if hud_ and getattr(S.get("hud_tail"), "game", None) and seg_ - v_.jug >= 90:      # con otra ventana adelante no cuenta
-            est_ = "Grabando, jugaste %d min" % (v_.jug // 60)
-        b_ = {"hero": {"t": "Tirones", "icon": "activity", "sub": ("%d hasta ahora" % v_.tir) if hud_ else "Al terminar",
-                       "col": LVL_COL["warn"] if v_.tir else None,
-                       "tip": "Tirones que se notaron mientras jugabas." if hud_ else
-                       "Los tirones en vivo necesitan el indicador en pantalla. En el informe salen igual."}}
-        tj_ = (platform_info(S["sysinfo"]) if S.get("sysinfo") else {}).get("tjmax") or 95
-        for k_, nom_, ic_, sk_, av_, mal_ in (("check", "Procesador", "temperature", "cpu_temp", tj_ - 10, tj_ - 2),
-                                              ("pcm", "Placa", "device-desktop", "gpu_temp", 83, 90)):
-            t_ = v_.max.get(sk_)
-            b_[k_] = {"t": nom_, "icon": ic_, "sub": "%.0f °C máx." % t_ if t_ else "Sin datos",
-                      "col": None if not t_ or t_ < av_ else LVL_COL["bad" if t_ >= mal_ else "warn"],
-                      "tip": "La temperatura más alta desde que empezó la medición."}
-        return {"seg": seg_, "est": est_, "btn": b_}
+        v_ = S.get("vivo") or Vivo()
+        nom_ = None
+        if v_.game:
+            nom_ = inf_juego_info(v_.game, [])[0]
+        # si en 2 minutos no se reconoció ningún juego, igual se puede terminar
+        return {"pasos": vivo_pasos(nom_, v_.jug), "ver": bool(nom_) or time.time() - S.get("game_t0", time.time()) > 120}
 
     def qf_model():
         qf_vivo()
@@ -27361,8 +27391,10 @@ def build_ui():
             msg_ = (NET["note"], LVL_COL["warn"])
         elif not msg_ and up_ and up_[1] != "#ffffff":
             msg_ = up_
+        if S["pm"] is not None:
+            msg_ = None                                      # midiendo, solo los pasos
         if S["pm"] is not None and t_.startswith(("Midiendo el juego", "Midiendo un juego")):
-            t_ = ""                                          # ya lo dice arriba, sobre la imagen
+            t_ = ""                                          # ya lo dicen los pasos
         return {"upd": qf_upd(), "ram": qf_tile_ram(), "disk": qf_tile_disk(), "msg": msg_, "rapidos": rapidos_,
                 "status": (t_, pct) if t_ else None, "game": qf_game(), "net": qf_net(), "last": L_, "vivo": qf_partida(),
                 "ver": (("Actualizar a v%s" % av_[2]) if av_ else (UPD.get("corner") or "v" + VERSION),

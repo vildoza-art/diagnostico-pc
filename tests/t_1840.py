@@ -1,0 +1,46 @@
+# 1.84.0: cuadros legibles en vivo (la captura va a un archivo nuestro), indicador callado en cargas y pasos del panel
+import importlib.util, os, stat, sys, tempfile, time, types
+from importlib.machinery import SourceFileLoader
+l = SourceFileLoader("d", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "diagnostico_bios.pyw"))
+d = importlib.util.module_from_spec(importlib.util.spec_from_loader("d", l)); l.exec_module(d)
+t = tempfile.mkdtemp(); d.APP_DIR = d.DATA_ROOT = t
+# un PresentMon de mentira que escribe cuadros por la salida estándar y avisos por la de error
+exe = t + "/pm"
+open(exe, "w").write('''#!%s -u
+import sys, time
+print("warning: 7 overflowed present events detected.", file=sys.stderr)
+assert "--output_stdout" in sys.argv and "--output_file" not in sys.argv
+if "--terminate_existing_session" in sys.argv: sys.exit()
+print("Application,ProcessID,CPUStartQPCTimeInMs,MsBetweenPresents,MsCPUBusy,MsGPUBusy")
+q = time.perf_counter()*1000
+for i in range(100000):
+    ms = 180.0 if i == 400 else 6.25
+    q += ms; print("bf6.exe,10,%%.3f,%%.3f,4,5" %% (q, ms), flush=True); time.sleep(0.004)
+''' % sys.executable); os.chmod(exe, 0o755)
+c = d.PresentMonCapture(exe); assert c.start(), c.error
+T = d.FrameTail(c.csv_path); peor = 0.0
+for _ in range(6): peor = max(peor, T.poll()); time.sleep(0.4)
+assert T.game == "bf6.exe" and T.cuadros and T.cuadros[0] > 100, (T.game, T.cuadros)          # se lee mientras graba
+assert c.lost_events() == 7 and "overflowed" not in open(c.csv_path).read()
+c.proc.kill(); c.proc.wait(); c._close_log()
+fr, per, g, _av = d.parse_presentmon_csv(c.csv_path, c.qpc0_ms, c.wall0)[:4]; assert g == "bf6.exe" and len(fr) > 300
+# un renglón de aviso antes de los títulos no rompe el análisis
+x = open(c.csv_path).read(); open(t + "/b.csv", "w").write("Started recording.\n" + x); assert len(d.parse_presentmon_csv(t + "/b.csv", c.qpc0_ms, c.wall0)[0]) == len(fr)
+# si no se puede leer, queda anotado una sola vez
+L = []; d.log_event = lambda *a, **k: L.append(a); F = d.FrameTail(t + "/no_existe"); [F.poll() for _ in range(5)]; assert len(L) == 1 and L[0][0] == "WARN"
+# carga: placa que venía al 95 % y cae a 10 %; un tirón ahí no se avisa. Jugando, sí
+def corre(gpu_en_carga):
+    H = d.HudState(95); P = d.HudPolicy(0); r = []
+    for i in range(60):
+        carga = 40 <= i < 46
+        s = {"cpu_max": 40, "gpu_load": gpu_en_carga if carga else 95, "cpu_temp": 60, "gpu_temp": 60}
+        L_ = H.levels(s, None, None, None, 200.0 if i == 43 else 0.0, 1000 + i, (150.0, 0.9))
+        r.append(1000 + i > H.quieto and P.visible(L_, 1000 + i, H.spike_ms))
+    return r
+assert not any(corre(10)) and any(corre(95)[43:46])
+# pasos
+e = lambda *a: [p[0] for p in d.vivo_pasos(*a)]
+assert e(None, 0) == ["ok", "ya", "no", "no"] and e("Battlefield 6", 90) == ["ok", "ok", "ya", "no"] and e("Battlefield 6", 600) == ["ok", "ok", "ok", "ya"]
+assert d.vivo_pasos("X", 30)[2][1] == "Recién empezás a jugar" and d.vivo_pasos("X", 61)[2][1] == "Jugaste 1 minuto"
+v = d.Vivo(); v.anotar(True, "a.exe"); v.anotar(False, "a.exe"); assert (v.jug, v.game) == (1, "a.exe")
+print("OK t_1840")

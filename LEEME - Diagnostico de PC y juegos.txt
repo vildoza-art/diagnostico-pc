@@ -21,8 +21,8 @@ Bandeja: al minimizar, el programa queda como ícono al lado del reloj. Doble cl
 panel rápido: RAM, espacio libre, Refrescar PC, Modo juego, Medir un juego, PC Manager, Chequeo, Último informe, Abrir ventana
 y Salir, con una línea que muestra en vivo lo que se está haciendo. Los botones del panel no abren la ventana
 principal; cuando algo termina con la ventana oculta, avisa con una notificación de Windows. Se cierra con un clic
-afuera, Esc o ✕. Mientras se mide un juego muestra cuánto llevás grabado, los
-tirones que hubo y las temperaturas máximas. Solo cuenta el tiempo con el juego adelante: lo que pases en otra
+afuera, Esc o ✕. Mientras se mide un juego muestra los pasos (abrí el juego,
+jugá 10 minutos, mirá el resultado) y por cuál vas. Solo cuenta el tiempo con el juego adelante: lo que pases en otra
 ventana no entra en el resultado. La portada de los juegos que no abrís desde Steam se busca por nombre en la tienda
 de Steam (se manda solo el nombre del juego, una vez) y queda en la carpeta portadas\. El menú clásico de Windows sigue escondido: Shift + clic derecho.
 
@@ -196,6 +196,7 @@ CÓMO LEER EL INFORME
   - Indicador en pantalla: mientras medís, si algo falla aparece arriba a la derecha un cartel chico que dice qué
     pasa ("Frena el procesador", "Tirón fuerte", "Temperatura alta") y se va a los 5 segundos. Si está todo bien no
     hay nada en pantalla: la ventana queda oculta. El mismo aviso no se repite antes de un minuto (20 s si es grave).
+    En las pantallas de carga y al volver de otra ventana no avisa.
     Al costado, seis íconos: CPU, GPU, RAM, Temp, Red y Tirones. Amarillo atención, rojo problema, gris sin novedad.
     Con dos pantallas va en la que NO tiene el juego; con una sola va sobre el juego mientras dura el aviso.
     En Opciones, "Ver ejemplo" lo muestra sin tener que jugar.
