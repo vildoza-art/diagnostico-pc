@@ -51,6 +51,6 @@ assert not any(corre(10)) and any(corre(95)[43:46])
 # pasos
 e = lambda *a: [p[0] for p in d.vivo_pasos(*a)]
 assert e(None, 0) == ["ok", "ya", "no", "no"] and e("Battlefield 6", 90) == ["ok", "ok", "ya", "no"] and e("Battlefield 6", 600) == ["ok", "ok", "ok", "ya"]
-assert d.vivo_pasos("X", 30)[2][1] == "Recién empezás a jugar" and d.vivo_pasos("X", 61)[2][1] == "Jugaste 1 minuto"
+assert d.vivo_pasos("X", 30)[2][1:] == ("Jugaste 0:30", "Con 10 minutos más ya alcanza") and d.vivo_pasos("X", 541)[2][2] == "Con 1 minuto más ya alcanza" and d.vivo_pasos("X", 3661)[2][1:] == ("Jugaste 1:01:01", "Ya alcanza. Podés seguir: no hay límite")
 v = d.Vivo(); v.anotar(True, "a.exe"); v.anotar(False, "a.exe"); assert (v.jug, v.game) == (1, "a.exe")
 print("OK t_1840")

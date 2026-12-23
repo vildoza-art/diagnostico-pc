@@ -17,6 +17,10 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.85.0 Panel al medir: la portada del juego arriba, el tiempo jugado con segundos y el paso actual en movimiento (solo con
+         el panel abierto). Aclara que no hay tiempo límite. El indicador se pone por delante del juego cada vez que
+         aparece, y al empezar a jugar se muestra unos segundos para que sepas que está andando. En partidas de 20 minutos
+         o más, el informe compara los primeros 10 con los últimos 10: FPS y temperaturas.
   1.84.1 Las mediciones con la 1.84.0 terminaban sin informe: el archivo de cuadros sale en otra codificación (UTF-16) y no
          se entendía. Ahora se lee en vivo y al terminar. "Volver a analizar la última partida" (en Opciones avanzadas) recupera la que quedó a medias
          y le pone el nombre del juego. Si el análisis falla, igual se guardan los sensores.
@@ -708,7 +712,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.84.1"
+VERSION = "1.85.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -7908,6 +7912,8 @@ HUD_FONDO = "#141d27"
 
 def hud_mensaje(k, lv, det):
     """(título, detalle) de lo que está pasando. det: lo que guardó HudState al decidir los colores. Lógica pura."""
+    if k == "hola":
+        return "Midiendo tu partida", "Si algo falla, te aviso acá"
     if not k or not lv:
         return "Todo bien", "Midiendo la partida"
     if k == "CPU":
@@ -8070,26 +8076,29 @@ class Vivo:
     """Cuánto llevás jugado en la medición en curso, para el panel. Se llama una vez por segundo."""
 
     def __init__(self):
-        self.jug, self.game = 0, None
+        self.jug, self.game, self.ahora = 0, None, False
 
     def anotar(self, jugando, game):
+        self.ahora = bool(jugando)
         self.jug += bool(jugando)
         if jugando:
             self.game = game
 
 
 def vivo_pasos(juego, seg):
-    """[(estado, texto, detalle)] del panel mientras se mide. Estados: ok, ya (lo que toca ahora) y no. Lógica pura."""
+    """[(estado, texto, detalle)] del panel mientras se mide. Estados: ok, ya (lo que toca ahora) y no. No hay límite de
+    tiempo: 10 minutos es el mínimo para un resultado confiable. Lógica pura."""
+    listo = ("ok", "Todo listo para medir", "")
     if not juego:
-        return [("ok", "Todo listo para medir", ""), ("ya", "Abrí tu juego", "Empieza a contar solo cuando lo abrís"),
-                ("no", "Jugá unos 10 minutos", ""), ("no", "Volvé acá a ver el resultado", "")]
-    m_ = int(seg // 60)
-    t_ = "Jugaste %d minuto%s" % (m_, "" if m_ == 1 else "s") if m_ else "Recién empezás a jugar"
+        return [listo, ("ya", "Abrí tu juego", "Empieza a contar solo cuando lo abrís"),
+                ("no", "Jugá todo lo que quieras", "Mínimo 10 minutos, sin límite"), ("no", "Volvé acá a ver el resultado", "")]
+    t_ = "Jugaste " + ("%d:%02d:%02d" % (seg // 3600, seg // 60 % 60, seg % 60) if seg >= 3600 else "%d:%02d" % (seg // 60, seg % 60))
     if seg >= 600:
-        return [("ok", "Todo listo para medir", ""), ("ok", juego + " abierto", ""), ("ok", t_, "Alcanza para un buen resultado"),
+        return [listo, ("ok", juego + " abierto", ""), ("ok", t_, "Ya alcanza. Podés seguir: no hay límite"),
                 ("ya", "Mirá cómo anduvo", "")]
-    return [("ok", "Todo listo para medir", ""), ("ok", juego + " abierto", ""),
-            ("ya", t_, "Con 10 minutos el resultado es más confiable"), ("no", "Mirá cómo anduvo", "")]
+    m_ = -(-(600 - int(seg)) // 60)
+    return [listo, ("ok", juego + " abierto", ""),
+            ("ya", t_, "Con %d minuto%s más ya alcanza" % (m_, "" if m_ == 1 else "s")), ("no", "Mirá cómo anduvo", "")]
 
 
 class FrameTail:
@@ -8257,6 +8266,8 @@ class LiveHud:
         self.state, self.policy = HudState(tjmax), HudPolicy()
         self.root, self.shown, self.where = root, None, None
         self.fixed, self.corner, self.n = fixed, corner or HUD_CORNERS[0], 0
+        self.seg_jug, self.hola = 0, 0.0      # segundos jugando seguidos; hasta cuándo se ve el saludo del principio
+        self.saludado = self.tapado_dicho = False
         self.same_screen = False      # fijo y en la misma pantalla que el juego (puede pasarlo a "compuesto")
         self.vis_log = vis_log if vis_log is not None else []     # [[desde, hasta]]: cuándo se vio sobre la pantalla
         self.e = lambda v: max(1, int(round(v * scale)))
@@ -8369,8 +8380,15 @@ class LiveHud:
                 self.state.quieto = max(self.state.quieto, t + 4)     # al volver al juego, unos segundos para acomodarse
             vis = jugando and t > self.state.quieto and self.policy.visible(L, t, self.state.spike_ms)
             cambio = False
+            self.seg_jug = self.seg_jug + 1 if jugando else 0
+            if vis or not jugando:
+                self.hola = 0.0
+            if self.seg_jug >= 10 and not self.saludado and not vis:      # una vez por medición: así se sabe que anda
+                self.saludado, self.hola = True, t + 6
+                cambio = self._dibujar("hola", 0, L)
             if vis and (self.policy.causa, self.policy.until) != antes:      # un aviso nuevo; después queda quieto
                 cambio = self._dibujar(self.policy.causa[0], self.policy.causa[1], L)
+        vis = vis or t < self.hola
         if cambio or (vis and not self.shown) or (self.fixed and self.n % 10 == 0):      # el juego pudo cambiar de pantalla
             self._place(cambio)
         if vis and not self.shown:
@@ -8378,7 +8396,49 @@ class LiveHud:
         elif not vis and self.shown and self.vis_log and self.vis_log[-1][1] is None:
             self.vis_log[-1][1] = t
         self._mostrar(vis)
+        if vis and self.shown:
+            self._al_frente()
         return L, vis
+
+    def _al_frente(self):
+        """Los juegos en pantalla completa también se ponen 'siempre arriba': mientras se ve, el cartel vuelve a pasar adelante
+        (sin activarse). Si algo igual lo tapa, se anota una vez."""
+        if not (IS_WINDOWS and getattr(self, "hwnd", None)):
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            u.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
+            u.GetWindow.argtypes, u.GetWindow.restype = (wintypes.HWND, wintypes.UINT), wintypes.HWND
+            u.IsWindowVisible.argtypes = (wintypes.HWND,)
+            u.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+            u.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+            # HWND_TOPMOST; no mueve, no cambia el tamaño, no activa, muestra
+            ok = u.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x2 | 0x1 | 0x10 | 0x40)
+            if self.tapado_dicho:
+                return
+            que = "" if ok else "Windows no dejó ponerlo adelante (error %d)" % ctypes.get_last_error()
+            if not u.IsWindowVisible(self.hwnd):
+                que = que or "la ventana figura oculta"
+            mio, r, h = wintypes.RECT(), wintypes.RECT(), u.GetWindow(self.hwnd, 3)       # 3 = la que está justo encima
+            u.GetWindowRect(self.hwnd, ctypes.byref(mio))
+            for _i in range(60):
+                if not h or que:
+                    break
+                u.GetWindowRect(h, ctypes.byref(r))
+                if u.IsWindowVisible(h) and r.left <= mio.left and r.top <= mio.top and r.right >= mio.right and r.bottom >= mio.bottom:
+                    pid = wintypes.DWORD()
+                    u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                    que = "encima quedó una ventana de " + (os.path.basename(_proc_path(pid.value) or "") or "otro programa")
+                h = u.GetWindow(h, 3)
+            if que:
+                self.tapado_dicho = True
+                log_event("WARN", "El indicador se mostró pero puede no verse", context=que)
+        except Exception:
+            if not self.tapado_dicho:
+                self.tapado_dicho = True
+                log_event("WARN", "No se pudo poner el indicador delante del juego", sys.exc_info())
 
     def muestra(self):
         """Ejemplo para Opciones: tres avisos, uno atrás del otro, y se cierra solo."""
@@ -10500,6 +10560,42 @@ def _coma(x, dec=0):
     return (("%." + str(dec) + "f") % x).replace(".", ",")
 
 
+def aguante(fp):
+    """¿La PC aguanta? En partidas de 20 minutos o más: primeros 10 minutos jugados contra los últimos 10. None si no
+    alcanza. Lógica pura."""
+    out = {k for a, b, _r in (fp.get("out_ranges") or []) for k in range(int(a), int(b) + 1)}
+    sec = [(k, n) for k, n in (fp.get("per_sec") or []) if k not in out and n > 0]
+    if len(sec) < 1200:
+        return None
+    r = {}
+    sens = fp.get("sens_sec") or {}
+    for nom, tramo in (("antes", sec[:600]), ("despues", sec[-600:])):
+        x = {"fps": statistics.median(n for _k, n in tramo)}
+        for i, c in ((2, "cpu"), (3, "gpu")):
+            v = [sens[k][i] for k, _n in tramo if sens.get(k) and sens[k][i] is not None]
+            x[c] = statistics.median(v[-300:]) if len(v) >= 60 else None      # la temperatura, con el tramo ya estabilizado
+        r[nom] = x
+    r["min"] = len(sec) // 60
+    r["cambio"] = r["despues"]["fps"] / r["antes"]["fps"] - 1.0
+    return r
+
+
+def aguante_texto(fp):
+    a = aguante(fp)
+    if not a:
+        return ""
+    x, y = a["antes"], a["despues"]
+    t = ", ".join("%s de %.0f a %.0f °C" % (n, x[c], y[c]) for c, n in (("cpu", "el procesador pasó"), ("gpu", "la placa"))
+                  if x[c] is not None and y[c] is not None)
+    if a["cambio"] > -0.07:
+        return "Aguantó bien los %d minutos: %.0f FPS al principio y %.0f al final%s." % (a["min"], x["fps"], y["fps"], "; " + t if t else "")
+    calor = any((y[c] or 0) >= lim for c, lim in (("cpu", 90), ("gpu", 83)))
+    return "Fue perdiendo FPS: %.0f al principio y %.0f al final%s. %s" % (
+        x["fps"], y["fps"], "; " + t if t else "",
+        "Con esas temperaturas, lo más probable es el calor: limpiá los ventiladores y revisá que entre aire." if calor else
+        "Las temperaturas no lo explican: puede ser el mapa o la partida." if t else "Puede ser el calor, el mapa o la partida.")
+
+
 def resumen_claro(fp):
     """Lo importante de la partida en frases cortas: (título, nivel ok/warn/bad, [frases]). Lógica pura."""
     col, _w = session_grade(fp)
@@ -10564,6 +10660,9 @@ def resumen_claro(fp):
                 ", %d en los primeros 2 minutos" % n0 if n >= 4 and n0 >= 0.5 * n else ""))
         else:
             F.append("La conexión anduvo bien: %.0f ms y sin saltos." % ine["med"])
+    ag_ = aguante_texto(fp)
+    if ag_:
+        F.append(ag_)
     tc = [v[2] for v in (fp.get("sens_sec") or {}).values() if v and v[2] is not None]
     if tc:
         F.append("El procesador llegó a %.0f °C: %s" % (max(tc), "está bien." if max(tc) < 85 else (
@@ -13385,28 +13484,43 @@ def qt_panel_clase():
 
     class Portada(Card):
         """La imagen del juego arriba del panel, oscurecida abajo para que se lea el nombre. Mientras se mide, los pasos:
-        un solo dibujo, que se repite únicamente si cambió algo (una vez por minuto)."""
-        ALTO_VIVO = 282
+        se dibujan cuando cambia algo, y el paso actual late (repinta solo ese círculo, y solo con el panel abierto)."""
+        ALTO_ESPERA, ALTO_VIVO, ALTO_FOTO = 290, 322, 122
 
         def __init__(s, alto):
             super().__init__(radio=0, sombra=False)
             s.alto, s.vivo, s.veces = alto, None, 0
             s.setFixedHeight(alto)
-            s.pm = s.pm_k = None
+            s.pm = s.pm_k = s.late = None
+            s.reloj = QTimer(s)
+            s.reloj.setInterval(100)
+            s.reloj.timeout.connect(s.latir)
 
         def partida(s, v):
-            if v is None and s.vivo is None:
+            if v == s.vivo:
                 return
-            if (v is None) != (s.vivo is None):
-                s.setFixedHeight(s.alto if v is None else s.ALTO_VIVO)
+            s.vivo = v
+            al_ = s.alto if v is None else (s.ALTO_VIVO if v["juego"] else s.ALTO_ESPERA)
+            if al_ != s.height():
+                s.setFixedHeight(al_)
                 s.pm_k = None
-            if v != s.vivo:
-                s.vivo = v
-                s.update()
+            if v is None:
+                s.reloj.stop()
+            elif not s.reloj.isActive():
+                s.reloj.start()
+            s.update()
 
-        def pinta_partida(s, p):
-            s.veces += 1
-            W = s.width()
+        def latir(s):
+            if not s.isVisible():
+                s.reloj.stop()
+            elif s.late is not None:
+                s.update(int(s.late[0]) - 22, int(s.late[1]) - 22, 44, 44)
+
+        def pinta_partida(s, p, entero=True):
+            s.veces += bool(entero)
+            W, jue_ = s.width(), s.vivo["juego"]
+            if jue_ and s.pm is not None:
+                p.drawPixmap(0, 0, s.pm)
             p.setRenderHint(QPainter.Antialiasing)
 
             def txt(x, y, w, h, t, tam, peso, c):
@@ -13417,20 +13531,33 @@ def qt_panel_clase():
                 p.setPen(QColor(c))
                 p.drawText(QRectF(x, y, w, h), int(Qt.AlignLeft | Qt.AlignVCenter),
                            p.fontMetrics().elidedText(t, Qt.ElideRight, int(w)))
-            txt(20, 14, W - 80, 28, "Medir un juego", 14, QFont.Bold, "#ffffff")
-            x, y, ys = 32.0, 74.0, []
-            for e_, _t, d_ in s.vivo["pasos"]:
-                ys.append(y)
-                y += 62 if d_ else 52
+            if jue_:
+                txt(20, 64, W - 40, 30, jue_, 15, QFont.Bold, "#ffffff")
+                ah_ = s.vivo["ahora"]
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#8fe05a" if ah_ else "#66c0f4"))
+                p.drawEllipse(QPointF(25, 104), 4, 4)
+                txt(36, 94, W - 56, 20, "Midiendo" if ah_ else "En pausa: sigue cuando vuelvas al juego", 9.5, QFont.Medium, "#d5dfe8")
+            else:
+                txt(20, 14, W - 80, 28, "Medir un juego", 14, QFont.Bold, "#ffffff")
+            x = 32.0
+            ys = [(146.0 if jue_ else 76.0) + i * (50 if jue_ else 56) for i in range(len(s.vivo["pasos"]))]
             for i, (e_, t_, d_) in enumerate(s.vivo["pasos"]):
                 y = ys[i]
                 if i + 1 < len(ys):                      # la línea hasta el paso que sigue
-                    p.setPen(QPen(QColor("#8fe05a" if e_ == "ok" else "#3b5268"), 2))
-                    p.drawLine(QPointF(x, y + 12), QPointF(x, ys[i + 1] - 12))
+                    p.setPen(QPen(QColor("#33475a"), 3))
+                    p.drawLine(QPointF(x, y + 13), QPointF(x, ys[i + 1] - 13))
+                    lleno = 1.0 if e_ == "ok" else (s.vivo["parte"] if i == 2 else 0.0)      # hasta los 10 minutos se va llenando
+                    if lleno > 0:
+                        p.setPen(QPen(QColor("#8fe05a"), 3))
+                        p.drawLine(QPointF(x, y + 13), QPointF(x, y + 13 + (ys[i + 1] - y - 26) * lleno))
                 p.setPen(Qt.NoPen)
                 if e_ == "ya":
-                    p.setBrush(QColor(102, 192, 244, 46))
-                    p.drawEllipse(QPointF(x, y), 17, 17)
+                    s.late = (x, y)
+                    for k_ in (0.0, 0.5):
+                        f_ = (time.monotonic() / 2.0 + k_) % 1.0
+                        p.setBrush(QColor(102, 192, 244, int(95 * (1 - f_))))
+                        p.drawEllipse(QPointF(x, y), 11 + 10 * f_, 11 + 10 * f_)
                 p.setPen(QPen(QColor({"ok": "#8fe05a", "ya": "#66c0f4"}.get(e_, "#3b5268")), 2))
                 p.setBrush(QColor("#8fe05a" if e_ == "ok" else "#182635"))
                 p.drawEllipse(QPointF(x, y), 11, 11)
@@ -13444,10 +13571,10 @@ def qt_panel_clase():
                     p.setPen(Qt.NoPen)
                     p.setBrush(QColor("#66c0f4"))
                     p.drawEllipse(QPointF(x, y), 5, 5)
-                txt(58, y - 13, W - 76, 26, t_, 11, QFont.Bold if e_ == "ya" else QFont.Medium,
+                txt(58, y - (21 if d_ else 13), W - 76, 26, t_, 11, QFont.Bold if e_ == "ya" else QFont.Medium,
                     {"ok": "#d5dfe8", "ya": "#ffffff"}.get(e_, "#8296a8"))
                 if d_:
-                    txt(58, y + 9, W - 76, 20, d_, 9.5, QFont.Normal, "#a9bccd")
+                    txt(58, y + 3, W - 76, 20, d_, 9.5, QFont.Normal, "#a9bccd" if e_ != "no" else "#8296a8")
 
         @staticmethod
         def tono(icono):
@@ -13490,14 +13617,16 @@ def qt_panel_clase():
                 p.fillPath(pt, c_(c, 1.3))
 
         def poner(s, art, icono):
-            k = (art, icono, s.width(), s.height(), s.devicePixelRatioF())
+            foto = s.vivo is not None                    # midiendo, una franja que se funde con el fondo
+            k = (art, icono, s.width(), s.ALTO_FOTO if foto else s.height(), s.devicePixelRatioF())
             if k == s.pm_k:
                 return
             s.pm_k, d = k, k[4]
-            w, h = int(s.width() * d), int(s.height() * d)
+            w, h = int(s.width() * d), int(k[3] * d)
             im = QPixmap(w, h)
-            im.fill(QColor("#22394f"))
+            im.fill(Qt.transparent)                      # con transparencia: midiendo, la foto se funde con el fondo
             p = QPainter(im)
+            p.fillRect(0, 0, w, h, QColor("#22394f"))
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             a = QPixmap(art) if art else QPixmap()
             if not a.isNull():
@@ -13510,6 +13639,12 @@ def qt_panel_clase():
             g.setColorAt(0.72, QColor(20, 29, 40, 190))
             g.setColorAt(1, QColor(24, 35, 48, 250))
             p.fillRect(0, 0, w, h, g)
+            if foto:
+                g = QLinearGradient(0, 0, 0, h)
+                g.setColorAt(0.5, QColor(0, 0, 0, 255))
+                g.setColorAt(1, QColor(0, 0, 0, 0))
+                p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+                p.fillRect(0, 0, w, h, g)
             p.end()
             im.setDevicePixelRatio(d)
             s.pm = im
@@ -13518,7 +13653,7 @@ def qt_panel_clase():
         def paintEvent(s, e):
             p = QPainter(s)
             if s.vivo is not None:
-                s.pinta_partida(p)
+                s.pinta_partida(p, e.rect().height() > 60)
             elif s.pm is not None:
                 p.drawPixmap(0, 0, s.pm)
                 p.fillRect(s.rect(), QColor(255, 255, 255, int(12 * s.h)))
@@ -13783,7 +13918,7 @@ def qt_panel_clase():
             # el juego
             L, vivo = m["last"], m.get("vivo")
             s.last.partida(vivo)
-            if vivo is None:
+            if vivo is None or vivo["juego"]:
                 s.last.poner(L.get("art"), L.get("img"))
             rep_ = bool(L.get("rep"))
             for w_ in (s.last_t, s.last_s, *(t_["card"] for t_ in s.tiles.values()),       # midiendo, no hacen falta
@@ -27357,7 +27492,7 @@ def build_ui():
         if S["pm"] is not None:
             ab_ = next((a_ for a_ in (STEAM_UI.get("st") or [])[:1] + (STEAM_UI.get("pf") or []) if a_.get("running")), None)
             mi_ = int(max(0, time.time() - S.get("game_t0", time.time())) // 60)
-            jg_ = getattr(S.get("hud_tail"), "game", None)
+            jg_ = getattr(S.get("vivo"), "game", None) or getattr(S.get("hud_tail"), "game", None)
             nom_ = steam_name(ab_) if ab_ else (inf_juego_info(jg_, [])[0] if jg_ else "Midiendo tu juego")
             ico_ = os.path.join(sd_, "icono.png") if sd_ and jg_ and (sm_ or {}).get("game") == jg_ else None
             return {"title": nom_, "art": arte(ab_, jg_), "img": ico_ if ico_ and os.path.isfile(ico_) else None, "rep": False, "dir": None,
@@ -27414,7 +27549,7 @@ def build_ui():
         if v_.game:
             nom_ = inf_juego_info(v_.game, [])[0]
         # si en 2 minutos no se reconoció ningún juego, igual se puede terminar
-        return {"pasos": vivo_pasos(nom_, v_.jug), "ver": bool(nom_) or time.time() - S.get("game_t0", time.time()) > 120}
+        return {"pasos": vivo_pasos(nom_, v_.jug), "juego": nom_, "parte": min(1.0, v_.jug / 600.0), "ahora": v_.ahora, "ver": bool(nom_) or time.time() - S.get("game_t0", time.time()) > 120}
 
     def qf_model():
         qf_vivo()

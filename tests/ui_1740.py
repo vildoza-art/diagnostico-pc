@@ -66,17 +66,20 @@ def c():
     import types
     root._S["pm"] = types.SimpleNamespace(_net=None); root._S["game_t0"] = time.time() - 5; root._prog[0]("Midiendo el juego — 00:05", det=False, cancel=lambda: 0); QF["ram_res"] = None; w.refrescar(); w.refrescar(); rec(w); corto(w); cap("_midiendo0.png")
     est = lambda: [x[0] for x in w.last.vivo["pasos"]]; g = w.btn["game"]
-    assert est() == ["ok", "ya", "no", "no"] and g["card"].isHidden() and g["zone"].isVisible() and g["zt"].text() == "Cancelar" and w.height() < 420, (est(), w.height())
+    assert est() == ["ok", "ya", "no", "no"] and g["card"].isHidden() and g["zone"].isVisible() and g["zt"].text() == "Cancelar" and w.height() < 430, (est(), w.height())
     assert w.last_t.isHidden() and all(w.tiles[k]["card"].isHidden() for k in w.tiles) and all(w.btn[k]["card"].isHidden() for k in ("gm", "hero", "check", "pcm"))
     root._S["game_t0"] = time.time() - 130; w.refrescar(); assert not g["card"].isHidden(); root._S["game_t0"] = time.time() - 60    # sin juego reconocido igual se puede terminar
     V = d.Vivo(); root._S["vivo"] = V; [V.anotar(True, "bf6.exe") for _ in range(200)]; w.refrescar(); rec(w); corto(w); cap("_midiendo.png")
-    assert est() == ["ok", "ok", "ya", "no"] and w.last.vivo["pasos"][1][1] == "Battlefield 6 abierto" and w.last.vivo["pasos"][2][1] == "Jugaste 3 minutos" and g["t"].text() == "Ver resultado", w.last.vivo
-    n = w.last.veces; [(w.refrescar(), rec(w)) for _ in range(10)]; assert w.last.veces - n <= 1, "sin cambios no se redibuja"
+    assert est() == ["ok", "ok", "ya", "no"] and w.last.vivo["pasos"][1][1] == "Battlefield 6 abierto" and w.last.vivo["pasos"][2][1] == "Jugaste 3:20" and g["t"].text() == "Ver resultado", w.last.vivo
+    assert w.last.pm is not None and w.last.height() == 322 and w.last.reloj.isActive(); n = w.last.veces; [(w.refrescar(), rec(w)) for _ in range(10)]; assert w.last.veces - n <= 1, "sin cambios no se redibuja"
     t1 = time.process_time(); N = 200
     for k in range(N): V.anotar(True, "bf6.exe"); w.refrescar(); rec(w)
     print("cada actualización: %.2f ms de CPU" % ((time.process_time() - t1) * 1000 / N))
-    [V.anotar(True, "bf6.exe") for _ in range(300)]; w.refrescar(); rec(w); corto(w); cap("_midiendo2.png"); assert est() == ["ok", "ok", "ok", "ya"]
-    root._S.pop("vivo"); root._S["pm"] = None; root._prog[2]("ok", "Medición lista", ""); QF["ram_res"] = ("RAM liberada: 2.0 GB", True, 30.0); w.refrescar(); assert not w.last_t.isHidden() and w.last.height() == 176 and not g["card"].isHidden() and not w.tiles["ram"]["card"].isHidden() and w.tiles["ram"]["val"].text() == "30 %" and "liberada" in w.msg.text() and not w.btn["pcm"]["card"].isHidden()
+    t1 = time.process_time(); r1 = time.time()
+    while time.time() - r1 < 3: rec(w); time.sleep(0.01)
+    print("latido: %.1f %% de un núcleo" % (100 * (time.process_time() - t1) / 3)); V.anotar(False, None)
+    [V.anotar(True, "bf6.exe") for _ in range(300)]; V.anotar(False, "bf6.exe"); w.refrescar(); rec(w); corto(w); cap("_midiendo2.png"); assert est() == ["ok", "ok", "ok", "ya"]
+    root._S.pop("vivo"); root._S["pm"] = None; root._prog[2]("ok", "Medición lista", "");  QF["ram_res"] = ("RAM liberada: 2.0 GB", True, 30.0); w.refrescar(); assert not w.last_t.isHidden() and w.last.height() == 176 and not w.last.reloj.isActive() and not g["card"].isHidden() and not w.tiles["ram"]["card"].isHidden() and w.tiles["ram"]["val"].text() == "30 %" and "liberada" in w.msg.text() and not w.btn["pcm"]["card"].isHidden()
     w.cerrar()
 def e(): UP["h"] = 24 * 20; root._fly_open(); root.update()
 def f():

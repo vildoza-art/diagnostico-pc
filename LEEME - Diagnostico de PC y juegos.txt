@@ -125,7 +125,8 @@ ANTES DE USARLO
 
 LO PRINCIPAL
   ▶ Medir un juego
-      Tocá Empezar, jugá unos 10 minutos y volvé al programa para tocar "Terminar y ver resultado".
+      Tocá Empezar, jugá y volvé al programa para tocar "Terminar y ver resultado". Con 10 minutos ya alcanza, pero no
+      hay límite: en partidas de 20 minutos o más también te dice si la PC aguanta (FPS y temperaturas, principio y final).
       Se abre un informe con gráficos: FPS, caídas con hora y causa (CPU o GPU), tirones y qué hacer.
       Si ya mediste ese juego antes, compara solo con la vez anterior.
 
@@ -197,6 +198,7 @@ CÓMO LEER EL INFORME
     pasa ("Frena el procesador", "Tirón fuerte", "Temperatura alta") y se va a los 5 segundos. Si está todo bien no
     hay nada en pantalla: la ventana queda oculta. El mismo aviso no se repite antes de un minuto (20 s si es grave).
     En las pantallas de carga y al volver de otra ventana no avisa.
+    Al empezar a jugar se ve unos segundos ("Midiendo tu partida"), una sola vez, para que sepas que está andando.
     Al costado, seis íconos: CPU, GPU, RAM, Temp, Red y Tirones. Amarillo atención, rojo problema, gris sin novedad.
     Con dos pantallas va en la que NO tiene el juego; con una sola va sobre el juego mientras dura el aviso.
     En Opciones, "Ver ejemplo" lo muestra sin tener que jugar.
