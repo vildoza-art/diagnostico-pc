@@ -17,6 +17,13 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.83.0 La medición cuenta solo lo que jugaste: el tiempo con otra ventana adelante del juego queda afuera (antes, si pasabas
+         más tiempo en otra ventana que jugando, se contaba todo) y el resumen dice cuánto jugaste de lo medido. Ya no culpa
+         de "dibujar encima" a un programa que abriste vos, no aconseja subir un tope que está justo debajo de los Hz de la
+         pantalla, no cuenta como corte de red una pantalla de carga, y los números del resumen coinciden con las tablas.
+         Panel de la bandeja nuevo mientras se mide: imagen, tiempo, tirones y temperaturas máximas. Se redibuja una vez por
+         segundo, solo con el panel abierto. Los juegos que no abrís desde Steam también tienen portada: se busca por nombre
+         en la tienda de Steam y se guarda (carpeta 'portadas'); si no está, un paisaje con el color del juego, no el ícono.
   1.82.2 Red: cuando el servidor baja el ritmo unos segundos (paquetes cada ~0,4 s, parejos: cambio de ronda o reaparición) ya no se
          cuenta como corte; si solo se vio una conexión lenta del juego, no se la califica como si fuera la partida. El
          indicador no avisa por un solo ping perdido o un salto suelto: tiene que repetirse o ser grande.
@@ -694,7 +701,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.82.2"
+VERSION = "1.83.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -4053,7 +4060,8 @@ def reanalyze_capture(path, target=165, game=None, progress=None):
         local = os.path.join(os.path.dirname(path), "serie.csv")
         series = load_series_csv(local) if os.path.exists(local) else find_series_for(frames[0][0], frames[-1][0])
     disp = pick_display([(tuple(k), n) for k, n in (meta.get("display") or [])], game)
-    fp = analyze_fps(frames, series, target, game, per_app, note, display=disp, overlay=meta.get("hud_vis"))
+    fp = analyze_fps(frames, series, target, game, per_app, note, display=disp, overlay=meta.get("hud_vis"),
+                     fg=fg_muestras(meta))
     fp["source_file"] = os.path.basename(path)
     try:
         analyze_system_play(fp, meta)
@@ -7338,7 +7346,7 @@ def match_net_grade(p_):
     elif p_["gaps_min"] >= 0.5:
         lvl = max(lvl, 1)
         why.append("algunos cortes (%.1f por minuto)" % p_["gaps_min"])
-    elif max(p_.get("gap_max", 0), p_.get("gap_long", 0)) >= 1000:
+    elif p_.get("gap_max", 0) >= 1000 or p_.get("gap_long", 0) >= 2000:     # paquetes espaciados por 1 s no es un corte largo
         lvl = max(lvl, 1)
         why.append("un corte largo (%.1f s)" % (max(p_.get("gap_max", 0), p_.get("gap_long", 0)) / 1000.0))
     if p_["jit_p95"] >= 40:
@@ -7385,6 +7393,18 @@ def match_net_in_play(p_, out_ranges=None):
     p_["gap_times"] = [e_["t"] for e_ in eps]
     p_["gap_eps"] = eps
     return p_
+
+
+def net_out_ranges(fp):
+    """Lo que no fue partida, para la red: lo excluido y las pantallas de carga o cambios de escena (la placa de video casi
+    quieta de golpe), con los 3 s anteriores: ahí el servidor manda menos a propósito. Lógica pura."""
+    out = [list(r) for r in (fp or {}).get("out_ranges") or []]
+    g = {int(k): v[1] for k, v in ((fp or {}).get("sens_sec") or {}).items() if v and len(v) > 1 and v[1] is not None}
+    if len(g) >= 30:
+        m = statistics.median(g.values())
+        if m >= 50:
+            out += [[k - 3, k, "carga"] for k in sorted(g) if g[k] < 0.4 * m]
+    return out
 
 
 def match_net_lines(mn, inet=None, out_ranges=None):
@@ -8031,6 +8051,24 @@ class HudPolicy:
         return now < self.until
 
 
+class Vivo:
+    """Lo que pasó en la partida hasta ahora, para el panel: tirones y temperaturas máximas (lo que la medición ya leyó)."""
+
+    def __init__(self):
+        self.tir, self.ult, self.max, self.jug = 0, 0.0, {}, 0
+
+    def anotar(self, now, sens, spike_ms=0.0, jugando=True, carga=False):
+        self.jug += bool(jugando)                      # se llama una vez por segundo
+        if spike_ms and jugando and not carga:
+            if now - self.ult > 3:                 # a menos de 3 s es el mismo tirón (como en el informe)
+                self.tir += 1
+            self.ult = now
+        for k in ("cpu_temp", "gpu_temp"):
+            v = (sens or {}).get(k)
+            if v and v > self.max.get(k, 0):
+                self.max[k] = v
+
+
 class FrameTail:
     """Lee solo las líneas nuevas del CSV de PresentMon (unas cientos por segundo) para avisar tirones al instante."""
 
@@ -8366,6 +8404,7 @@ class PresentMonCapture:
         self.game_paths = {}     # exe -> ruta completa (para saber en qué disco está el juego)
         self.vram_total_mb = None
         self.hud_vis = []
+        self.fg_log, self._fg_pid = [], None      # [hora, exe] cada vez que cambia la ventana de adelante
         self.disk_temp_start = {}
         self.disk_temp_end = {}
         self._sampler = None
@@ -8426,7 +8465,7 @@ class PresentMonCapture:
                                           "sys": self.sys_rows, "game_mem": self.game_mem,
                                           "game_paths": self.game_paths, "vram_total_mb": self.vram_total_mb,
                                           "disk_temp_start": self.disk_temp_start, "disk_temp_end": self.disk_temp_end,
-                                          "net": self.net_meta(),
+                                          "net": self.net_meta(), "fg": self.fg_log,
                                           "hud_vis": [[a, b] for a, b in list(self.hud_vis)]}))
         except Exception:
             log_event("WARN", "No se pudieron guardar los datos de inicio de la captura", sys.exc_info())
@@ -8443,6 +8482,25 @@ class PresentMonCapture:
             if LAST_FG.get("ws_mb") is not None:
                 self.game_mem.append([round(time.time(), 1), LAST_FG["exe"], round(LAST_FG["ws_mb"]),
                                       round(LAST_FG["priv_mb"] or 0)])
+
+    def sample_fg(self):
+        """Qué ventana está adelante (cada segundo, dos llamadas a Windows). Se anota solo cuando cambia: así se sabe qué
+        parte de la medición estuviste jugando de verdad."""
+        if not IS_WINDOWS or self.wall1 is not None:
+            return
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value and pid.value != self._fg_pid:
+            exe = os.path.basename(_proc_path(pid.value))
+            if exe:
+                self._fg_pid, self.fg_exe = pid.value, exe
+                self.fg_log.append([round(time.time(), 1), exe])
 
     def sample_system(self):
         """Una lectura de memoria y discos (cada segundo, solo durante la medición)."""
@@ -9040,7 +9098,50 @@ OUT_REASON_TXT = {"segundo_plano": "juego en segundo plano (cambiaste de ventana
 MENU_CAPS = (30, 60, 72, 75, 90, 100, 120, 144)
 
 
-def classify_seconds(frames, overlay=None):
+def fg_muestras(meta):
+    """[[hora, exe], ...] de la ventana de adelante y si es el registro exacto (1.83.0) o una muestra cada 5 s."""
+    fg = (meta or {}).get("fg") or []
+    if fg:
+        return fg, True
+    return [[g[0], g[1]] for g in (meta or {}).get("game_mem") or []], False
+
+
+def fondo_secs(fg, exacto, game, comp):
+    """Segundos con otra ventana adelante del juego, o None si no se sabe (sin datos, o el juego nunca figuró adelante: su
+    ventana puede ser de otro proceso). comp: {segundo: parte de los cuadros 'compuestos'}. Lógica pura."""
+    g_ = (game or "").lower()
+    if not g_ or not comp or not any((e or "").lower() == g_ for _t, e in fg or []):
+        return None
+    ini, fin = min(comp), max(comp)
+    es = [(int(t), (e or "").lower() == g_) for t, e in fg]
+    out = set()
+    if not es[0][1]:
+        out.update(range(ini, es[0][0]))
+    if exacto:
+        for (a, j), sig in zip(es, es[1:] + [(fin + 1, None)]):
+            if not j:
+                out.update(range(max(a, ini), sig[0]))
+        return {k for k in out if ini <= k <= fin}
+    # cada 5 s: entre dos muestras iguales no hay duda; en el cambio, decide el segundo en que Windows empezó (o dejó) de
+    # componer la imagen, si el juego adelante no va compuesto; si no, la mitad de cada lado
+    dentro = [comp[k] for (a, j), (b, j2) in zip(es, es[1:]) if j and j2 for k in range(a, b) if k in comp]
+    directo = bool(dentro) and statistics.median(dentro) < 0.5
+    for (a, j), (b, j2) in zip(es, es[1:]):
+        for k in range(a, b):
+            if j == j2:
+                atras = not j
+            elif directo and k in comp:
+                atras = comp[k] > 0.5
+            else:
+                atras = not (j if k - a < (b - a) / 2.0 else j2)
+            if atras:
+                out.add(k)
+    if not es[-1][1]:
+        out.update(range(es[-1][0], fin + 1))
+    return {k for k in out if ini <= k <= fin}
+
+
+def classify_seconds(frames, overlay=None, fg=None, game=None):
     """Etiqueta cada segundo: 'juego', 'tope' (el juego se limita a sí mismo mientras jugás),
     'segundo_plano' (otra ventana adelante) o 'carga' (pantalla de carga o menú: con tope y la GPU casi sin trabajo, o
     sin tope y con muchísimos más FPS que la partida).
@@ -9064,12 +9165,17 @@ def classify_seconds(frames, overlay=None):
         comp = sum(1 for x in xs if len(x) > 4 and x[4] and x[4].lower().startswith("composed")) / len(xs)
         info[k] = {"n": len(xs), "med": med, "cv": cv, "gr": gr, "comp": comp}
     lab = {}
-    # 1) segundo plano: el juego pasa a 'Composed' (lo dibuja Windows) cuando normalmente va en pantalla completa
+    # 1) segundo plano. Desde 1.83.0 manda qué ventana estaba adelante. Sin ese dato: el juego pasa a 'Composed' (lo dibuja
+    #    Windows) cuando normalmente va en pantalla completa.
+    fondo = fondo_secs(fg[0], fg[1], game, {k: i["comp"] for k, i in info.items()}) if fg else None
+    for k in fondo or ():
+        if k in info:
+            lab[k] = "segundo_plano"
     ov = set()
     for a, b in overlay or []:
         ov.update(range(int(a) - 1, int(b if b is not None else time.time()) + 2))
     for k, i in info.items():
-        if not dominant_composed and i["comp"] > 0.5 and k not in ov:   # con la píldora encima, Windows compone
+        if fondo is None and not dominant_composed and i["comp"] > 0.5 and k not in ov:   # con la píldora encima, Windows compone
             lab[k] = "segundo_plano"
     # 2) cuadros eternos (> 200 ms de mediana): cargando
     for k, i in info.items():
@@ -9200,7 +9306,8 @@ def _ranges(keys_labels):
     return out
 
 
-def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="", display=None, overlay=None):
+def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="", display=None, overlay=None,
+                fg=None):
     """Estadísticas de FPS, caídas con hora y causa probable, y tirones. Lógica pura.
     Solo se cuenta el tiempo de partida: se excluye el juego en segundo plano y las pantallas de carga o menús."""
     if not target:
@@ -9232,7 +9339,10 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
             res["error"] = "Muy pocos cuadros reales del juego para analizar (el resto eran cuadros generados)."
             res["error_kind"] = "short"
             return res
-    lab = classify_seconds(frames, overlay)
+    lab = classify_seconds(frames, overlay, fg, game)
+    res["fg_ok"] = bool(fg and any((e_ or "").lower() == (game or "").lower() for _t, e_ in fg[0]))
+    if fg:
+        res["fg_apps"] = sorted({(e_ or "").lower() for _t, e_ in fg[0]} - {(game or "").lower(), ""})
     out_secs = {k: v for k, v in lab.items() if v in ("segundo_plano", "carga")}
     res["out_secs"] = {r: sum(1 for v in out_secs.values() if v == r) for r in OUT_REASON_TXT}
     res["out_ranges"] = _ranges(out_secs.items())
@@ -9299,6 +9409,15 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
         if ceil_v < target * 0.97 and near >= 0.25 * len(fps_s) and above <= 0.01 * len(fps_s):
             res["target_user"], res["target_is_cap"] = target, True
             res["target"] = target = ceil_v
+    # Con otra ventana adelante el juego quedó clavado en un valor que jugando nunca pasó: ese es su tope.
+    atr = [all_secs[k] for k, v in lab.items() if v == "segundo_plano" and k in all_secs]
+    if not res.get("target_is_cap") and len(atr) >= 30:
+        cap = int(statistics.median(atr) + 0.5)
+        if (cap < target * 0.99 and sum(1 for x in atr if abs(x - cap) <= 2) >= 0.8 * len(atr) and
+                max(fps_s) <= cap * 1.02 and sorted(fps_s)[int(len(fps_s) * 0.9)] >= cap * 0.97):
+            cap = max(cap, max(x for x in atr if x - cap <= 2)) if cap % 5 else cap       # 159 y 160 alternados: es 160
+            res["target_user"], res["target_is_cap"] = target, True
+            res["target"] = target = cap
     # Un objetivo más alto que la frecuencia de la pantalla donde se jugó no se puede ver: se usa la pantalla.
     hz = (display or {}).get("hz")
     if hz and not res.get("target_is_cap") and target > hz * 1.03:
@@ -9581,7 +9700,8 @@ PAGING_HIGH = 200.0      # páginas leídas del disco por segundo (ojo: incluye 
 RAM_LOW_PCT, RAM_LOW_MB = 15.0, 2560   # "RAM justa" solo si además queda menos de 15 % o menos de 2,5 GB libres
 CTX_TXT = {"disco": "el disco tardó en leer", "ram": "la RAM estaba justa (Windows sacaba memoria al disco)",
            "vram": "la memoria de video estaba llena", "carga": "el juego cargaba datos (el disco respondió bien)",
-           "nada": "disco y memoria tranquilos (típico de sombreadores o del propio juego)"}
+           "nada": "disco y memoria tranquilos (típico de sombreadores o del propio juego)",
+           "escena": "cambio de escena o reaparición (normal)"}
 
 
 def _pct(vals, q):
@@ -10255,8 +10375,8 @@ def covering_apps(fp, min_rate=2.0):
     play_s = max(1.0, float(fp.get("play_duration") or fp.get("duration") or 1))
     out = []
     for app, n in (fp.get("per_app") or {}).items():
-        if app == fp.get("game"):
-            continue
+        if app == fp.get("game") or (app.lower() in (fp.get("fg_apps") or ()) and app.lower() not in OVERLAY_REAL):
+            continue            # la abriste vos adelante del juego: ese rato no se cuenta y no es un overlay
         rate = n / play_s
         if rate >= min_rate or (app.lower() in OVERLAY_APPS and rate >= 1.0):
             out.append((app, rate))
@@ -10282,13 +10402,19 @@ def marcar_escenas(fp):
     mapa. Ahí el juego carga y es normal que se frene. Deja fp["escenas"] = cuántas. Lógica pura."""
     ts = [g[0] for p in ((fp or {}).get("matchnet") or {}).get("peers") or [] for g in p.get("gap_at") or []
           if (p.get("rate") or 0) >= 25]                 # solo la conexión de la partida (no voz ni datos sueltos)
-    n = 0
+    n, cc = 0, ((fp or {}).get("sysplay") or {}).get("ctx_count")
     for e in (fp or {}).get("spike_episodes") or []:
         e["escena"] = bool(ts) and e.get("ctx") not in ("disco", "ram", "vram") and any(
             e["start"] - ESCENA_S <= t <= e["end"] + ESCENA_S for t in ts)
         if e["escena"]:
             e["ctx_txt"] = "cambio de escena o reaparición: el servidor también mandó menos datos (normal)"
             n += bool(e.get("notable"))
+            if e.get("notable") and cc and cc.get(e.get("ctx")) and e["ctx"] != "escena":
+                cc[e["ctx"]] -= 1                       # pasa de esa causa a "cambio de escena"
+                cc["escena"] = cc.get("escena", 0) + 1
+                if not cc[e["ctx"]]:
+                    del cc[e["ctx"]]
+                e["ctx"] = "escena"
     if fp:
         fp["escenas"] = n
     return n
@@ -10307,6 +10433,11 @@ def resumen_claro(fp):
     if niv == "ok" and (spikes_significant(fp) or nt_ / max(1.0, (fp.get("play_duration") or 60) / 60.0) >= 1):
         niv, tit = "warn", "Buenos FPS, pero con tirones"
     F = []
+    atras = (fp.get("out_secs") or {}).get("segundo_plano", 0)
+    if atras >= 60 and atras >= 0.15 * (fp.get("duration") or 0):
+        F.append("Jugaste %s de los %s que se midieron. El resto tuviste otra ventana adelante y no se cuenta.%s" % (
+            fmt_dur(fp.get("play_duration") or 0), fmt_dur(fp.get("duration") or 0),
+            " Es poco para un buen resultado: probá con 10 minutos seguidos." if (fp.get("play_duration") or 0) < 300 else ""))
     t = "Promedio de %.0f FPS; en los peores momentos bajó a %.0f." % (fp["avg_fps"], fp["low1_fps"])
     if fp.get("target_is_cap"):
         t += " El juego está limitado a %d, así que nunca va a pasar de ahí." % fp["target"]
@@ -10322,11 +10453,13 @@ def resumen_claro(fp):
     elif cpu >= 50:
         F.append("Lo que más lo frena es el procesador: bajar los gráficos casi no ayuda.")
     ev = [e for e in fp.get("events") or [] if e["cause"] != "tiron"]
+    n_t = len(fp.get("events") or []) - len(ev)
     if ev:
         e = max(ev, key=lambda x: x["end"] - x["start"])
         d = e["end"] - e["start"] + 1
-        F.append("%s de FPS; la más larga duró %d segundo%s (a las %s) y bajó a %d." % (
-            "Hubo 1 caída" if len(ev) == 1 else "Hubo %d caídas" % len(ev), d, "" if d == 1 else "s", _hms(e["start"])[:5], e["min_fps"]))
+        F.append("%s de FPS%s; la más larga duró %d segundo%s (a las %s) y bajó a %d." % (
+            "Hubo 1 caída" if len(ev) == 1 else "Hubo %d caídas" % len(ev),
+            " (en la tabla hay %d más, que %s)" % (n_t, "fue un tirón" if n_t == 1 else "fueron tirones") if n_t else "", d, "" if d == 1 else "s", _hms(e["start"])[:5], e["min_fps"]))
     else:
         F.append("No hubo caídas de FPS para preocuparse.")
     nn = fp.get("notable_episodes") or 0
@@ -10420,6 +10553,9 @@ def fps_recommendations(fp, sysinfo=None):
     if sh.get("tope", 0) >= 20 and hz and abs(tgt - hz) <= 3 and fp.get("avg_fps", 0) >= 0.95 * hz:
         R.append("El tope de FPS coincide con tu pantalla (%d Hz) y lo alcanzás casi siempre: está bien así, "
                  "no hace falta subirlo." % hz)
+    elif sh.get("tope", 0) >= 20 and hz and fp.get("target_is_cap") and 0.9 * hz <= tgt <= hz:
+        R.append("El tope de %d FPS está bien puesto: queda justo debajo de los %d Hz de tu pantalla. No hace falta "
+                 "subirlo." % (tgt, hz))
     elif sh.get("tope", 0) >= 20:
         R.append("El juego estuvo limitado por su propio tope de FPS el %.0f %% de los cuadros%s. Si el juego tiene una "
                  "opción de límite de FPS, podés subirla; si el tope es fijo del juego (algunos, como varios juegos de "
@@ -10497,7 +10633,7 @@ def fps_recommendations(fp, sysinfo=None):
         why_, main_ = spike_summary(fp)
         pt_ = fp.get("spike_pattern") or {}
         cc0 = spl.get("ctx_count") or {}
-        calm_ = bool(cc0) and set(cc0) <= {"nada", "carga"}
+        calm_ = bool(cc0) and set(cc0) <= {"nada", "carga", "escena"}
         if main_ == "juego" and calm_ and pt_.get("kind") != "ritmo":
             R.append("Hay tirones que se notan seguido (%.1f por minuto después de los primeros 2 minutos), pero vienen del "
                      "propio juego: tardó en preparar esos cuadros con la placa de video libre y el disco y la memoria "
@@ -10527,7 +10663,7 @@ def fps_recommendations(fp, sysinfo=None):
                      "texturas un nivel para dejar margen." % (100.0 * vs_ / vt_, spl["vram_pct_max"]))
         else:
             R.append("La memoria de video llegó al %.0f %%: bajá la calidad de texturas o la resolución." % spl["vram_pct_max"])
-    if eps and cc and set(cc) <= {"nada", "carga"} and sum(cc.values()) >= 1 and not fixes_ and not (
+    if eps and cc and set(cc) <= {"nada", "carga", "escena"} and sum(cc.values()) >= 1 and not fixes_ and not (
             rate_after >= 1.0 and spike_summary(fp)[1] == "juego"):
         if (fp.get("escenas") or 0) >= 0.5 * max(1, fp.get("notable_episodes") or 0):
             R.append("Casi todos los tirones que se notan coinciden con un cambio de escena o una reaparición: el juego carga y "
@@ -10552,7 +10688,7 @@ def fps_recommendations(fp, sysinfo=None):
 
 SUMMARY_KEYS = ("game", "target", "duration", "frames", "avg_fps", "median_fps", "low1_fps", "low01_fps",
                 "below_target_pct", "share", "ft_std", "var_pct", "present_mode", "vsync_pct", "latency_med",
-                "metodo", "play_duration", "out_secs", "spike_rate_after", "display", "sysplay", "netplay", "admin", "pm_lost")
+                "metodo", "play_duration", "out_secs", "fg_ok", "spike_rate_after", "display", "sysplay", "netplay", "admin", "pm_lost")
 
 
 def session_root():
@@ -10834,6 +10970,102 @@ def steam_art(appid, root=None):
     for n in ("library_hero.jpg", "header.jpg", "library_header.jpg", "library_hero.png", "header.png"):
         if n in hall:
             return hall[n]
+    return None
+
+
+# ---- 1.83.0: portada de los juegos que no abrís desde Steam (EA, Epic, Battle.net...). Se busca por nombre en la tienda de
+# Steam, que tiene la imagen ancha de casi todos, y se guarda en 'portadas': una sola descarga chica por juego.
+PORTADA_RED = IS_WINDOWS
+PORTADA_REINTENTO_S = 7 * 86400            # si la tienda no lo tiene, se vuelve a preguntar a la semana
+PORTADA_MAX = 8 * 2 ** 20
+
+
+def portada_ruta(nombre):
+    k = _norm_game(nombre)[:60]
+    return os.path.join(data_dir("portadas"), k + ".jpg") if len(k) >= 3 else None
+
+
+def portada_elige(items, nombre):
+    """appid del resultado de la tienda que es ese juego, o None. Tiene que ser el mismo nombre; con nombres largos se acepta
+    una edición ("... Legacy"), nunca un demo ni la música. Lógica pura."""
+    q_ = _norm_game(nombre)
+    its = [(_norm_game(i.get("name")), i.get("id")) for i in items or [] if i.get("id") and i.get("type", "app") == "app"]
+    for n, a in its:
+        if n == q_:
+            return a
+    its = [(len(n), a) for n, a in its if len(q_) >= 10 and n.startswith(q_) and not re.search(
+        r"soundtrack|demo|beta|dlc|pack|season|expansion|upgrade|playtest|server|artbook|editor|[0-9]", n[len(q_):])]
+    return min(its)[1] if its else None
+
+
+def _portada_get(url, tope=PORTADA_MAX):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "DiagnosticoPC/%s" % VERSION})
+    with urllib.request.urlopen(req, timeout=8) as r_:
+        d_ = r_.read(tope + 1)
+    if len(d_) > tope:
+        raise ValueError("respuesta demasiado grande")
+    return d_
+
+
+def portada_urls(appid):
+    """Direcciones de la imagen de un juego en Steam, de la mejor (ancha y sin letras) a la peor."""
+    import urllib.parse
+    base = "https://shared.akamai.steamstatic.com/store_item_assets/"
+    try:
+        pj = json.dumps({"ids": [{"appid": int(appid)}], "context": {"language": "english", "country_code": "US"},
+                         "data_request": {"include_assets": True}}, separators=(",", ":"))
+        d_ = json.loads(_portada_get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" +
+                                     urllib.parse.quote(pj)).decode("utf-8", "replace"))
+        a_ = d_["response"]["store_items"][0]["assets"]
+        for k in ("library_hero_2x", "library_hero"):
+            if a_.get(k) and "${FILENAME}" in a_.get("asset_url_format", ""):
+                yield base + a_["asset_url_format"].replace("${FILENAME}", a_[k])
+    except Exception:
+        pass                                             # sin esa consulta quedan las direcciones de siempre
+    yield base + "steam/apps/%d/library_hero.jpg" % int(appid)
+    try:
+        d_ = json.loads(_portada_get("https://store.steampowered.com/api/appdetails?appids=%d&filters=basic,screenshots" %
+                                     int(appid)).decode("utf-8", "replace"))[str(int(appid))]["data"]
+        for x in (d_.get("screenshots") or [])[:1]:
+            yield x["path_full"]
+        if d_.get("header_image"):
+            yield d_["header_image"]
+    except Exception:
+        pass
+
+
+def portada_bajar(nombre, appid=None):
+    """Baja la portada de un juego y devuelve dónde quedó, o None. Solo se manda el nombre del juego. Va en un hilo."""
+    import io
+    import urllib.parse
+    dst = portada_ruta(nombre)
+    if not dst:
+        return None
+    if not appid:
+        d_ = json.loads(_portada_get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=" +
+                                     urllib.parse.quote(re.sub(r"[™®©]", "", nombre))).decode("utf-8", "replace"))
+        appid = portada_elige(d_.get("items"), nombre)
+    if appid:
+        from PIL import Image
+        for u in portada_urls(appid):
+            host = urllib.parse.urlsplit(u)
+            if host.scheme != "https" or not (host.hostname or "").endswith((".steamstatic.com", ".steampowered.com")):
+                continue
+            try:
+                im = Image.open(io.BytesIO(_portada_get(u)))
+                if im.width < 400 or im.height < 180 or im.width * im.height > 40e6:
+                    continue
+                im = im.convert("RGB")
+                if im.width > 1600:
+                    im = im.resize((1600, max(1, im.height * 1600 // im.width)), Image.LANCZOS)
+                b_ = io.BytesIO()
+                im.save(b_, "JPEG", quality=88)
+                atomic_write_bytes(dst, b_.getvalue())
+                return dst
+            except Exception:
+                continue                                 # esa imagen no está: se prueba la siguiente
+    atomic_write_text(dst[:-4] + ".no", "")              # la tienda no lo tiene (Fortnite, VALORANT...)
     return None
 
 
@@ -13072,18 +13304,116 @@ def qt_panel_clase():
             p.end()
 
     class Portada(Card):
-        """La imagen del juego arriba del panel, oscurecida abajo para que se lea el nombre."""
+        """La imagen del juego arriba del panel, oscurecida abajo para que se lea el nombre. Mientras se mide, la partida:
+        todo en un solo dibujo, que se repite únicamente si cambió algo (una vez por segundo)."""
+        ALTO_VIVO, ALTO_FOTO = 228, 176                  # midiendo: la foto y, abajo, la onda
+
         def __init__(s, alto):
             super().__init__(radio=0, sombra=False)
+            s.alto, s.vivo, s.titulo, s.veces = alto, None, "", 0
             s.setFixedHeight(alto)
             s.pm = s.pm_k = None
 
+        def partida(s, v, titulo):
+            if v is None and s.vivo is None:
+                return
+            if (v is None) != (s.vivo is None):
+                s.setFixedHeight(s.alto if v is None else s.ALTO_VIVO)
+                s.pm_k = None
+            if (v, titulo) != (s.vivo, s.titulo):
+                s.vivo, s.titulo = v, titulo
+                s.update()
+
+        def pinta_partida(s, p):
+            import math as _m
+            s.veces += 1
+            v, W, H = s.vivo, s.width(), s.ALTO_FOTO
+            p.setRenderHint(QPainter.Antialiasing)
+
+            def letra(tam, peso=QFont.Normal):
+                f_ = QFont("Segoe UI Variable Text")
+                f_.setPointSizeF(tam)
+                f_.setWeight(peso)
+                p.setFont(f_)
+                return p.fontMetrics()
+
+            def txt(x, y, w, h, t, c="#ffffff", al=Qt.AlignLeft):
+                p.setPen(QColor(c))
+                p.drawText(QRectF(x, y, w, h), int(al | Qt.AlignVCenter), t)
+            seg = v["seg"]
+            rel = "%d:%02d" % (seg // 60, seg % 60) if seg < 3600 else "%d:%02d:%02d" % (seg // 3600, seg // 60 % 60, seg % 60)
+            m = letra(31 if seg < 3600 else 24, QFont.Bold)
+            an = m.horizontalAdvance(rel) + 4
+            txt(W - 18 - an, H - 58, an, 50, rel, "#ffffff", Qt.AlignRight)
+            m = letra(15, QFont.Bold)
+            lib = W - 18 - an - 30
+            txt(18, H - 58, lib, 28, m.elidedText(s.titulo, Qt.ElideRight, int(lib)))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 92, 92, 68))
+            p.drawEllipse(QPointF(26, H - 18), 8, 8)
+            p.setBrush(QColor("#ff5c5c"))
+            p.drawEllipse(QPointF(26, H - 18), 4.5, 4.5)
+            letra(9.5, QFont.DemiBold)
+            txt(42, H - 28, lib, 20, v["est"], "#e6edf3")
+            # la onda corre un lugar por segundo: solo muestra que está grabando, no mide nada
+            n, y0 = 46, H + 29
+            paso = (W - 36 - 4) / float(n - 1)
+            g = QLinearGradient(0, y0 - 20, 0, y0 + 20)
+            g.setColorAt(0, QColor("#8fd6ff"))
+            g.setColorAt(1, QColor("#3a8fc9"))
+            p.setPen(Qt.NoPen)
+            p.setBrush(g)
+            for i in range(n):
+                j = i + seg
+                h_ = 6 + 25 * abs(_m.sin(j * 0.55) * _m.cos(j * 0.21)) + 7 * abs(_m.sin(j * 12.9898))
+                p.drawRoundedRect(QRectF(18 + i * paso, y0 - h_ / 2, 4, h_), 2, 2)
+
+        @staticmethod
+        def tono(icono):
+            """El color que manda en el ícono del juego (0 a 1), o un verde apagado si no tiene."""
+            im = QPixmap(icono).toImage() if icono else None
+            if im is None or im.isNull():
+                return 0.33, 0.24
+            im = im.scaled(12, 12, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            cs = [im.pixelColor(x, y) for x in range(12) for y in range(12)]
+            c_ = max(cs, key=lambda c: c.hsvSaturationF() * c.valueF() * c.alphaF())
+            return (max(0.0, c_.hsvHueF()), 0.5) if c_.hsvSaturationF() >= 0.2 else (0.57, 0.3)
+
+        @staticmethod
+        def paisaje(p, w, h, tono=(0.33, 0.24)):
+            """Sin imagen del juego: un atardecer con cerros del color de su ícono, dibujado una sola vez."""
+            import math as _m
+
+            def c_(v, sat=1.0, a_=1.0):
+                return QColor.fromHsvF(tono[0], min(1.0, tono[1] * sat), v, a_)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.fillRect(0, 0, w, h, c_(0.17, 1.3))
+            g = QRadialGradient(QPointF(w * 0.7, h * 0.25), w * 0.75)
+            g.setColorAt(0, c_(0.72))
+            g.setColorAt(0.45, c_(0.46, 1.15))
+            g.setColorAt(1, c_(0.17, 1.3))
+            p.fillRect(0, 0, w, h, g)
+            g = QRadialGradient(QPointF(w * 0.7, h * 0.28), h * 0.24)
+            for x, a_ in ((0, 0.92), (0.45, 0.8), (0.75, 0.28), (1, 0)):
+                g.setColorAt(x, c_(0.97, 0.3, a_))
+            p.fillRect(0, 0, w, h, g)
+            p.setPen(Qt.NoPen)
+            for base, alto, f_, c in ((0.66, 0.16, 1.0, 0.31), (0.78, 0.13, 1.7, 0.2)):
+                pt = QPainterPath()
+                pt.moveTo(0, h)
+                for i in range(61):
+                    x = i / 60.0
+                    y = base - alto * (0.55 * _m.sin(x * 7 * f_ + f_ * 3) + 0.3 * _m.sin(x * 17 * f_) + 0.15 * _m.sin(x * 41 + f_))
+                    pt.lineTo(x * w, y * h)
+                pt.lineTo(w, h)
+                p.fillPath(pt, c_(c, 1.3))
+
         def poner(s, art, icono):
-            k = (art, icono, s.width(), s.devicePixelRatioF())
+            k = (art, icono, s.width(), s.height(), s.devicePixelRatioF())
             if k == s.pm_k:
                 return
-            s.pm_k, d = k, k[3]
-            w, h = int(s.width() * d), int(s.height() * d)
+            s.pm_k, d = k, k[4]
+            w, h = int(s.width() * d), int((s.height() if s.vivo is None else s.ALTO_FOTO) * d)
             im = QPixmap(w, h)
             im.fill(QColor("#22394f"))
             p = QPainter(im)
@@ -13092,21 +13422,16 @@ def qt_panel_clase():
             if not a.isNull():
                 a = a.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
                 p.drawPixmap(0, 0, a, (a.width() - w) // 2, int((a.height() - h) * 0.35), w, h)
-            else:                                        # sin imagen de Steam: degradé con el ícono del juego grande
-                g = QLinearGradient(0, 0, w, h)
-                g.setColorAt(0, QColor("#2f5876"))
-                g.setColorAt(1, QColor("#1b2838"))
-                p.fillRect(0, 0, w, h, g)
-                a = QPixmap(icono) if icono else QPixmap()
-                if not a.isNull():
-                    a = a.scaled(int(h * 0.5), int(h * 0.5), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                    p.setOpacity(0.9)
-                    p.drawPixmap(int(w * 0.5 - a.width() / 2), int(h * 0.09), a)
-                    p.setOpacity(1.0)
+            else:                                        # la tienda no la tiene: un paisaje con el color del juego
+                s.paisaje(p, w, h, s.tono(icono))
             g = QLinearGradient(0, 0, 0, h)
             g.setColorAt(0.25, QColor(16, 24, 32, 0))
             g.setColorAt(0.72, QColor(20, 29, 40, 190))
             g.setColorAt(1, QColor(24, 35, 48, 250))
+            if s.vivo is not None:                       # midiendo, la foto se funde con el fondo del panel
+                g = QLinearGradient(0, 0, 0, h)
+                for x_, a_ in ((0.25, 0), (0.62, 120), (0.88, 225), (1, 255)):
+                    g.setColorAt(x_, QColor(26, 39, 54, a_))
             p.fillRect(0, 0, w, h, g)
             p.end()
             im.setDevicePixelRatio(d)
@@ -13118,6 +13443,8 @@ def qt_panel_clase():
                 p = QPainter(s)
                 p.drawPixmap(0, 0, s.pm)
                 p.fillRect(s.rect(), QColor(255, 255, 255, int(12 * s.h)))
+                if s.vivo is not None:
+                    s.pinta_partida(p)
                 p.end()
 
     class Panel(QWidget):
@@ -13142,7 +13469,7 @@ def qt_panel_clase():
                 lay.addLayout(h_)
                 return h_
             # 1.74.0: arriba, el último juego con su imagen
-            s.last = Portada(148)
+            s.last = Portada(176)
             pv = QVBoxLayout(s.last)
             pv.setContentsMargins(16, 8, 10, 9)
             pv.setSpacing(0)
@@ -13275,8 +13602,8 @@ def qt_panel_clase():
                     v.addWidget(l_)
                 b.setMinimumWidth(10)
                 fila.addWidget(b, 1)
-                s.btn[k] = {"card": b, "ic": il, "t": tl, "sub": sb, "icon": ic}
-            s.btn["hero"]["card"].accion2 = lambda: s.act("hero_more", s.btn["hero"]["card"])
+                s.btn[k] = {"card": b, "ic": il, "t": tl, "sub": sb, "icon": ic, "nom": t_}
+            s.btn["hero"]["card"].accion2 = lambda: s.last.vivo is None and s.act("hero_more", s.btn["hero"]["card"])
             # pie
             pie_ = Card(radio=0, sombra=False)
             pie_.pintar(("#171a21", "#171a21"))
@@ -13377,9 +13704,13 @@ def qt_panel_clase():
             s.dpr = s.devicePixelRatioF() or 1.0
             s.ponpix(s.xi, s.linea("x", 15, "#ffffff"))
             # el juego
-            L = m["last"]
+            L, vivo = m["last"], m.get("vivo")
+            s.last.partida(vivo, L["title"])
             s.last.poner(L.get("art"), L.get("img"))
             rep_ = bool(L.get("rep"))
+            for w_ in (s.last_t, s.last_s, *(t_["card"] for t_ in s.tiles.values())):      # midiendo, no hacen falta
+                if w_.isHidden() != (vivo is not None):
+                    w_.setHidden(vivo is not None)
             s.last_t.setText(s.last_t.fontMetrics().elidedText(L["title"], Qt.ElideRight, 245 if rep_ else 330))
             s.last_s.setText(L["sub"])
             s.last_v.setVisible(rep_)
@@ -13427,8 +13758,12 @@ def qt_panel_clase():
                 s.color(s.msg, mg[1], 255)
             # botones rápidos
             for k in ("gm", "hero", "check", "pcm"):
-                b, d = s.btn[k], m["rapidos"][k]
-                s.ponpix(b["ic"], s.linea(b["icon"], 28, "#ffffff" if d.get("on") else "#a9c4d8"))
+                b, d = s.btn[k], ((vivo or {}).get("btn") or {}).get(k) or m["rapidos"][k]
+                info_ = "icon" in d                        # midiendo: un dato, no un botón
+                b["t"].setText(d.get("t") or b["nom"])
+                b["card"].accion = None if info_ else (lambda k=k: s.act(k))
+                b["card"].setCursor(Qt.ArrowCursor if info_ else Qt.PointingHandCursor)
+                s.ponpix(b["ic"], s.linea(d.get("icon") or b["icon"], 28, "#ffffff" if d.get("on") else "#a9c4d8"))
                 b["sub"].setText(d["sub"])
                 s.color(b["sub"], d.get("col") or "#ffffff", 255 if d.get("col") else 175)
                 b["card"].pintar(("#24506e", "#24506e") if d.get("on") else ("#22303f", "#22303f"), "#66c0f4" if d.get("on") else None)
@@ -15608,8 +15943,7 @@ def previous_session(game, current_dir=None):
     root = session_root()
     if not root or not game:
         return None
-    best = None
-    for n in sorted(os.listdir(root)):
+    for n in sorted(os.listdir(root), reverse=True):
         d = os.path.join(root, n)
         if current_dir and os.path.normcase(os.path.abspath(d)) == os.path.normcase(os.path.abspath(current_dir)):
             continue
@@ -15621,12 +15955,25 @@ def previous_session(game, current_dir=None):
         if (sm.get("metodo") or 1) != ANALYSIS_METHOD or (sm.get("play_duration") or 0) < 60:
             continue        # medida con otro cálculo o casi sin jugar (p. ej. todo en segundo plano): no sirve para comparar
         if (sm.get("game") or "").lower() == game.lower():
-            if current_dir is None or n < os.path.basename(current_dir):
-                best = (n, sm)
-    if best:
-        best[1]["_folder"] = best[0]
-        return best[1]
+            if (current_dir is None or n < os.path.basename(current_dir)) and not medida_con_otra_ventana(d, sm):
+                sm["_folder"] = n
+                return sm
     return None
+
+
+def medida_con_otra_ventana(d, sm):
+    """¿Esa sesión (anterior a la 1.83.0) contó como juego mucho tiempo con otra ventana adelante? Entonces no sirve para
+    comparar. Se mira en lo que guardó la captura: el juego adelante menos del 70 % de lo que figura como jugado."""
+    if sm.get("fg_ok"):
+        return False
+    try:
+        p = next(n for n in os.listdir(d) if n.startswith("cuadros_") and n.endswith(".json"))
+        with open(os.path.join(d, p), encoding="utf-8") as f:
+            gm = json.load(f).get("game_mem") or []
+    except (StopIteration, OSError, ValueError):
+        return False
+    n = sum(1 for g in gm if (g[1] or "").lower() == (sm.get("game") or "").lower())
+    return bool(n) and n * 5 < 0.7 * (sm.get("play_duration") or 0)
 
 
 def compare_lines(fp, prev):
@@ -16087,7 +16434,7 @@ def fps_findings(fp):
                   "Para la medición más limpia, cerrá el navegador y Discord mientras medís."))
     F.extend(sysplay_findings(fp))
     F.extend(net_findings(fp))
-    F.extend(match_net_lines(fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st"), fp.get("out_ranges")))
+    F.extend(match_net_lines(fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st"), net_out_ranges(fp)))
     if fp.get("admin") is False:
         F.append((WARN, "Medido sin permisos de administrador",
                   "PresentMon no pudo identificar algunos procesos (aparecen como <unknown>) y puede perder cuadros del juego.",
@@ -16167,7 +16514,7 @@ def fps_report_lines(fp):
     if len(eps) > 40:
         L.append("  ... y %d más" % (len(eps) - 40))
     for sev, title, detail, action in sysplay_findings(fp) + net_findings(fp) + match_net_lines(
-            fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st"), fp.get("out_ranges")):
+            fp.get("matchnet"), (fp.get("netplay") or {}).get("inet_st"), net_out_ranges(fp)):
         L.append("%s: %s%s" % (title, detail, (" → " + action) if action else ""))
     return L
 
@@ -19962,7 +20309,7 @@ def build_ui():
                 break
         if ap_ and ap_ not in ARTE:
             ARTE[ap_] = steam_art(ap_)
-        return nm_, ARTE.get(ap_) if ap_ else None, next((p_["icon"] for p_ in reversed(ps_) if p_["icon"]), None)
+        return nm_, (ARTE.get(ap_) if ap_ else None) or portada_de(nm_, ap_), next((p_["icon"] for p_ in reversed(ps_) if p_["icon"]), None)
 
     def inf_ir(**k):
         INF.update(k)
@@ -21098,6 +21445,41 @@ def build_ui():
         deck_render()
     last_desc = ttk.Label(last_fr, style="Desc.TLabel", justify="left", compound="left", wraplength=px(600))
     LAST = {"dir": None}
+    PORT = {"pedidas": set(), "cola": [], "hilo": False}
+
+    def portada_de(nombre, appid=None):
+        """La portada guardada de un juego; si falta, la pide en un hilo (nunca mientras se mide) y devuelve None."""
+        p_ = portada_ruta(nombre)
+        if not p_:
+            return None
+        if os.path.isfile(p_):
+            return p_
+        if not PORTADA_RED or p_ in PORT["pedidas"] or S["pm"] is not None:
+            return None
+        PORT["pedidas"].add(p_)                       # una vez por sesión del programa
+        try:
+            if time.time() - os.path.getmtime(p_[:-4] + ".no") < PORTADA_REINTENTO_S:
+                return None
+        except OSError:
+            pass
+        PORT["cola"].append((nombre, appid))
+        if not PORT["hilo"]:
+            PORT["hilo"] = True
+
+            def work():
+                hay = False
+                while PORT["cola"]:
+                    n_, a_ = PORT["cola"].pop(0)
+                    try:
+                        hay = bool(portada_bajar(n_, a_)) or hay
+                    except Exception:                 # sin internet, por ejemplo: queda la imagen de siempre
+                        log_event("WARN", "No se pudo bajar la portada de %s" % n_, sys.exc_info())
+                PORT["hilo"] = False
+                q.put(("portadas", hay))
+            threading.Thread(target=work, name="portadas", daemon=True).start()
+            ensure_poll()
+        return None
+
     ARTE = {}                                         # appid de Steam -> imagen guardada por Steam (o None)
     GRADE_KIND = {"#1f9d55": "ok", "#d03b3b": "bad"}
 
@@ -21214,7 +21596,7 @@ def build_ui():
                 ap_ = r_.get("appid")
                 if ap_ and ap_ not in ARTE:
                     ARTE[ap_] = steam_art(ap_)
-                r_["art"] = ARTE.get(ap_) if ap_ else None
+                r_["art"] = (ARTE.get(ap_) if ap_ else None) or portada_de(r_["name"], ap_)
             rows = [r_ for _t, r_ in t_rows][:10]
         except Exception:
             log_event("WARN", "No se pudieron sumar los juegos sin medir", sys.exc_info())
@@ -24362,7 +24744,8 @@ def build_ui():
                     if disp and disp.get("hz") and target_auto:
                         tgt = disp["hz"]           # automático: la frecuencia del monitor donde estaba el juego
                     S["fps"] = analyze_fps(frames, series, tgt, game, per_app, note, display=disp,
-                                           overlay=[list(x) for x in getattr(pm, "hud_vis", [])])
+                                           overlay=[list(x) for x in getattr(pm, "hud_vis", [])],
+                                           fg=fg_muestras({"fg": getattr(pm, "fg_log", None), "game_mem": pm.game_mem}))
                     S["fps"]["admin"] = bool(is_admin())
                     S["fps"]["pm_lost"] = pm.lost_events()
                     try:
@@ -24481,6 +24864,10 @@ def build_ui():
             S["pm"].sample_system()            # memoria y disco: pocas llamadas a Windows, solo mientras se mide
         except Exception:
             log_event("WARN", "No se pudo leer memoria/disco", sys.exc_info())
+        try:
+            S["pm"].sample_fg()
+        except Exception:
+            log_event("WARN", "No se pudo leer la ventana de adelante", sys.exc_info())
         hud_tick()
         if S["clock_n"] % 5 == 0 and getattr(S["pm"], "mn", None) is not None and PG["running"] and not S["busy"]:
             try:
@@ -24520,6 +24907,8 @@ def build_ui():
             h.tick(sens, pm_.sys_rows[-1] if pm_.sys_rows else None, pm_.vram_total_mb,
                    net_.rows[-1] if (net_ and net_.rows) else None, 0.0 if atras_ else spike,
                    cuadros=None if atras_ else getattr(tl_, "cuadros", None), jugando=jug_)
+            ca_ = h.state.carga
+            S.setdefault("vivo", Vivo()).anotar(time.time(), sens, spike, jug_, ca_ is not None and time.time() - ca_[1] <= 3)
             if h.same_screen and not S.get("hud_warned"):
                 S["hud_warned"] = True
                 say("Aviso: el indicador fijo está en la misma pantalla que el juego. Windows puede pasar el juego a "
@@ -24537,6 +24926,7 @@ def build_ui():
             hud_close()
 
     def hud_close():
+        S.pop("vivo", None)
         h = S.pop("hud", None)
         S.pop("hud_tail", None)
         S.pop("hud_warned", None)
@@ -24864,6 +25254,9 @@ def build_ui():
                     netonly_started(m[1], m[2])
                 elif kind == "steam_info":
                     steam_info_done(m[1])
+                elif kind == "portadas":
+                    if m[1]:                          # llegó alguna: se vuelve a dibujar lo que las usa
+                        refresh_last()
                 elif kind == "link_info":
                     link_done(m[1])
                 elif kind == "alerts":
@@ -26860,12 +27253,15 @@ def build_ui():
             if ap_:
                 if ap_ not in ARTE:
                     ARTE[ap_] = steam_art(ap_)
-                return ARTE[ap_]
+                return ARTE[ap_] or portada_de(steam_name(a_), ap_)
             return inf_juego_info(g_, [])[1] if g_ else None
         if S["pm"] is not None:
             ab_ = next((a_ for a_ in (STEAM_UI.get("st") or [])[:1] + (STEAM_UI.get("pf") or []) if a_.get("running")), None)
             mi_ = int(max(0, time.time() - S.get("game_t0", time.time())) // 60)
-            return {"title": steam_name(ab_) if ab_ else "Midiendo tu juego", "art": arte(ab_), "img": None, "rep": False, "dir": None,
+            jg_ = getattr(S.get("hud_tail"), "game", None)
+            nom_ = steam_name(ab_) if ab_ else (inf_juego_info(jg_, [])[0] if jg_ else "Midiendo tu juego")
+            ico_ = os.path.join(sd_, "icono.png") if sd_ and jg_ and (sm_ or {}).get("game") == jg_ else None
+            return {"title": nom_, "art": arte(ab_, jg_), "img": ico_ if ico_ and os.path.isfile(ico_) else None, "rep": False, "dir": None,
                     "sub": color_("Midiendo hace %d min" % mi_ if mi_ else "Empezó recién a medir", "#8fe05a")}
         top = steam_top_newer(sd_, sm_)
         if top is not None:
@@ -26910,6 +27306,27 @@ def build_ui():
             if r_ and r_[2] is not None:
                 QF[k_] = (r_[0], r_[1], None)
 
+    def qf_partida():
+        """La partida que se está midiendo, para el panel. None si no se mide."""
+        if S["pm"] is None:
+            return None
+        v_, seg_, hud_ = S.get("vivo") or Vivo(), int(max(0, time.time() - S.get("game_t0", time.time()))), S.get("hud") is not None
+        est_ = "Grabando"
+        if hud_ and getattr(S.get("hud_tail"), "game", None) and seg_ - v_.jug >= 90:      # con otra ventana adelante no cuenta
+            est_ = "Grabando, jugaste %d min" % (v_.jug // 60)
+        b_ = {"hero": {"t": "Tirones", "icon": "activity", "sub": ("%d hasta ahora" % v_.tir) if hud_ else "Al terminar",
+                       "col": LVL_COL["warn"] if v_.tir else None,
+                       "tip": "Tirones que se notaron mientras jugabas." if hud_ else
+                       "Los tirones en vivo necesitan el indicador en pantalla. En el informe salen igual."}}
+        tj_ = (platform_info(S["sysinfo"]) if S.get("sysinfo") else {}).get("tjmax") or 95
+        for k_, nom_, ic_, sk_, av_, mal_ in (("check", "Procesador", "temperature", "cpu_temp", tj_ - 10, tj_ - 2),
+                                              ("pcm", "Placa", "device-desktop", "gpu_temp", 83, 90)):
+            t_ = v_.max.get(sk_)
+            b_[k_] = {"t": nom_, "icon": ic_, "sub": "%.0f °C máx." % t_ if t_ else "Sin datos",
+                      "col": None if not t_ or t_ < av_ else LVL_COL["bad" if t_ >= mal_ else "warn"],
+                      "tip": "La temperatura más alta desde que empezó la medición."}
+        return {"seg": seg_, "est": est_, "btn": b_}
+
     def qf_model():
         qf_vivo()
         av_ = upd_available()
@@ -26947,7 +27364,7 @@ def build_ui():
         if S["pm"] is not None and t_.startswith(("Midiendo el juego", "Midiendo un juego")):
             t_ = ""                                          # ya lo dice arriba, sobre la imagen
         return {"upd": qf_upd(), "ram": qf_tile_ram(), "disk": qf_tile_disk(), "msg": msg_, "rapidos": rapidos_,
-                "status": (t_, pct) if t_ else None, "game": qf_game(), "net": qf_net(), "last": L_,
+                "status": (t_, pct) if t_ else None, "game": qf_game(), "net": qf_net(), "last": L_, "vivo": qf_partida(),
                 "ver": (("Actualizar a v%s" % av_[2]) if av_ else (UPD.get("corner") or "v" + VERSION),
                         FC_BASE["acc"] if av_ else "#ffffff")}
 

@@ -62,10 +62,22 @@ def c():
     QTest.mouseClick(w.btn["hero"]["card"], Qt.RightButton)
     assert L == ["last", "game", "game_zone", "ram", "disk", "net", "gm", "hero", "check", "pcm", "ver", "hero_more"], L
     w.api = dict(w.api, acts=viejo)
-    # midiendo
-    root._S["pm"] = object(); root._S["game_t0"] = time.time() - 725; QF["ram_res"] = ("No mientras medís un juego", None, None); w.refrescar(); rec(w)
-    assert w.btn["game"]["t"].text() == "Terminar y ver resultado" and "Midiendo hace 12 min" in w.last_s.text() and not w.last_v.isVisible() and w.msg.text() == "No mientras medís un juego"; assert not w.st.isVisible(); corto(w); cap("_midiendo.png")
-    root._S["pm"] = None; QF["ram_res"] = ("RAM liberada: 2.0 GB", True, 30.0); w.refrescar(); assert w.tiles["ram"]["val"].text() == "30 %" and "liberada" in w.msg.text()
+    # midiendo (1.83.0: el panel de siempre, con vida)
+    import types
+    V = d.Vivo(); root._S["pm"] = types.SimpleNamespace(_net=None); root._S["game_t0"] = time.time() - 5; w.refrescar(); rec(w); corto(w); cap("_midiendo0.png")
+    assert w.btn["hero"]["sub"].text() == "Al terminar" and w.btn["check"]["sub"].text() == "Sin datos" and w.last.vivo["est"] == "Grabando"
+    for i in range(200): V.anotar(i, {"cpu_temp": 60.0 + (i == 90) * 11, "gpu_temp": 58.0}, 180.0 if i in (5, 150, 151) else 0.0, i != 190, i < 20)
+    root._S["vivo"] = V; root._S["hud"] = types.SimpleNamespace(tick=None); root._S["hud_tail"] = types.SimpleNamespace(game="bf6.exe"); root._S["game_t0"] = time.time() - 425.5; QF["ram_res"] = None; w.refrescar(); rec(w); v = w.last.vivo
+    assert w.btn["game"]["t"].text() == "Terminar y ver resultado" and [w.btn[k]["t"].text() for k in ("gm", "hero", "check", "pcm")] == ["Modo juego", "Tirones", "Procesador", "Placa"]
+    assert [w.btn[k]["sub"].text() for k in ("hero", "check", "pcm")] == ["1 hasta ahora", "71 °C máx.", "58 °C máx."] and v["est"] == "Grabando, jugaste 3 min", v
+    assert w.btn["hero"]["card"].accion is None and w.btn["gm"]["card"].accion and w.last_t.isHidden() and w.tiles["disk"]["card"].isHidden() and w.last.height() == 228; corto(w); cap("_midiendo.png")
+    n = w.last.veces; [(w.refrescar(), rec(w)) for _ in range(10)]; assert w.last.veces - n <= 1, "sin cambios no se redibuja"
+    t1 = time.process_time(); N = 200
+    for k in range(N): root._S["game_t0"] -= 1; w.refrescar(); rec(w)
+    print("cada actualización: %.2f ms de CPU" % ((time.process_time() - t1) * 1000 / N))
+    root._S["game_t0"] = time.time() - 4000; w.refrescar(); rec(w); cap("_midiendo2.png")
+    for k_ in ("vivo", "hud", "hud_tail"): root._S.pop(k_)
+    root._S["pm"] = None; QF["ram_res"] = ("RAM liberada: 2.0 GB", True, 30.0); w.refrescar(); assert not w.last_t.isHidden() and w.last.height() == 176 and not w.tiles["ram"]["card"].isHidden() and w.tiles["ram"]["val"].text() == "30 %" and "liberada" in w.msg.text() and w.btn["pcm"]["t"].text() == "PC Manager" and w.btn["pcm"]["card"].accion
     w.cerrar()
 def e(): UP["h"] = 24 * 20; root._fly_open(); root.update()
 def f():
