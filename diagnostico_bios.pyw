@@ -17,6 +17,9 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.84.1 Las mediciones con la 1.84.0 terminaban sin informe: el archivo de cuadros sale en otra codificación (UTF-16) y no
+         se entendía. Ahora se lee en vivo y al terminar. "Volver a analizar la última partida" (en Opciones avanzadas) recupera la que quedó a medias
+         y le pone el nombre del juego. Si el análisis falla, igual se guardan los sensores.
   1.84.0 El indicador en pantalla no aparecía mientras jugabas: PresentMon graba su archivo sin dejar que otro programa lo
          lea, así que los tirones y las caídas recién se podían leer al terminar. Ahora los escribe en un archivo que abre
          este programa y se leen en vivo. De paso, el indicador se calla en las cargas y al volver de otra ventana.
@@ -705,7 +708,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.84.0"
+VERSION = "1.84.1"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -8094,24 +8097,35 @@ class FrameTail:
 
     def __init__(self, path):
         self.path, self.pos, self.cols, self.buf = path, 0, None, b""
+        self.u16, self.resto = False, b""      # PresentMon escribe en UTF-16; medio carácter que quedó para la próxima
         self.recent = {}          # programa -> últimos tiempos de cuadro
         self.peso = {}            # programa -> cuadros recientes: el juego es el que más dibuja
         self.game, self.fallo = None, False
         self.cuadros = None       # (fps, parte del cuadro que trabajó la placa) de la última lectura, solo del juego
 
     def poll(self):
-        """Peor tirón nuevo del juego en ms (0 si no hubo). Nunca lee más de 256 KB por vez."""
+        """Peor tirón nuevo del juego en ms (0 si no hubo). Nunca lee más de 1 MB por vez; si quedó
+        muy atrás, saltea lo viejo (interesa lo que pasa ahora)."""
         self.cuadros = None
         try:
             with open(self.path, "rb") as f:
+                if self.cols and os.fstat(f.fileno()).st_size - self.pos > 2 << 20:
+                    self.pos = (os.fstat(f.fileno()).st_size - (512 << 10)) // 2 * 2
+                    self.resto, self.buf = b"", b"\0"           # el primer renglón sale cortado: no va a tener todas las columnas
                 f.seek(self.pos)
-                data = f.read(256 * 1024)
+                data = f.read(1 << 20)
         except OSError:
             if not self.fallo:
                 self.fallo = True
                 log_event("WARN", "No se pueden leer los cuadros mientras se mide", sys.exc_info())
             return 0.0
+        if self.pos == 0:
+            self.u16 = data[:2] == b"\xff\xfe"
         self.pos += len(data)
+        if self.u16:
+            data = self.resto + data
+            n_ = len(data) // 2 * 2
+            data, self.resto = data[:n_].decode("utf-16-le", "replace").encode("utf-8", "replace"), data[n_:]
         lines = (self.buf + data).split(b"\n")
         self.buf = lines.pop()
         peor, suma = {}, {}
@@ -8591,7 +8605,7 @@ class PresentMonCapture:
         except Exception:
             log_event("ERROR", "No se pudo pedir a PresentMon que termine", sys.exc_info())
         try:
-            self.proc.wait(timeout=15)
+            self.proc.wait(timeout=6)          # cada cuadro ya está en el archivo: no hay nada más que esperar
         except Exception:
             log_event("WARN", "PresentMon no terminó solo; se fuerza el cierre")
             try:
@@ -8606,6 +8620,8 @@ class PresentMonCapture:
             except Exception:
                 pass
         self._close_log()
+        if self.csv_path and os.path.exists(self.csv_path):
+            csv_a_utf8(self.csv_path)
 
 
 def _f(row, col):
@@ -8990,13 +9006,38 @@ def _is_generated(v):
     return (v or "").strip().lower() not in _APP_FRAME_TYPES
 
 
+def csv_codificacion(path):
+    """PresentMon escribe en UTF-16 cuando su salida va a un archivo; con --output_file (hasta la 1.83.0), en UTF-8."""
+    with open(path, "rb") as f:
+        return "utf-16" if f.read(2) == b"\xff\xfe" else "utf-8-sig"
+
+
+def csv_a_utf8(path):
+    """Pasa la captura a UTF-8 (la mitad de tamaño). Escribe aparte y recién ahí reemplaza; si no puede, queda como estaba."""
+    tmp = path + ".tmp"
+    try:
+        if csv_codificacion(path) != "utf-16":
+            return
+        with open(path, encoding="utf-16", errors="replace", newline="") as fi, \
+                open(tmp, "w", encoding="utf-8", newline="") as fo:
+            shutil.copyfileobj(fi, fo, 1 << 20)
+        os.replace(tmp, path)
+    except Exception:
+        log_event("WARN", "No se pudo achicar el archivo de cuadros (se lee igual)", sys.exc_info(), context=path)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def parse_presentmon_csv(path, qpc0_ms, wall0, wall1=None, game=None, anchor_end=None, progress=None):
     """Lee el CSV de PresentMon. Devuelve (cuadros_del_juego, cuadros_por_app, nombre_del_juego, aviso).
     Cada cuadro: (hora_real, ms_entre_cuadros, ms_cpu_ocupado, ms_gpu_ocupada).
     anchor_end: hora real del último cuadro cuando no se conoce el inicio exacto (reanálisis de una captura vieja)."""
     per_app = {}
     rows_by_app = {}
-    size = max(1, os.path.getsize(path))
+    enc_ = csv_codificacion(path)
+    size = max(1, os.path.getsize(path) // (2 if enc_ == "utf-16" else 1))
 
     def _lines(f):
         done, n = 0, 0
@@ -9008,7 +9049,7 @@ def parse_presentmon_csv(path, qpc0_ms, wall0, wall1=None, game=None, anchor_end
             yield line
         if progress:
             progress(size, size)
-    with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
+    with open(path, encoding=enc_, errors="replace", newline="") as f:
         ini_ = 0                                         # por si PresentMon escribió algún aviso antes de los títulos
         for _i in range(6):
             pos_, ln_ = f.tell(), f.readline()
@@ -24833,6 +24874,12 @@ def build_ui():
                             log_event("ERROR", "No se pudo guardar la carpeta de la sesión", sys.exc_info())
                 except Exception as e:
                     log_event("ERROR", "No se pudo analizar el CSV de PresentMon", sys.exc_info(), context=pm.csv_path)
+                    try:
+                        sp_ = write_series_csv(series) if series and os.path.isdir(pm.out_dir) else None
+                        if sp_:
+                            shutil.move(sp_, os.path.join(pm.out_dir, "serie.csv"))
+                    except Exception:
+                        log_event("WARN", "No se pudieron guardar los sensores de la partida", sys.exc_info())
                     S["fps"] = {"error": "No se pudo leer la captura de cuadros (%s). Registro de PresentMon: %s" % (e, pm.log_tail())}
                 if (S["fps"] or {}).get("error"):
                     S["falla"] = ("La medición no sirvió.", S["fps"]["error"].split(" Registro de PresentMon:")[0])
@@ -24940,8 +24987,11 @@ def build_ui():
             fg_ = getattr(pm_, "fg_exe", None)
             # cambiaste de ventana: el juego baja los FPS a propósito, no es una caída
             atras_ = bool(tl_ and tl_.game and fg_ and fg_.lower() != tl_.game.lower())
-            jug_ = bool(tl_ and tl_.game and tl_.cuadros) and not atras_      # en el escritorio o en otro programa no se avisa
-            S.setdefault("vivo", Vivo()).anotar(jug_, tl_.game if tl_ else None)
+            jue_ = tl_.game if tl_ else None
+            if not jue_ and fg_ and panel_es_juego(fg_, getattr(pm_, "_fg_pid", 0) or 0):
+                jue_ = fg_                       # si no se pueden leer los cuadros, vale el juego que está adelante
+            jug_ = bool(jue_ and (tl_.cuadros or not tl_.game)) and not atras_      # en el escritorio o en otro programa no se avisa
+            S.setdefault("vivo", Vivo()).anotar(jug_, jue_)
             if h is None:
                 return
             h.tick(sens, pm_.sys_rows[-1] if pm_.sys_rows else None, pm_.vram_total_mb,
@@ -25031,6 +25081,13 @@ def build_ui():
                 S["fps"] = reanalyze_capture(pth, target, chosen or None, progress=rd_prog)
                 P(det=False, title="Analizando...", detail="")
                 g_ = S["fps"].get("game")
+                d_ = os.path.dirname(pth)
+                if g_ and not S["fps"].get("error") and os.path.basename(d_).endswith("_captura"):
+                    marcar_escenas(S["fps"])                 # quedó a medias: se completa como si recién terminara
+                    d_ = finalize_capture_dir(d_, g_)
+                    save_session(d_, S["fps"])
+                    pth = os.path.join(d_, os.path.basename(pth))
+                    q.put(("log", "Sesión recuperada: %s" % d_))
                 sd = os.path.dirname(pth) if os.path.exists(os.path.join(os.path.dirname(pth), "resumen.json")) else None
                 S["session_dir"] = sd
                 S["prev_session"] = previous_session(g_, sd) if g_ else None
@@ -25040,6 +25097,8 @@ def build_ui():
             S["report_after_idle"] = True
             S["open_html_after"] = True
         bg(task, "Reanalizando la última captura de FPS", done_msg="Captura reanalizada")
+
+    root._reanalizar = on_reanalyze
 
     def on_open_html():
         pth = S["last_html"]

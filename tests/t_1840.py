@@ -11,6 +11,11 @@ import sys, time
 print("warning: 7 overflowed present events detected.", file=sys.stderr)
 assert "--output_stdout" in sys.argv and "--output_file" not in sys.argv
 if "--terminate_existing_session" in sys.argv: sys.exit()
+# el de verdad (Console.cpp, InitConsole): si la salida es un archivo de disco, escribe la marca y UTF-16
+import os, stat
+if stat.S_ISREG(os.fstat(1).st_mode):
+    if os.fstat(1).st_size == 0: os.write(1, b"\\xff\\xfe")
+    sys.stdout.reconfigure(encoding="utf-16-le", newline="\\r\\n")
 print("Application,ProcessID,CPUStartQPCTimeInMs,MsBetweenPresents,MsCPUBusy,MsGPUBusy")
 q = time.perf_counter()*1000
 for i in range(100000):
@@ -21,9 +26,14 @@ c = d.PresentMonCapture(exe); assert c.start(), c.error
 T = d.FrameTail(c.csv_path); peor = 0.0
 for _ in range(6): peor = max(peor, T.poll()); time.sleep(0.4)
 assert T.game == "bf6.exe" and T.cuadros and T.cuadros[0] > 100, (T.game, T.cuadros)          # se lee mientras graba
-assert c.lost_events() == 7 and "overflowed" not in open(c.csv_path).read()
-c.proc.kill(); c.proc.wait(); c._close_log()
-fr, per, g, _av = d.parse_presentmon_csv(c.csv_path, c.qpc0_ms, c.wall0)[:4]; assert g == "bf6.exe" and len(fr) > 300
+assert c.lost_events() == 7 and open(c.csv_path, "rb").read(2) == b"\xff\xfe" and not T.fallo
+c.proc.kill(); c.proc.wait(); c._close_log(); import shutil; shutil.copy(c.csv_path, t + "/u16.csv")
+n16 = len(d.parse_presentmon_csv(t + "/u16.csv", c.qpc0_ms, c.wall0)[0]); antes = os.path.getsize(c.csv_path); d.csv_a_utf8(c.csv_path)
+assert os.path.getsize(c.csv_path) < 0.51 * antes and d.csv_codificacion(c.csv_path) != "utf-16" and not os.path.exists(c.csv_path + ".tmp") and "overflowed" not in open(c.csv_path).read()
+# si quedó muy atrás, saltea a lo último (también con la mitad de un carácter leída)
+with open(t + "/u16.csv", "ab") as f: f.write(("bf6.exe,10,1.0,6.250,4,5\r\n" * 60000 + "bf6.exe,10,1.0,8.000,4,5\r\n" * 12000).encode("utf-16-le") + b"b")
+T2 = d.FrameTail(t + "/u16.csv"); T2.poll(); T2.poll(); assert abs(T2.cuadros[0] - 125) < 2 and len(T2.resto) == 1, (T2.cuadros, T2.resto)
+fr, per, g, _av = d.parse_presentmon_csv(c.csv_path, c.qpc0_ms, c.wall0)[:4]; assert g == "bf6.exe" and len(fr) == n16 > 300
 # un renglón de aviso antes de los títulos no rompe el análisis
 x = open(c.csv_path).read(); open(t + "/b.csv", "w").write("Started recording.\n" + x); assert len(d.parse_presentmon_csv(t + "/b.csv", c.qpc0_ms, c.wall0)[0]) == len(fr)
 # si no se puede leer, queda anotado una sola vez
