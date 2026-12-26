@@ -8,7 +8,7 @@ root = tk.Tk(); root.geometry("1920x1080+0+0"); root.configure(bg="#3c5a3a"); ro
 from PIL import ImageGrab
 ERR = []; root.report_callback_exception = lambda *a: ERR.append(a)
 for esc in (1.0, 1.3, 2.0):
-    log = []; h = d.LiveHud(root, scale=esc, vis_log=log); root.update()
+    log = []; h = d.LiveHud(root, scale=esc, vis_log=log); h.saludado = True; root.update()      # el saludo se prueba en ui_1850
     niveles = {}
     h.state.levels = lambda *a, **k: dict({x: 0 for x in d.HUD_ITEMS}, **niveles)
     for i in range(20): h.tick(now=1000.0 + i)

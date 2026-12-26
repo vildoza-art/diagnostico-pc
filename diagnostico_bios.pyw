@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.86.0 La ventana grande se acomoda sola después de usar otra pantalla (por ejemplo, jugar en la TV). El indicador toma
+         el tamaño de la pantalla del juego y se separa más del borde, porque muchas TV recortan las orillas.
   1.85.0 Panel al medir: la portada del juego arriba, el tiempo jugado con segundos y el paso actual en movimiento (solo con
          el panel abierto). Aclara que no hay tiempo límite. El indicador se pone por delante del juego cada vez que
          aparece, y al empezar a jugar se muestra unos segundos para que sepas que está andando. En partidas de 20 minutos
@@ -712,7 +714,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.85.0"
+VERSION = "1.86.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -8195,6 +8197,29 @@ def hud_geometry(rect, w, h, corner, margin):
     return x, y
 
 
+def escala_de_dpi(dpi):
+    return max(1.0, min(4.0, (dpi or 96) / 96.0))
+
+
+def hud_margen(rect, minimo):
+    """Separación del borde: proporcional a la pantalla, porque muchas TV recortan las orillas de la imagen."""
+    return max(minimo, int(round((rect[2] - rect[0]) * 0.03)))
+
+
+def revisar_ventana(escala, area_antes, m, ocupado):
+    """Qué hacer con la ventana grande según la pantalla donde está ahora (m, ver monitor_at). "reabrir": cambió la
+    escala; "acomodar": misma escala pero otra resolución; "esperar": cambió la escala y hay algo en curso; None: nada.
+    Lógica pura."""
+    if not m or not m.get("dpi"):
+        return None
+    if abs(escala_de_dpi(m["dpi"]) - escala) >= 0.05:
+        return "esperar" if ocupado else "reabrir"
+    w = m["work"]
+    if area_antes and (w[2] - w[0], w[3] - w[1]) != (area_antes[2] - area_antes[0], area_antes[3] - area_antes[1]):
+        return "acomodar"
+    return None
+
+
 def pick_hud_monitor(monitors, game_rect, primary=None):
     """Pantalla para el indicador: si hay más de una, una donde NO esté el juego (así Windows no tiene que mezclar
     la imagen del juego con la píldora); si hay una sola, esa. Lógica pura."""
@@ -8260,7 +8285,7 @@ class LiveHud:
     """Cartel chico en una esquina: qué está fallando, con el detalle, y los seis íconos al costado. No toma el foco y deja
     pasar los clics. Cuando no hace falta la ventana queda oculta de verdad: no hay nada dibujado sobre el juego."""
 
-    def __init__(self, root, scale=1.0, tjmax=95, vis_log=None, fixed=False, corner=None):
+    def __init__(self, root, scale=1.0, tjmax=95, vis_log=None, fixed=False, corner=None, mult=None):
         import tkinter as tk
         import tkinter.font as tkfont
         self.state, self.policy = HudState(tjmax), HudPolicy()
@@ -8269,6 +8294,7 @@ class LiveHud:
         self.seg_jug, self.hola = 0, 0.0      # segundos jugando seguidos; hasta cuándo se ve el saludo del principio
         self.saludado = self.tapado_dicho = False
         self.same_screen = False      # fijo y en la misma pantalla que el juego (puede pasarlo a "compuesto")
+        self.mult, self.scale, self.ult = mult, scale, (None, 0, {})    # con mult, la escala sigue a la pantalla del juego
         self.vis_log = vis_log if vis_log is not None else []     # [[desde, hasta]]: cuándo se vio sobre la pantalla
         self.e = lambda v: max(1, int(round(v * scale)))
         self.h, self.w, self.dib = self.e(54), self.e(300), None
@@ -8298,6 +8324,7 @@ class LiveHud:
             return False
         self.dib = clave
         e, cv, col = self.e, self.cv, HUD_COLORS[lv or 0]
+        self.ult = (k, lv, dict(L))
         x_t = e(18) + e(24) + e(11)
         x_m = x_t + max(self.f1.measure(t1), self.f2.measure(t2)) + e(13)
         w = x_m + e(13) + 3 * e(16) + 2 * e(7) + e(13)
@@ -8319,15 +8346,33 @@ class LiveHud:
         cv.configure(width=w)
         return True
 
+    def _escalar(self, scale):
+        """La pantalla donde va el cartel tiene otra escala que la anterior (TV, monitor): se vuelve a dibujar a su medida."""
+        if abs(scale - self.scale) < 0.05:
+            return False
+        self.scale = scale
+        self.e = lambda v: max(1, int(round(v * scale)))
+        self.h = self.e(54)
+        self.f1.configure(size=-self.e(15))
+        self.f2.configure(size=-self.e(12))
+        self.w, self.dib = 0, None
+        self.cv.configure(height=self.h)
+        self._dibujar(*self.ult)
+        return True
+
     def _place(self, siempre=False):
         mons, prim = list_monitors()
         rect = pick_hud_monitor(mons, foreground_monitor_rect(), prim)
         if rect is None:
             rect = (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         self.same_screen = bool(self.fixed and len(mons) <= 1)
+        if self.mult:
+            m = monitor_at((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+            if m and m.get("dpi") and self._escalar(escala_de_dpi(m["dpi"]) * self.mult):
+                siempre = True
         if rect != self.where or siempre:
             self.where = rect
-            x, y = hud_geometry(rect, self.w, self.h, self.corner, self.e(16))
+            x, y = hud_geometry(rect, self.w, self.h, self.corner, hud_margen(rect, self.e(16)))
             self.win.geometry("%dx%d+%d+%d" % (self.w, self.h, x, y))
 
     def _click_through(self):
@@ -8389,7 +8434,7 @@ class LiveHud:
             if vis and (self.policy.causa, self.policy.until) != antes:      # un aviso nuevo; después queda quieto
                 cambio = self._dibujar(self.policy.causa[0], self.policy.causa[1], L)
         vis = vis or t < self.hola
-        if cambio or (vis and not self.shown) or (self.fixed and self.n % 10 == 0):      # el juego pudo cambiar de pantalla
+        if cambio or vis or (self.fixed and self.n % 10 == 0):      # el juego pudo cambiar de pantalla o de resolución
             self._place(cambio)
         if vis and not self.shown:
             self.vis_log.append([t, None])
@@ -17856,7 +17901,12 @@ def build_ui():
     # ese monitor. Con varios monitores a distinta escala, cada uno se ve nítido (antes Windows estiraba la imagen).
     # Al iniciar con Windows no hay nadie mirando y el mouse puede estar en otra pantalla (p. ej. la TV al 150 %):
     # ahí se usa el monitor principal, que es donde está la bandeja y se abre el panel chico.
-    START_MON = (monitor_at(0, 0) if START_HIDDEN[0] else monitor_at()) if DPI_MODE in ("pmv2", "pm") else None
+    punto_ = next((a_.split("=", 1)[1] for a_ in sys.argv if a_.startswith("--pantalla=")), None)
+    try:
+        punto_ = tuple(int(v_) for v_ in punto_.split(",")) if punto_ else None     # reabierto: en la misma pantalla
+    except ValueError:
+        punto_ = None
+    START_MON = (monitor_at(*(punto_ or (0, 0))) if START_HIDDEN[0] or punto_ else monitor_at()) if DPI_MODE in ("pmv2", "pm") else None
     if START_MON and START_MON.get("dpi"):
         try:
             from tkinter import font as tkfont
@@ -25596,7 +25646,8 @@ def build_ui():
                             mult = dict(HUD_SIZES).get(hud_size_var.get(), 1.0)
                             S["hud"] = LiveHud(root, scale=max(1.0, px(100) / 100.0) * mult, tjmax=tj_,
                                                vis_log=getattr(S["pm"], "hud_vis", None),
-                                               fixed=hud_var.get() == HUD_MODES[1], corner=hud_corner_var.get())
+                                               fixed=hud_var.get() == HUD_MODES[1], corner=hud_corner_var.get(),
+                                               mult=mult)
                         except Exception:
                             S["hud"] = None
                             log_event("WARN", "No se pudo mostrar el indicador en pantalla", sys.exc_info())
@@ -25732,6 +25783,46 @@ def build_ui():
         return (S["busy"] or S["pm"] is not None or not q.empty() or CL["busy"] or AUTO["busy"] or RF["busy"] or RF.get("scan") or NET["busy"] or UPD["busy"] or UPD["scan"] or FLY.get("ram_busy") or FLY.get("disk_busy") or MPC["ram_busy"] or MPC["busy"] or INF["busy"] or GM["busy"] or HZ["busy"] or NO["mn"] is not None or STEAM_UI["busy"] or LINK["busy"]
                 or (S["monitor"] is not None and S["monitor"].is_alive())
                 or (S["ramtest"] is not None and S["ramtest"].is_alive()))
+
+    PANT = {"area": START_MON["work"] if START_MON else None, "id": None, "dicho": False}
+
+    def mirar_pantalla():
+        """Si la ventana grande quedó con el tamaño de otra pantalla (se jugó en la TV, cambió la resolución), se acomoda."""
+        PANT["id"] = None
+        try:
+            if root.state() not in ("normal", "zoomed") or root.grab_current() is not None:
+                return
+            m_ = monitor_at(root.winfo_rootx() + root.winfo_width() // 2, root.winfo_rooty() + root.winfo_height() // 2)
+            que = revisar_ventana(UI_SCALE, PANT["area"], m_, activity() or GM["on"])
+            if que == "acomodar":
+                PANT["area"] = m_["work"]
+                l_, t_, r_, b_ = m_["work"]
+                sw_, sh_ = r_ - l_, b_ - t_
+                wd = min(max(int(sw_ * 0.6), px(820)), max(sw_ - px(40), 400))
+                ht = min(max(int(sh_ * 0.7), px(560)), max(sh_ - px(80), 300))
+                root.minsize(min(px(420), sw_), min(px(320), sh_))
+                if root.state() == "normal":
+                    root.geometry("%dx%d+%d+%d" % (wd, ht, l_ + max((sw_ - wd) // 2, 0), t_ + max((sh_ - ht) // 3, 0)))
+            elif que == "reabrir":
+                if "--escala" in sys.argv and proc_age_s() < 60:
+                    return                          # recién reabierto por esto: no entrar en un bucle
+                log_event("INFO", "Ventana: la pantalla tiene otra escala (%.0f %% -> %.0f %%); se reabre"
+                          % (UI_SCALE * 100, escala_de_dpi(m_["dpi"]) * 100))
+                save_settings(current_settings())
+                relaunch_after_update(False, ["--escala", "--pantalla=%d,%d" % ((m_["work"][0] + m_["work"][2]) // 2,
+                                                                                (m_["work"][1] + m_["work"][3]) // 2)])
+                close()
+            elif que == "esperar" and not PANT["dicho"]:
+                PANT["dicho"] = True
+                say("La pantalla cambió de escala: la ventana se acomoda sola cuando termine lo que está en curso.")
+        except Exception:
+            log_event("WARN", "No se pudo acomodar la ventana a la pantalla", sys.exc_info())
+
+    def pantalla_pronto(_e=None):
+        if START_MON and PANT["id"] is None:
+            PANT["id"] = root.after(900, mirar_pantalla)
+    root.bind("<FocusIn>", pantalla_pronto, add="+")
+    root.bind("<Map>", pantalla_pronto, add="+")
 
     def ensure_poll():
         if S.get("poll_id") is None:

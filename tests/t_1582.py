@@ -10,5 +10,5 @@ st = m["load_settings"](); st["icon_v"] = m["ICON_V"]; st["autostart_v"] = m["AU
 m["save_settings"](st)
 st2 = m["load_settings"]()
 assert st2["icon_v"] == m["ICON_V"] and st2["autostart_v"] == m["AUTOSTART_V"], st2
-assert "monitor_at(0, 0) if START_HIDDEN[0] else monitor_at()" in open(P, encoding="utf-8").read()
+assert "monitor_at(*(punto_ or (0, 0))) if START_HIDDEN[0] or punto_ else monitor_at()" in open(P, encoding="utf-8").read()
 print("OK t_1582")
