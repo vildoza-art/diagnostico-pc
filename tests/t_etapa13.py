@@ -23,7 +23,7 @@ g = dict.fromkeys(d.HUD_ITEMS, 0)
 chk(not p.visible(g, 1) and not p.visible(g, 7), "si está todo bien no aparece, tampoco al empezar")
 y = dict(g, Red=1)
 chk(p.visible(y, 10) and p.visible(y, 14) and not p.visible(y, 16), "aparece 5 s cuando algo empeora")
-chk(p.visible(y, 71), "si sigue mal, vuelve a avisar al minuto")
+chk(not p.visible(y, 71) and p.visible(y, 191), "si sigue mal, vuelve a avisar recién a los 3 minutos")
 # lectura incremental del CSV
 f = tempfile.mktemp(suffix=".csv")
 hdr = "Application,ProcessID,MsBetweenPresents,MsCPUBusy\n"

@@ -17,6 +17,8 @@ Archivos: todo en una sola carpeta, C:\DiagnosticoPC\ (o %LOCALAPPDATA%\Diagnost
   temporales\ (se vacía al cerrar). Recomendado: guardar también este .pyw ahí.
 
 CAMBIOS
+  1.87.0 El indicador no avisa en menús, cargas ni mientras el juego prepara los gráficos, y avisa menos seguido. El
+         informe no cuenta esa preparación como partida y no aconseja subir FPS si ya estás en el tope.
   1.86.0 La ventana grande se acomoda sola después de usar otra pantalla (por ejemplo, jugar en la TV). El indicador toma
          el tamaño de la pantalla del juego y se separa más del borde, porque muchas TV recortan las orillas.
   1.85.0 Panel al medir: la portada del juego arriba, el tiempo jugado con segundos y el paso actual en movimiento (solo con
@@ -714,7 +716,7 @@ APP_TITLE = "Diagnóstico PC"                  # nombre corto: escritorio, barra
 APP_TITLE_VIEJO = "Diagnóstico de PC y juegos"   # nombre anterior (para renombrar los accesos directos que ya había)
 # marca que buscan las versiones anteriores para aceptar una actualización (no borrar esta línea):
 # APP_TITLE = "Diagnóstico de PC y juegos"
-VERSION = "1.86.0"
+VERSION = "1.87.0"
 AUTOR = "Vildoza-art"
 CREDITO = "By: " + AUTOR
 PROGRAM_ID = "SV-6XOZ7P"          # fijo para siempre: identifica a este programa entre versiones
@@ -7955,6 +7957,9 @@ class HudState:
         self.carga = None        # [desde, última vez] que se vio una pantalla de carga
         self.quieto = 0.0        # hasta cuándo no se avisa (carga, o recién volviste al juego)
         self.gl = []             # uso de la placa en la partida, para reconocer una carga
+        self.prep = 0            # segundos seguidos preparando gráficos
+        self.menu = False        # menú con tope: clavado en 30 o 60 FPS con la placa casi sin trabajo
+        self.tope_menu = 0       # segundos seguidos así
         self.frena = []          # quién frenó en los últimos 3 s: "cpu", "gpu" o None
 
     def cargando(self, fps, now):
@@ -7994,8 +7999,23 @@ class HudState:
             self.gl = (self.gl + [gl])[-120:]
         if self.cargando(cuadros[0] if cuadros else None, now) or quieta:
             self.quieto = max(self.quieto, now + 4)
-        if now <= self.quieto:
+        if gl is not None:
+            self.prep = self.prep + 1 if preparando(s.get("cpu_total"), gl) else 0
+        if self.prep >= 3:
+            self.quieto = max(self.quieto, now + 4)
+        if cuadros:
+            fps, parte = cuadros
+            self.tope_menu = self.tope_menu + 1 if parte < 0.45 and (58 <= fps <= 62 or 29 <= fps <= 31) else 0
+            if self.tope_menu >= 3:
+                self.menu = True
+            elif fps > 70 or parte >= 0.6:
+                self.menu = False
+        if now <= self.quieto or self.menu:
             cuadros, spike_ms = None, 0.0
+        if self.menu:
+            self.spike_t, self.spike_ms = 0.0, 0.0
+        if self.tope_menu:
+            cuadros = None          # el primer segundo así puede ser el paso al menú o al resumen: no culpar al procesador
         if cm is not None and gl is not None:
             self.cpu_run = self.cpu_run + 1 if (cm >= 90 and gl < 85) else 0
             L["CPU"] = 1 if self.cpu_run >= 3 else 0          # respaldo si todavía no hay cuadros del juego
@@ -8041,15 +8061,15 @@ class HudState:
 
 
 class HudPolicy:
-    """Cuándo aparece: solo si algo falla, unos segundos. El mismo aviso no se repite antes de un minuto (20 s si es grave y
-    volvió a empeorar), para que no moleste jugando."""
+    """Cuándo aparece: solo si algo falla, unos segundos. Para que no moleste jugando, el mismo aviso leve no se repite antes
+    de 3 minutos (uno grave, de 90 s; 20 s si volvió a empeorar)."""
 
     def __init__(self, now=None):
         self.until = 0.0
         self.prev = {}
         self.dicho = {}          # (qué, nivel) -> cuándo se avisó
         self.causa = None        # qué se está avisando
-        self.ult = -1e9          # último aviso: los leves se separan al menos 30 s entre sí
+        self.ult = -1e9          # último aviso: los leves se separan al menos 1 minuto de cualquier otro
         self.ms = 0.0            # el tirón del último aviso
 
     def visible(self, levels, now=None, ms=0.0):
@@ -8058,7 +8078,7 @@ class HudPolicy:
         for k in HUD_ORDEN:
             lv = levels.get(k) or 0
             hace = now - self.dicho.get((k, lv), -1e9)
-            if lv and (hace >= 60 and (lv == 2 or now - self.ult >= 30) or (lv == 2 and lv > (self.prev.get(k) or 0) and hace >= 20)):
+            if lv and (hace >= (90 if lv == 2 else 180) and (lv == 2 or now - self.ult >= 60) or (lv == 2 and lv > (self.prev.get(k) or 0) and hace >= 20)):
                 nuevas.append((-lv, HUD_ORDEN.index(k), k))
         if levels.get("Tirones") == 2 and self.dicho.get(("Tirones", 2)) and ms > 0 and ms >= 2 * self.ms:
             nuevas.append((-3, 0, "Tirones"))         # otro mucho peor que el que se avisó: se dice igual
@@ -8425,7 +8445,8 @@ class LiveHud:
                 self.state.quieto = max(self.state.quieto, t + 4)     # al volver al juego, unos segundos para acomodarse
             vis = jugando and t > self.state.quieto and self.policy.visible(L, t, self.state.spike_ms)
             cambio = False
-            self.seg_jug = self.seg_jug + 1 if jugando else 0
+            real = jugando and not self.state.menu and self.state.prep == 0      # el saludo, ya en la partida
+            self.seg_jug = self.seg_jug + 1 if real else 0
             if vis or not jugando:
                 self.hola = 0.0
             if self.seg_jug >= 10 and not self.saludado and not vis:      # una vez por medición: así se sabe que anda
@@ -9322,7 +9343,28 @@ def fondo_secs(fg, exacto, game, comp):
     return {k for k in out if ini <= k <= fin}
 
 
-def classify_seconds(frames, overlay=None, fg=None, game=None):
+PREP_CPU, PREP_GPU = 60.0, 25.0     # preparando gráficos: el procesador entero a pleno y la placa de video casi parada
+
+
+def preparando(cpu_total, gpu_load):
+    """El juego está preparando los gráficos (compilando sombreadores): no es partida ni es una falla."""
+    return cpu_total is not None and gpu_load is not None and cpu_total >= PREP_CPU and gpu_load <= PREP_GPU
+
+
+def prep_secs(series):
+    """Segundos (hora real) en que se prepararon los gráficos: al menos 15 s seguidos. series: [(t, métricas)]."""
+    hit = sorted({int(m["_wall"]) for _t, m in series or [] if m.get("_wall") is not None and
+                  preparando(m.get("cpu_total"), m.get("gpu_load"))})
+    runs = []
+    for k in hit:
+        if runs and k - runs[-1][1] <= 4:
+            runs[-1][1] = k
+        else:
+            runs.append([k, k])
+    return {k for a, b in runs if b - a >= 15 for k in range(a, b + 1)}
+
+
+def classify_seconds(frames, overlay=None, fg=None, game=None, prep=None):
     """Etiqueta cada segundo: 'juego', 'tope' (el juego se limita a sí mismo mientras jugás),
     'segundo_plano' (otra ventana adelante) o 'carga' (pantalla de carga o menú: con tope y la GPU casi sin trabajo, o
     sin tope y con muchísimos más FPS que la partida).
@@ -9358,9 +9400,9 @@ def classify_seconds(frames, overlay=None, fg=None, game=None):
     for k, i in info.items():
         if fondo is None and not dominant_composed and i["comp"] > 0.5 and k not in ov:   # con la píldora encima, Windows compone
             lab[k] = "segundo_plano"
-    # 2) cuadros eternos (> 200 ms de mediana): cargando
+    # 2) cuadros eternos (> 200 ms de mediana) o preparando gráficos: cargando
     for k, i in info.items():
-        if k not in lab and i["med"] > 200:
+        if k not in lab and (i["med"] > 200 or k in (prep or ())):
             lab[k] = "carga"
     keys = sorted(k for k in info if k not in lab)
 
@@ -9520,7 +9562,9 @@ def analyze_fps(frames, series=None, target=165, game=None, per_app=None, note="
             res["error"] = "Muy pocos cuadros reales del juego para analizar (el resto eran cuadros generados)."
             res["error_kind"] = "short"
             return res
-    lab = classify_seconds(frames, overlay, fg, game)
+    prep = prep_secs(series)
+    lab = classify_seconds(frames, overlay, fg, game, prep)
+    res["prep_secs"] = sum(1 for k, v in lab.items() if k in prep and v == "carga")
     res["fg_ok"] = bool(fg and any((e_ or "").lower() == (game or "").lower() for _t, e_ in fg[0]))
     if fg:
         res["fg_apps"] = sorted({(e_ or "").lower() for _t, e_ in fg[0]} - {(game or "").lower(), ""})
@@ -9873,6 +9917,8 @@ def out_summary(fp):
     if not tot:
         return ""
     parts = ["%s %s" % ({"segundo_plano": "segundo plano", "carga": "carga/menú"}[k], fmt_dur(v)) for k, v in os_.items() if v]
+    if fp.get("prep_secs", 0) >= 15:
+        parts.append("de eso, %s preparando los gráficos (sombreadores)" % fmt_dur(fp["prep_secs"]))
     return "%s fuera de la partida (%s), no se cuenta" % (fmt_dur(tot), ", ".join(parts))
 
 
@@ -10912,7 +10958,7 @@ def fps_recommendations(fp, sysinfo=None):
 
 SUMMARY_KEYS = ("game", "target", "duration", "frames", "avg_fps", "median_fps", "low1_fps", "low01_fps",
                 "below_target_pct", "share", "ft_std", "var_pct", "present_mode", "vsync_pct", "latency_med",
-                "metodo", "play_duration", "out_secs", "fg_ok", "spike_rate_after", "display", "sysplay", "netplay", "admin", "pm_lost")
+                "metodo", "play_duration", "out_secs", "prep_secs", "fg_ok", "spike_rate_after", "display", "sysplay", "netplay", "admin", "pm_lost")
 
 
 def session_root():
@@ -16642,7 +16688,9 @@ def fps_findings(fp):
                   "La sensación de respuesta depende de los FPS reales."))
     if fp.get("share"):
         sh = fp["share"]
-        if sh.get("tope", 0) >= 50:
+        if fp.get("avg_fps", 0) >= 0.97 * (fp.get("target") or 1e9) and sh.get("tope", 0) < 50:
+            hint = "Casi siempre llegó a los %d FPS: no hace falta cambiar nada para subirlos." % fp["target"]
+        elif sh.get("tope", 0) >= 50:
             hint = "El juego se limita a sí mismo casi todo el tiempo: a la PC le sobra potencia para este juego."
         elif sh["gpu"] >= 60:
             hint = "La mayor parte del tiempo el límite es la GPU: para subir FPS ayudan más los ajustes gráficos que el BIOS."

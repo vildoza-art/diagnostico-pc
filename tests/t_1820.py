@@ -22,7 +22,7 @@ assert p.visible(f(Tirones=2), 126) and p.causa == ("Tirones", 2)            # u
 assert p.visible(f(GPU=1), 128) and p.causa == ("Tirones", 2)                # y uno leve no lo tapa
 assert not p.visible(f(Tirones=2), 140)                                      # grave repetido enseguida: no
 p.visible(bien, 141); assert p.visible(f(Tirones=2), 150)                    # a los 20 s sí
-assert p.visible(f(CPU=1), 200) and p.causa == ("CPU", 1)
+assert p.visible(f(CPU=1), 300) and p.causa == ("CPU", 1)
 st = d.HudState(95); L = st.levels({"cpu_temp": 97, "gpu_temp": 60}, None, None, None, 0.0, 5.0)
 print(L, st.det)
 print("OK t_1820")
